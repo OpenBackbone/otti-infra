@@ -496,8 +496,8 @@ enum ManifestValue {
     Timestamp(String),
     /// YAML string.
     Str(String),
-    /// YAML binary data in its base64 source text.
-    Bytes(String),
+    /// YAML binary data in decoded form.
+    Bytes(Vec<u8>),
     /// YAML sequence.
     Seq(Vec<ManifestValue>),
     /// YAML mapping in document order, duplicate keys already collapsed.
@@ -541,13 +541,13 @@ fn get_python_int_string(negative: bool, unsigned: &str) -> String {
 
 /// Returns the integer value of one resolved scalar, when it fits in `i128`.
 fn get_folded_manifest_int(unsigned: &str) -> Option<i128> {
-    if let Some(rest) = unsigned.strip_prefix("0b") {
+    if let Some(rest) = unsigned.strip_prefix(keys::BINARY_INT_PREFIX) {
         return fold_manifest_int(rest, 2);
     }
-    if let Some(rest) = unsigned.strip_prefix("0x") {
+    if let Some(rest) = unsigned.strip_prefix(keys::HEX_INT_PREFIX) {
         return fold_manifest_int(rest, 16);
     }
-    if let Some(rest) = unsigned.strip_prefix("0o") {
+    if let Some(rest) = unsigned.strip_prefix(keys::OCTAL_PREFIX) {
         return fold_manifest_int(rest, 8);
     }
     if unsigned.contains(':') {
@@ -597,16 +597,26 @@ fn fold_sexagesimal_int(unsigned: &str) -> Option<i128> {
     Some(value)
 }
 
+/// Returns whether one scalar is a PyYAML infinite-float word.
+fn is_manifest_inf_word(text: &str) -> bool {
+    keys::MANIFEST_INF_WORDS.contains(&text)
+}
+
+/// Returns whether one scalar is a PyYAML NaN word.
+fn is_manifest_nan_word(text: &str) -> bool {
+    keys::MANIFEST_NAN_WORDS.contains(&text)
+}
+
 /// Returns the floating-point value of one resolved scalar.
 fn get_python_float_value(negative: bool, unsigned: &str) -> f64 {
-    if matches!(unsigned, ".inf" | ".Inf" | ".INF") {
+    if is_manifest_inf_word(unsigned) {
         return if negative {
             f64::NEG_INFINITY
         } else {
             f64::INFINITY
         };
     }
-    if matches!(unsigned, ".nan" | ".NaN" | ".NAN") {
+    if is_manifest_nan_word(unsigned) {
         return f64::NAN;
     }
     if unsigned.contains(':') {
@@ -689,25 +699,105 @@ fn fail_tagged_manifest_scalar(text: &str, suffix: &str) -> String {
 
 /// Returns whether one unsigned scalar is valid for an explicit `!!int` tag.
 fn is_tagged_manifest_int(unsigned: &str) -> bool {
-    if let Some(rest) = unsigned.strip_prefix("0b") {
+    if let Some(rest) = unsigned.strip_prefix(keys::BINARY_INT_PREFIX) {
         return !rest.is_empty()
             && rest
                 .chars()
                 .all(|character| matches!(character, '0' | '1' | '_'));
     }
-    if let Some(rest) = unsigned.strip_prefix("0x") {
+    if let Some(rest) = unsigned.strip_prefix(keys::HEX_INT_PREFIX) {
         return !rest.is_empty()
             && rest
                 .chars()
                 .all(|character| character.is_ascii_hexdigit() || character == '_');
     }
-    if let Some(rest) = unsigned.strip_prefix("0o") {
+    if let Some(rest) = unsigned.strip_prefix(keys::OCTAL_PREFIX) {
         return !rest.is_empty()
             && rest
                 .chars()
                 .all(|character| matches!(character, '0'..='7' | '_'));
     }
     crate::render_emitters::is_yaml_11_int(unsigned)
+}
+
+/// Returns the base64 value of one character, when it carries one.
+fn get_base64_value(character: char) -> Option<u32> {
+    match character {
+        'A'..='Z' => Some(character as u32 - 'A' as u32),
+        'a'..='z' => Some(character as u32 - 'a' as u32 + 26),
+        '0'..='9' => Some(character as u32 - '0' as u32 + 52),
+        '+' => Some(62),
+        '/' => Some(63),
+        _ => None,
+    }
+}
+
+/// Finishes a padded base64 stream, stopping at the padding like Python.
+fn finish_base64_padding(
+    cleaned: &[char],
+    index: usize,
+    quad: &[u32],
+    data_count: usize,
+    decoded: &mut Vec<u8>,
+) -> Result<(), String> {
+    match quad.len() {
+        0 => Ok(()),
+        2 => {
+            if cleaned.get(index) != Some(&'=') {
+                return Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string());
+            }
+            decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
+            Ok(())
+        }
+        3 => {
+            decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
+            decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
+            Ok(())
+        }
+        _ => Err(build_templated_text(
+            keys::BASE64_INVALID_LENGTH_MESSAGE,
+            &[("{count}", &data_count.to_string())],
+        )),
+    }
+}
+
+/// Decodes one `!!binary` scalar the way Python's base64 decoder does.
+fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
+    let cleaned: Vec<char> = text
+        .chars()
+        .filter(|character| get_base64_value(*character).is_some() || *character == '=')
+        .collect();
+    let mut decoded = Vec::new();
+    let mut quad: Vec<u32> = Vec::new();
+    let mut data_count = 0;
+    let mut index = 0;
+    while index < cleaned.len() {
+        let character = cleaned[index];
+        index += 1;
+        if character == '=' {
+            finish_base64_padding(&cleaned, index, &quad, data_count, &mut decoded)?;
+            return Ok(decoded);
+        }
+        data_count += 1;
+        quad.push(
+            get_base64_value(character)
+                .ok_or_else(|| keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string())?,
+        );
+        if quad.len() == 4 {
+            decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
+            decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
+            decoded.push((quad[2] << 6 | quad[3]) as u8);
+            quad.clear();
+        }
+    }
+    match quad.len() {
+        0 => Ok(decoded),
+        1 => Err(build_templated_text(
+            keys::BASE64_INVALID_LENGTH_MESSAGE,
+            &[("{count}", &data_count.to_string())],
+        )),
+        _ => Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string()),
+    }
 }
 
 /// Resolves one scalar carrying an explicit core-schema tag.
@@ -738,8 +828,13 @@ fn resolve_tagged_manifest_scalar(text: &str, suffix: &str) -> Result<ManifestVa
         };
     }
     if suffix == keys::YAML_TAG_BINARY_SUFFIX {
-        let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-        return Ok(ManifestValue::Bytes(cleaned));
+        return match decode_manifest_base64(text) {
+            Ok(bytes) => Ok(ManifestValue::Bytes(bytes)),
+            Err(error) => Err(build_templated_text(
+                keys::BASE64_DECODE_ERROR_MESSAGE,
+                &[("{error}", &error)],
+            )),
+        };
     }
     Err(fail_tagged_manifest_scalar(text, suffix))
 }
@@ -793,10 +888,9 @@ fn resolve_tagged_manifest_float(text: &str, suffix: &str) -> Result<ManifestVal
         .chars()
         .filter(|character| *character != '_')
         .collect();
-    let valid = matches!(
-        unsigned,
-        ".inf" | ".Inf" | ".INF" | ".nan" | ".NaN" | ".NAN"
-    ) || is_tagged_sexagesimal_float(unsigned)
+    let valid = is_manifest_inf_word(unsigned)
+        || is_manifest_nan_word(unsigned)
+        || is_tagged_sexagesimal_float(unsigned)
         || (!cleaned.is_empty() && cleaned.parse::<f64>().is_ok());
     if valid {
         return Ok(ManifestValue::Float(get_python_float_value(
@@ -881,20 +975,43 @@ fn get_manifest_python_str(value: &ManifestValue) -> String {
     }
 }
 
+/// Returns Python's `repr` spelling of decoded binary data.
+fn get_python_bytes_repr(data: &[u8]) -> String {
+    let double_quoted = data.contains(&b'\'') && !data.contains(&b'"');
+    let (prefix, quote, quote_byte) = if double_quoted {
+        (keys::PYTHON_BYTES_DOUBLE_PREFIX, keys::DOUBLE_QUOTE, b'"')
+    } else {
+        (keys::PYTHON_BYTES_PREFIX, keys::SINGLE_QUOTE, b'\'')
+    };
+    let mut text = String::from(prefix);
+    for &byte in data {
+        match byte {
+            b'\n' => text.push_str(keys::BYTE_ESCAPE_NEWLINE),
+            b'\r' => text.push_str(keys::BYTE_ESCAPE_CARRIAGE),
+            b'\t' => text.push_str(keys::BYTE_ESCAPE_TAB),
+            b'\\' => text.push_str(keys::BYTE_ESCAPE_BACKSLASH),
+            b if b == quote_byte => {
+                text.push_str(keys::BYTE_ESCAPE_BACKSLASH);
+                text.push_str(quote);
+            }
+            0x20..=0x7e => text.push(char::from(byte)),
+            _ => {
+                text.push_str(keys::BYTE_ESCAPE_HEX_PREFIX);
+                text.push_str(&format!("{:02x}", byte));
+            }
+        }
+    }
+    text.push_str(quote);
+    text
+}
+
 /// Returns Python's `repr` spelling of one manifest value inside a container.
 fn get_manifest_python_repr(value: &ManifestValue) -> String {
     match value {
         ManifestValue::Str(text) => {
             format!("{}{}{}", keys::SINGLE_QUOTE, text, keys::SINGLE_QUOTE)
         }
-        ManifestValue::Bytes(text) => {
-            format!(
-                "{}{}{}",
-                keys::PYTHON_BYTES_PREFIX,
-                text,
-                keys::SINGLE_QUOTE
-            )
-        }
+        ManifestValue::Bytes(data) => get_python_bytes_repr(data),
         ManifestValue::Seq(items) => {
             let parts: Vec<String> = items.iter().map(get_manifest_python_repr).collect();
             format!(
@@ -945,7 +1062,7 @@ fn manifest_to_json(value: &ManifestValue) -> Value {
         },
         ManifestValue::Timestamp(text) => Value::String(text.clone()),
         ManifestValue::Str(text) => Value::String(text.clone()),
-        ManifestValue::Bytes(text) => Value::String(text.clone()),
+        ManifestValue::Bytes(data) => Value::String(String::from_utf8_lossy(data).into_owned()),
         ManifestValue::Seq(items) => Value::Array(items.iter().map(manifest_to_json).collect()),
         ManifestValue::Map(entries) => {
             let mut object = Map::new();

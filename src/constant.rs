@@ -1093,3 +1093,33 @@ pub const INVALID_TAGGED_MANIFEST_SCALAR_MESSAGE: &str =
 /// Message rejecting a manifest collection tag of the wrong kind.
 pub const INVALID_MANIFEST_NODE_TAG_MESSAGE: &str =
     "manifest node tag `{suffix}` does not match its kind";
+/// Radix prefix of a binary manifest integer.
+pub const BINARY_INT_PREFIX: &str = "0b";
+/// Radix prefix of a hexadecimal manifest integer.
+pub const HEX_INT_PREFIX: &str = "0x";
+/// Radix prefix of an octal manifest integer.
+pub const OCTAL_PREFIX: &str = "0o";
+/// Quote character of a double-quoted Python representation.
+pub const DOUBLE_QUOTE: &str = "\"";
+/// Prefix of a double-quoted Python bytes representation.
+pub const PYTHON_BYTES_DOUBLE_PREFIX: &str = "b\"";
+/// Escape spelling of a newline byte in a Python bytes representation.
+pub const BYTE_ESCAPE_NEWLINE: &str = "\\n";
+/// Escape spelling of a carriage-return byte in a Python bytes representation.
+pub const BYTE_ESCAPE_CARRIAGE: &str = "\\r";
+/// Escape spelling of a tab byte in a Python bytes representation.
+pub const BYTE_ESCAPE_TAB: &str = "\\t";
+/// Escape spelling of a backslash byte in a Python bytes representation.
+pub const BYTE_ESCAPE_BACKSLASH: &str = "\\\\";
+/// Escape prefix of a non-printable byte in a Python bytes representation.
+pub const BYTE_ESCAPE_HEX_PREFIX: &str = "\\x";
+/// Plain spellings PyYAML resolves as an infinite float.
+pub const MANIFEST_INF_WORDS: [&str; 3] = [".inf", ".Inf", ".INF"];
+/// Plain spellings PyYAML resolves as a NaN float.
+pub const MANIFEST_NAN_WORDS: [&str; 3] = [".nan", ".NaN", ".NAN"];
+/// Template wrapping a Base64 decode failure (`{error}`).
+pub const BASE64_DECODE_ERROR_MESSAGE: &str = "failed to decode base64 data: {error}";
+/// Base64 failure for a wrongly padded stream.
+pub const BASE64_INCORRECT_PADDING_MESSAGE: &str = "Incorrect padding";
+/// Template of a Base64 failure for a lone trailing data character (`{count}`).
+pub const BASE64_INVALID_LENGTH_MESSAGE: &str = "Invalid base64-encoded string: number of data characters ({count}) cannot be 1 more than a multiple of 4";

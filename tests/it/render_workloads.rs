@@ -197,6 +197,55 @@ fn accepts_quoted_blueprint_env_value() {
     );
 }
 
+/// Fails with the Python message on a `!!binary` blueprint env value.
+#[test]
+fn rejects_binary_blueprint_env_value() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::BINARY_ENV_VALUE_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("binary env value fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: env `{}` must be a string",
+            blueprint_manifest_path(project),
+            common::constant::SAMPLE_ENV_KEY
+        )
+    );
+}
+
+/// Names the decoded bytes of a `!!binary` blueprint env key like Python.
+#[test]
+fn rejects_binary_blueprint_env_key() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::BINARY_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("binary env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `b'a'`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
+/// Fails the manifest read on malformed `!!binary` padding like Python.
+#[test]
+fn rejects_malformed_binary_blueprint_env_value() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::MALFORMED_BINARY_ENV_VALUE_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("malformed binary env value fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: cannot read service manifest: failed to decode base64 data: Incorrect padding",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
 /// Fails with the Python message on a `!!bool` blueprint env value.
 #[test]
 fn rejects_tagged_boolean_blueprint_env_value() {
