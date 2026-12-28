@@ -214,20 +214,36 @@ fn rejects_duplicate_yaml_key() {
     );
 }
 
-/// Accepts a dotted netmask lan network and normalizes it to a prefix.
-#[test]
-fn accepts_dotted_netmask_lan() {
-    let (_directory, config_directory) =
-        common::build_example_config(Some(common::constant::NETMASK_LAN_VARIANT));
-    let config = load_config(&config_directory).expect("netmask lan loads");
-    let lan = config
+/// Returns the normalized lan network of one config variant.
+fn get_variant_lan(variant: &str) -> String {
+    let (_directory, config_directory) = common::build_example_config(Some(variant));
+    let config = load_config(&config_directory).expect("variant config loads");
+    config
         .instance
         .get(otti_infra::constant::NETWORKS_KEY)
         .and_then(serde_json::Value::as_object)
         .and_then(|networks| networks.get(otti_infra::constant::LAN_KEY))
         .and_then(serde_json::Value::as_str)
-        .expect("normalized lan network");
-    assert_eq!(lan, "192.0.2.0/24");
+        .expect("normalized lan network")
+        .to_string()
+}
+
+/// Accepts a dotted netmask lan network and normalizes it to a prefix.
+#[test]
+fn accepts_dotted_netmask_lan() {
+    assert_eq!(
+        get_variant_lan(common::constant::NETMASK_LAN_VARIANT),
+        "192.0.2.0/24"
+    );
+}
+
+/// Accepts a dotted hostmask lan network and normalizes it to a prefix.
+#[test]
+fn accepts_dotted_hostmask_lan() {
+    assert_eq!(
+        get_variant_lan(common::constant::HOSTMASK_LAN_VARIANT),
+        "192.0.2.0/24"
+    );
 }
 
 /// Rejects host addresses outside a bare-address lan network (`/32`).
@@ -274,7 +290,9 @@ fn rejects_workload_directory_entry() {
     let error = load_config(&config_directory)
         .err()
         .expect("workload directory entry is rejected");
-    let workload_path = config_directory.join(WORKLOADS_DIRECTORY).join("bad.yaml");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::BAD_WORKLOAD_FILE);
     assert_eq!(
         error.0,
         format!(
@@ -299,6 +317,83 @@ fn reports_missing_hosts_file_like_python() {
         format!(
             "{}: [Errno 2] No such file or directory: '{}'",
             hosts_path.display(),
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports a duplicate key that is not the mapping's first key at its
+/// second occurrence, like PyYAML.
+#[test]
+fn rejects_duplicate_key_not_first_key() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_ZONE_KEY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("duplicate zone key is rejected");
+    let instance_path = config_directory.join(otti_infra::constant::INSTANCE_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 2, column 1:\n    format: 1\n    ^\nduplicate key 'zone'\n  in \"<unicode string>\", line 4, column 1:\n    zone: other.example.com\n    ^",
+            instance_path.display()
+        )
+    );
+}
+
+/// Rejects an array workload reason with Python's multi-type message.
+#[test]
+fn rejects_array_workload_reason() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_REASON_ARRAY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("array reason is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::WORKER_AGENT_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{path}: $.reason: [1, 2] is not of type 'string'\n{path}: $.reason: [1, 2] is not of type 'string', 'null'",
+            path = workload_path.display()
+        )
+    );
+}
+
+/// Rejects an object workload reason with Python repr spacing.
+#[test]
+fn rejects_object_workload_reason() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_REASON_OBJECT_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("object reason is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::WORKER_AGENT_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{path}: $.reason: {{'a': 1}} is not of type 'string'\n{path}: $.reason: {{'a': 1}} is not of type 'string', 'null'",
+            path = workload_path.display()
+        )
+    );
+}
+
+/// Reports invalid UTF-8 with Python's `UnicodeDecodeError` diagnostic.
+#[test]
+fn rejects_invalid_utf8_hosts_file() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_UTF8_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid UTF-8 is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: 'utf-8' codec can't decode byte 0xff in position 10: invalid start byte",
             hosts_path.display()
         )
     );

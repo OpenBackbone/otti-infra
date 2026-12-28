@@ -287,18 +287,30 @@ fn instance_matches_type(instance: &Value, type_name: &str) -> bool {
     }
 }
 
-/// Builds the crate-style type error message for one instance value.
+/// Builds the type error message for one instance value.
+///
+/// Python's jsonschema uses the singular "is not of type" even for
+/// several declared types, listing each of them quoted.
 fn build_type_error_message(types: &[String], instance: &Value) -> String {
-    match types {
-        [single] => format!("{instance} is not of type \"{single}\""),
-        _ => format!(
-            "{instance} is not of types {}",
-            types
-                .iter()
-                .map(|type_name| format!("\"{type_name}\""))
-                .collect::<Vec<String>>()
-                .join(", ")
-        ),
+    format!(
+        "{} is not of type {}",
+        get_type_error_instance(instance),
+        types
+            .iter()
+            .map(|type_name| format!("\"{type_name}\""))
+            .collect::<Vec<String>>()
+            .join(", ")
+    )
+}
+
+/// Returns the instance rendering of one type error message.
+///
+/// Arrays and objects use Python repr spacing; scalars keep the JSON
+/// rendering that the schema-message conversion then re-quotes.
+fn get_type_error_instance(instance: &Value) -> String {
+    match instance {
+        Value::Array(_) | Value::Object(_) => build_python_value_repr(instance),
+        _ => instance.to_string(),
     }
 }
 
@@ -355,6 +367,11 @@ fn convert_schema_message(message: &str) -> String {
                 converted.push_str(&repr);
                 index = next;
             }
+            '\'' => {
+                let (span, next) = copy_single_quoted_span(&characters, index);
+                converted.push_str(&span);
+                index = next;
+            }
             _ => match get_bare_scalar_repr(&characters, index) {
                 Some((repr, length)) => {
                     converted.push_str(repr);
@@ -403,6 +420,38 @@ fn get_escaped_text(characters: &[char], backslash: usize) -> (String, usize) {
         }
         None => ("\\".to_string(), 1),
     }
+}
+
+/// Copies one single-quoted span verbatim, escapes included.
+///
+/// Python reprs produced by the strict type check are already in their
+/// final form; scanning inside them would corrupt quoted contents.
+fn copy_single_quoted_span(characters: &[char], start: usize) -> (String, usize) {
+    let mut span = String::new();
+    let mut index = start;
+    while index < characters.len() {
+        match characters[index] {
+            '\\' => {
+                span.push(characters[index]);
+                match characters.get(index + 1) {
+                    Some(next) => {
+                        span.push(*next);
+                        index += 2;
+                    }
+                    None => index += 1,
+                }
+            }
+            '\'' => {
+                span.push('\'');
+                return (span, index + 1);
+            }
+            other => {
+                span.push(other);
+                index += 1;
+            }
+        }
+    }
+    (span, index)
 }
 
 /// Renders one string the way Python's repr() would.
@@ -852,26 +901,43 @@ fn find_duplicate_in_mapping_line(
     mapping_mark: (usize, usize),
 ) -> Option<(usize, usize)> {
     let line = lines.get(mapping_mark.0.saturating_sub(1))?;
-    let first_end = get_key_token_end(line, tokens, mapping_mark.1.saturating_sub(1))?;
-    let duplicate_start = find_key_token(&line[first_end..], tokens)? + first_end;
+    let (_, first_end) = find_key_token_from(line, tokens, mapping_mark.1.saturating_sub(1))?;
+    let (duplicate_start, _) = find_key_token_from(line, tokens, first_end)?;
     Some((mapping_mark.0, duplicate_start + 1))
 }
 
-/// Finds a second key occurrence on a later line at the mapping indent.
+/// Finds the second key occurrence on lines of the mapping, at its indent.
 fn find_duplicate_key_line(
     lines: &[&str],
     tokens: &[String],
     mapping_mark: (usize, usize),
 ) -> Option<(usize, usize)> {
     let indent = mapping_mark.1.saturating_sub(1);
-    let mut found = None;
-    for (index, line) in lines.iter().enumerate().skip(mapping_mark.0) {
-        if let Some(column) = get_indented_key_column(line, tokens, indent) {
-            found = Some((index + 1, column));
+    let mut occurrences = 0;
+    for (index, line) in lines
+        .iter()
+        .enumerate()
+        .skip(mapping_mark.0.saturating_sub(1))
+    {
+        if index + 1 > mapping_mark.0 && is_dedented_line(line, indent) {
             break;
         }
+        if get_indented_key_column(line, tokens, indent).is_some() {
+            occurrences += 1;
+            if occurrences == 2 {
+                return Some((index + 1, indent + 1));
+            }
+        }
     }
-    found
+    None
+}
+
+/// Returns true when a non-empty line leaves the mapping indent.
+fn is_dedented_line(line: &str, indent: usize) -> bool {
+    match line.trim().is_empty() {
+        true => false,
+        false => line.len() - line.trim_start_matches(' ').len() < indent,
+    }
 }
 
 /// Returns the 1-based column of a key token at one indent, if present.
@@ -887,23 +953,12 @@ fn get_indented_key_column(line: &str, tokens: &[String], indent: usize) -> Opti
     }
 }
 
-/// Returns the byte end of a key token at or after one byte offset.
-fn get_key_token_end(line: &str, tokens: &[String], start: usize) -> Option<usize> {
+/// Finds one key token at or after one byte offset, with its end offset.
+fn find_key_token_from(line: &str, tokens: &[String], start: usize) -> Option<(usize, usize)> {
     tokens.iter().find_map(|token| {
         let at = line[start..].find(token.as_str())? + start;
         match is_key_token_at(line, at, token) {
-            true => Some(at + token.len()),
-            false => None,
-        }
-    })
-}
-
-/// Finds the byte offset of a key token followed by a colon.
-fn find_key_token(text: &str, tokens: &[String]) -> Option<usize> {
-    tokens.iter().find_map(|token| {
-        let at = text.find(token.as_str())?;
-        match is_key_token_at(text, at, token) {
-            true => Some(at),
+            true => Some((at, at + token.len())),
             false => None,
         }
     })
@@ -916,10 +971,48 @@ fn is_key_token_at(line: &str, at: usize, token: &str) -> bool {
         .is_some_and(|rest| rest.trim_start().starts_with(':'))
 }
 
+/// Reads one document file as text, reporting decoding errors like Python.
+fn read_document_text(path: &Path) -> Result<String, ConfigError> {
+    let bytes = std::fs::read(path).map_err(|error| fail(format_os_error(path, &error)))?;
+    String::from_utf8(bytes).map_err(|error| fail(format_utf8_error(path, &error)))
+}
+
+/// Formats one UTF-8 decoding error the way Python's `UnicodeDecodeError` does.
+fn format_utf8_error(path: &Path, error: &std::string::FromUtf8Error) -> String {
+    let bytes = error.as_bytes();
+    let utf8_error = error.utf8_error();
+    let position = utf8_error.valid_up_to();
+    match utf8_error.error_len() {
+        Some(_) => format!(
+            "{}: {} byte 0x{:02x} in position {}: {}",
+            path.display(),
+            keys::UTF8_CODEC_LABEL,
+            bytes[position],
+            position,
+            get_utf8_error_reason(bytes[position])
+        ),
+        None => format!(
+            "{}: {} bytes in position {}-{}: {}",
+            path.display(),
+            keys::UTF8_CODEC_LABEL,
+            position,
+            bytes.len() - 1,
+            keys::UNEXPECTED_END_OF_DATA_REASON
+        ),
+    }
+}
+
+/// Returns Python's decode reason for one invalid leading byte.
+fn get_utf8_error_reason(byte: u8) -> &'static str {
+    match byte {
+        0x80..=0xC1 | 0xF5..=0xFF => keys::INVALID_START_BYTE_REASON,
+        _ => keys::INVALID_CONTINUATION_BYTE_REASON,
+    }
+}
+
 /// Loads one YAML mapping and validates it against its JSON Schema.
 fn load_checked_document(path: &Path, schema_name: &str) -> Result<Value, ConfigError> {
-    let text =
-        std::fs::read_to_string(path).map_err(|error| fail(format_os_error(path, &error)))?;
+    let text = read_document_text(path)?;
     let parsed: YamlValue = serde_yaml::from_str(&text)
         .map_err(|error| fail(format_yaml_error(path, &text, &error)))?;
     let document = parsed
@@ -1056,9 +1149,9 @@ fn get_optional_array_field<'a>(object: &'a Map<String, Value>, key: &str) -> &'
 
 /// Parses one strict IPv4 network like Python's `IPv4Network(strict=True)`.
 ///
-/// Accepts a prefix length (`/24`), a dotted netmask
-/// (`/255.255.255.0`) and a bare address (`/32`); rejects signed or
-/// non-digit prefixes, non-contiguous netmasks and set host bits.
+/// Accepts a prefix length (`/24`), a dotted netmask or hostmask
+/// (`/255.255.255.0`, `/0.0.0.255`) and a bare address (`/32`); rejects
+/// signed or non-digit prefixes, non-contiguous masks and set host bits.
 fn parse_ipv4_network(text: &str) -> Option<(u32, u32)> {
     let (address_text, prefix_text) = match text.split_once('/') {
         Some((address, prefix)) => (address, Some(prefix)),
@@ -1084,15 +1177,31 @@ fn get_ipv4_mask(prefix_text: Option<&str>) -> Option<u32> {
     }
 }
 
-/// Returns the netmask of one dotted netmask part, when contiguous.
+/// Returns the netmask of one dotted mask part, as netmask or hostmask.
+///
+/// Python's `IPv4Network` accepts both `255.255.255.0` and the inverted
+/// hostmask form `0.0.0.255` for the same `/24`.
 fn get_dotted_mask(prefix: &str) -> Option<u32> {
     let mask_address: Ipv4Addr = prefix.parse().ok()?;
-    let mask = u32::from(mask_address);
-    let inverted = !mask;
-    match inverted & inverted.wrapping_add(1) {
-        0 => Some(mask),
-        _ => None,
+    let candidate = u32::from(mask_address);
+    match is_contiguous_netmask(candidate) {
+        true => Some(candidate),
+        false => get_host_mask(candidate),
     }
+}
+
+/// Returns the netmask of one dotted hostmask part, when it inverts cleanly.
+fn get_host_mask(candidate: u32) -> Option<u32> {
+    match is_contiguous_netmask(!candidate) {
+        true => Some(!candidate),
+        false => None,
+    }
+}
+
+/// Returns true when a mask is a run of ones followed by a run of zeros.
+fn is_contiguous_netmask(mask: u32) -> bool {
+    let inverted = !mask;
+    inverted & inverted.wrapping_add(1) == 0
 }
 
 /// Returns the netmask of one decimal prefix length part, when in range.
@@ -1136,8 +1245,9 @@ fn parse_instance(config_directory: &Path) -> Result<Value, ConfigError> {
                 let text = raw.as_str().unwrap_or_default();
                 let parsed = parse_ipv4_network(text).ok_or_else(|| {
                     fail(format!(
-                        "{}: $.networks.{key}: invalid IPv4 CIDR `{text}`",
-                        path.display()
+                        "{}: {}.{key}: invalid IPv4 CIDR `{text}`",
+                        path.display(),
+                        keys::NETWORKS_JSON_PATH
                     ))
                 })?;
                 networks_object.insert(key.to_string(), Value::String(format_ipv4_network(parsed)));
@@ -1355,17 +1465,22 @@ fn derive_native_service_endpoint_urls(
             .ok_or_else(|| fail("native service metadata must be a mapping"))?;
         if metadata.contains_key(url_key) {
             return Err(fail(format!(
-                "{}: $.hosts[{index}].otti.native_services[{service_index}]: \
+                "{}: {}[{index}]{}[{service_index}]: \
                  native service `{service_name}` sets both `{endpoint_key}` \
-                 and metadata.{url_key}",
-                path.display()
+                 and {}.{url_key}",
+                path.display(),
+                keys::HOSTS_JSON_PATH,
+                keys::HOST_OTTI_NATIVE_SERVICES_PATH,
+                keys::METADATA_KEY
             )));
         }
         let Some(address) = addresses.get(address_key).and_then(Value::as_str) else {
             return Err(fail(format!(
-                "{}: $.hosts[{index}].otti.native_services[{service_index}].\
-                 {endpoint_key}: host `{host_id}` has no {address_key} address",
-                path.display()
+                "{}: {}[{index}]{}[{service_index}].{endpoint_key}: \
+                 host `{host_id}` has no {address_key} address",
+                path.display(),
+                keys::HOSTS_JSON_PATH,
+                keys::HOST_OTTI_NATIVE_SERVICES_PATH
             )));
         };
         let url = build_native_endpoint_url(endpoint_object, address);
@@ -1692,8 +1807,10 @@ fn validate_host_aliases(
             && hosts_by_id.contains_key(alias)
         {
             return Err(fail(format!(
-                "{}: $.hosts[{index}].alias: `{alias}` collides with a host id",
-                path.display()
+                "{}: {}[{index}]{}: `{alias}` collides with a host id",
+                path.display(),
+                keys::HOSTS_JSON_PATH,
+                keys::HOST_ALIAS_PATH_SUFFIX
             )));
         }
     }
@@ -1723,9 +1840,10 @@ fn validate_host_aliases(
             .unwrap_or_default();
         if hosts_by_id.contains_key(&ssh_alias) && ssh_alias != host_id {
             return Err(fail(format!(
-                "{}: $.hosts[{index}].ssh.alias: `{ssh_alias}` \
-                 collides with a host id",
-                path.display()
+                "{}: {}[{index}]{}: `{ssh_alias}` collides with a host id",
+                path.display(),
+                keys::HOSTS_JSON_PATH,
+                keys::HOST_SSH_ALIAS_SUFFIX
             )));
         }
     }
@@ -1883,8 +2001,9 @@ fn validate_workload_image(
     project: &str,
 ) -> Result<(), ConfigError> {
     let label = format!(
-        "{}: $.image: workload `{project}` image `{image}`",
-        path.display()
+        "{}: {}: workload `{project}` image `{image}`",
+        path.display(),
+        keys::IMAGE_JSON_PATH
     );
     let (reference, digest) = split_image_digest(image, &label)?;
     let (name, tag) = split_image_tag(&reference, &label)?;
@@ -1961,8 +2080,9 @@ fn validate_workload_env(
         && env_object.contains_key(keys::IMAGE_ENVIRONMENT_KEY)
     {
         return Err(fail(format!(
-            "{context}: $.env.IMAGE: workload `{project}` must not set \
-             IMAGE in env; set the top-level `image:` field instead"
+            "{context}: {}: workload `{project}` must not set \
+             IMAGE in env; set the top-level `image:` field instead",
+            keys::ENV_IMAGE_JSON_PATH
         )));
     }
     Ok(())
@@ -3172,9 +3292,9 @@ fn route_probe_host_port(
             .get(keys::NAME_KEY)
             .map(|value| match value.as_str() {
                 Some(text) => text.to_string(),
-                None => "None".to_string(),
+                None => keys::JSON_SCALAR_TOKENS[2].1.to_string(),
             })
-            .unwrap_or_else(|| "None".to_string());
+            .unwrap_or_else(|| keys::JSON_SCALAR_TOKENS[2].1.to_string());
         return Err(fail(format!(
             "route `{name}` has no host or port for a probe"
         )));
@@ -3749,8 +3869,9 @@ fn get_blueprint_directory(
     match directory.canonicalize() {
         Ok(canonical) if canonical.is_dir() => Ok(canonical),
         _ => Err(fail(format!(
-            "{}: $.blueprint_directories: `{entry_text}` is not a directory",
-            config_directory.join(keys::INSTANCE_FILE).display()
+            "{}: {}: `{entry_text}` is not a directory",
+            config_directory.join(keys::INSTANCE_FILE).display(),
+            keys::BLUEPRINT_DIRECTORIES_JSON_PATH
         ))),
     }
 }

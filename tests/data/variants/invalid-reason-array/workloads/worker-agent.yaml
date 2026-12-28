@@ -1,0 +1,4 @@
+format: 1
+host: worker-01
+mode: manual
+reason: [1, 2]

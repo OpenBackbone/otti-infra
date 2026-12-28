@@ -190,6 +190,27 @@ pub const OIDC_CLIENTS_JSON_PATH: &str = "$.oidc_clients";
 pub const ROUTES_JSON_PATH: &str = "$.routes";
 /// JSON path prefix of probe documents in error messages.
 pub const PROBES_JSON_PATH: &str = "$.probes";
+/// JSON path prefix of the instance networks in error messages.
+pub const NETWORKS_JSON_PATH: &str = "$.networks";
+/// JSON path suffix of a host's native services in error messages.
+pub const HOST_OTTI_NATIVE_SERVICES_PATH: &str = ".otti.native_services";
+/// JSON path suffix of a host's alias in error messages.
+pub const HOST_ALIAS_PATH_SUFFIX: &str = ".alias";
+/// JSON path of a workload image field in error messages.
+pub const IMAGE_JSON_PATH: &str = "$.image";
+/// JSON path of the image env entry in error messages.
+pub const ENV_IMAGE_JSON_PATH: &str = "$.env.IMAGE";
+/// JSON path of the blueprint directories field in error messages.
+pub const BLUEPRINT_DIRECTORIES_JSON_PATH: &str = "$.blueprint_directories";
+/// Codec label of a UTF-8 decoding error, as in Python.
+pub const UTF8_CODEC_LABEL: &str = "'utf-8' codec can't decode";
+/// Decode reason for a byte that cannot start a character.
+pub const INVALID_START_BYTE_REASON: &str = "invalid start byte";
+/// Decode reason for a byte that cannot continue a character.
+pub const INVALID_CONTINUATION_BYTE_REASON: &str = "invalid continuation byte";
+/// Decode reason for input ending inside a character.
+pub const UNEXPECTED_END_OF_DATA_REASON: &str = "unexpected end of data";
+
 /// Error context label for the hosts document.
 pub const HOSTS_DOCUMENT_LABEL: &str = "hosts document";
 /// Error context label for the routes document.

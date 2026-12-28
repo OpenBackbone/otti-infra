@@ -52,3 +52,17 @@ pub const BARE_LAN_VARIANT: &str = "bare-lan";
 pub const SIGNED_PREFIX_VARIANT: &str = "signed-prefix";
 /// Variant adding a directory named like a workload file.
 pub const WORKLOAD_DIRECTORY_VARIANT: &str = "workload-directory";
+/// Variant writing the instance lan network as a dotted hostmask.
+pub const HOSTMASK_LAN_VARIANT: &str = "hostmask-lan";
+/// Variant duplicating the instance zone key, not its first key.
+pub const DUPLICATE_ZONE_KEY_VARIANT: &str = "duplicate-zone-key";
+/// Variant setting the worker-agent reason to an array.
+pub const INVALID_REASON_ARRAY_VARIANT: &str = "invalid-reason-array";
+/// Variant setting the worker-agent reason to an object.
+pub const INVALID_REASON_OBJECT_VARIANT: &str = "invalid-reason-object";
+/// Variant corrupting the hosts document with invalid UTF-8.
+pub const INVALID_UTF8_VARIANT: &str = "invalid-utf8";
+/// File name of the workload-directory variant's directory entry.
+pub const BAD_WORKLOAD_FILE: &str = "bad.yaml";
+/// File name of the example config's `worker-agent` workload document.
+pub const WORKER_AGENT_FILE: &str = "worker-agent.yaml";
