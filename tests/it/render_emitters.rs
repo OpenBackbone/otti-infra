@@ -322,7 +322,8 @@ fn refuses_symlinked_output_directory_with_trailing_slash() {
     std::fs::create_dir(&target).expect("create target dir");
     let link = directory.path().join("link");
     std::os::unix::fs::symlink(&target, &link).expect("create dir symlink");
-    let slashed = std::path::PathBuf::from(format!("{}/", link.display()));
+    let mut slashed = link.clone();
+    slashed.push("");
     let error = render_emitters::write_outputs(&small_outputs(), &slashed)
         .expect_err("trailing-slash symlink refused");
     assert!(

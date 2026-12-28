@@ -1,7 +1,7 @@
 //! Parses arguments, calls the library, and maps errors to exit codes.
 
 use clap::{Parser, Subcommand};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 /// Declared-infra engine CLI, flag-compatible subset of the Python tools.
@@ -183,7 +183,29 @@ fn run_list_targets(arguments: ListTargetsArguments<'_>) -> Result<(), String> {
 
 /// Prints the validate-only success line of the Python engine.
 fn print_validated_message(config: &Path) {
-    println!("ok: validated {}", config.display());
+    println!("ok: validated {}", get_normalized_display_path(config));
+}
+
+/// Returns the `pathlib.Path` spelling of one CLI path for display.
+///
+/// Rebuilding from components drops `.` segments and trailing separators,
+/// matching what Python prints for the same command-line paths.
+fn get_normalized_display_path(path: &Path) -> String {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::RootDir => normalized.push(otti_infra::constant::PATH_SEPARATOR),
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::ParentDir => normalized.push(Component::ParentDir.as_os_str()),
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        otti_infra::constant::DOT.to_string()
+    } else {
+        normalized.display().to_string()
+    }
 }
 
 /// Executes the `render` command: validate-only, in-memory, or writing outputs.
@@ -204,7 +226,7 @@ fn run_render(config: &Path, out: Option<PathBuf>, validate: bool) -> Result<(),
             println!(
                 "{}",
                 otti_infra::constant::WROTE_OUTPUT_FORMAT
-                    .replace("{path}", &path.display().to_string())
+                    .replace("{path}", &get_normalized_display_path(&path))
             );
         }
     }

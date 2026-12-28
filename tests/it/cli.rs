@@ -400,7 +400,7 @@ fn render_validate_only_writes_nothing() {
         None,
     );
     assert!(success, "{stderr}");
-    assert_eq!(stdout, format!("ok: validated {config}\n"));
+    assert_eq!(stdout, ["ok: validated ", config, "\n"].concat());
 }
 
 /// Renders in memory without output when neither flag is given.
@@ -456,4 +456,67 @@ fn render_writes_outputs_and_reports_paths() {
     )
     .expect("fixture ssh config");
     assert_eq!(expected_ssh, fixture_ssh);
+}
+
+/// Prints a relative validate path without its `./` prefix, like Python.
+#[test]
+fn render_validate_prints_normalized_relative_config() {
+    let (_instance_root, root_path, _config_directory) = build_instance_repo();
+    copy_platform_fixture(&root_path);
+    let dotted_config = [
+        otti_infra::constant::CURRENT_DIRECTORY_PREFIX,
+        common::constant::CONFIG_DIRECTORY_NAME,
+    ]
+    .concat();
+    let (success, stdout, stderr) = run_cli_in(
+        Some(&root_path),
+        &[
+            otti_infra::constant::RENDER_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            &dotted_config,
+            common::constant::VALIDATE_ARGUMENT,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(
+        stdout,
+        [
+            "ok: validated ",
+            common::constant::CONFIG_DIRECTORY_NAME,
+            "\n"
+        ]
+        .concat()
+    );
+}
+
+/// Prints relative `wrote:` paths without the `./` prefix, like Python.
+#[test]
+fn render_wrote_lines_normalize_relative_out() {
+    let (_instance_root, root_path, _config_directory) = build_instance_repo();
+    copy_platform_fixture(&root_path);
+    let dotted_config = [
+        otti_infra::constant::CURRENT_DIRECTORY_PREFIX,
+        common::constant::CONFIG_DIRECTORY_NAME,
+    ]
+    .concat();
+    let dotted_out = [otti_infra::constant::CURRENT_DIRECTORY_PREFIX, "out"].concat();
+    let (success, stdout, stderr) = run_cli_in(
+        Some(&root_path),
+        &[
+            otti_infra::constant::RENDER_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            &dotted_config,
+            common::constant::OUT_ARGUMENT,
+            &dotted_out,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 18);
+    assert!(
+        lines.iter().all(|line| line.starts_with("wrote: out/")),
+        "{stdout}"
+    );
 }
