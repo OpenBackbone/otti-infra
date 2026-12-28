@@ -1,7 +1,7 @@
 //! Target resolution through the public API.
 
 use otti_infra::config::load_config;
-use otti_infra::topology::{resolve_targets, TargetSelection};
+use otti_infra::topology::{TargetSelection, resolve_targets};
 
 use crate::common;
 
