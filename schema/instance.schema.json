@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "networks", "roles"],
+  "properties": {
+    "format": {"type": "integer", "const": 1},
+    "zone": {"$ref": "#/$defs/token"},
+    "public_domain": {"$ref": "#/$defs/token"},
+    "networks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lan"],
+      "properties": {
+        "lan": {"$ref": "#/$defs/token"},
+        "mesh": {"$ref": "#/$defs/token"}
+      }
+    },
+    "forge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git_base"],
+      "properties": {
+        "git_base": {"$ref": "#/$defs/token"},
+        "registry": {"type": "string", "pattern": "^[^\\s/](?:\\S*[^\\s/])?$"}
+      }
+    },
+    "owner": {"$ref": "#/$defs/token"},
+    "notifier_smtp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "username", "sender"],
+      "properties": {
+        "address": {"$ref": "#/$defs/token"},
+        "username": {"$ref": "#/$defs/token"},
+        "sender": {"$ref": "#/$defs/token"}
+      }
+    },
+    "blueprint_directories": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/token"}
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["otti_server"],
+      "properties": {
+        "otti_server": {"$ref": "#/$defs/token"},
+        "ingress_edge": {"$ref": "#/$defs/token"},
+        "ingress_routing": {"$ref": "#/$defs/token"},
+        "observability": {"$ref": "#/$defs/token"},
+        "builder": {"$ref": "#/$defs/token"}
+      }
+    }
+  },
+  "$defs": {
+    "token": {"type": "string", "pattern": "^\\S+$"}
+  }
+}
