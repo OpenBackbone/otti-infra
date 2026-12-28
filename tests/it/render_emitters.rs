@@ -313,3 +313,51 @@ fn refuses_escaping_output_path() {
         .expect_err("escaping path refused");
     assert!(error.to_string().contains("invalid output path"), "{error}");
 }
+
+/// Refuses a symlinked output directory spelled with a trailing slash.
+#[test]
+fn refuses_symlinked_output_directory_with_trailing_slash() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let target = directory.path().join("real");
+    std::fs::create_dir(&target).expect("create target dir");
+    let link = directory.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).expect("create dir symlink");
+    let slashed = std::path::PathBuf::from(format!("{}/", link.display()));
+    let error = render_emitters::write_outputs(&small_outputs(), &slashed)
+        .expect_err("trailing-slash symlink refused");
+    assert!(
+        error.to_string().contains("output path is a symlink"),
+        "{error}"
+    );
+    assert!(
+        !target.join("a/b.txt").exists(),
+        "symlink target stays untouched"
+    );
+}
+
+/// Refuses the `.` output path like Python's empty-parts check.
+#[test]
+fn refuses_dot_output_path() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut outputs = render_emitters::RenderedOutputs::new();
+    outputs.insert(".".to_string(), "bad\n".to_string());
+    let error = render_emitters::write_outputs(&outputs, &directory.path().join("out"))
+        .expect_err("dot output path refused");
+    assert!(error.to_string().contains("invalid output path"), "{error}");
+}
+
+/// Writes a file path spelled with a trailing separator like Python.
+#[test]
+fn writes_output_path_with_trailing_separator() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let out_directory = directory.path().join("out");
+    let mut outputs = render_emitters::RenderedOutputs::new();
+    outputs.insert("a.txt/".to_string(), "slash\n".to_string());
+    let written = render_emitters::write_outputs(&outputs, &out_directory)
+        .expect("trailing-separator path writes");
+    assert_eq!(written, ["a.txt/"]);
+    assert_eq!(
+        std::fs::read_to_string(out_directory.join("a.txt")).expect("written file"),
+        "slash\n"
+    );
+}

@@ -8,7 +8,8 @@ use crate::constant as keys;
 use crate::error::{ConfigError, OutputError, RenderError, fail};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 
 /// Rendered artifacts keyed by repository-relative output path.
@@ -2016,6 +2017,9 @@ fn check_output_path_components(
 ) -> Result<(), OutputError> {
     let mut candidate = out_directory.to_path_buf();
     for component in Path::new(relative_path).components() {
+        if component == Component::CurDir {
+            continue;
+        }
         candidate.push(component);
         if candidate.is_symlink() {
             return Err(fail_output_path(
@@ -2032,6 +2036,9 @@ fn ensure_output_parents(out_directory: &Path, relative_path: &Path) -> Result<(
     let mut parent = out_directory.to_path_buf();
     let parent_relative = relative_path.parent().unwrap_or(Path::new(""));
     for component in parent_relative.components() {
+        if component == Component::CurDir {
+            continue;
+        }
         parent.push(component);
         if parent.is_symlink() {
             return Err(fail_output_path(
@@ -2065,15 +2072,50 @@ fn ensure_output_parents(out_directory: &Path, relative_path: &Path) -> Result<(
 
 /// Returns whether one relative output path is unsafe to write.
 fn is_invalid_output_path(relative_path: &Path) -> bool {
-    if relative_path.is_absolute() {
-        return true;
+    let mut has_normal = false;
+    for component in relative_path.components() {
+        match component {
+            Component::Normal(_) => has_normal = true,
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return true,
+        }
     }
-    let mut components = relative_path.components();
-    match components.next() {
-        None => true,
-        Some(_) => relative_path
-            .components()
-            .any(|component| component == std::path::Component::ParentDir),
+    !has_normal
+}
+
+/// Returns the Python-normalized form of one relative output path.
+///
+/// Mirrors `pathlib.Path`: `.` segments and trailing separators vanish,
+/// leaving only the normal components Python would join and open.
+fn get_normalized_relative_path(relative_path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in relative_path.components() {
+        if let Component::Normal(part) = component {
+            normalized.push(part);
+        }
+    }
+    normalized
+}
+
+/// Returns the `pathlib.Path` normalization of the output directory.
+///
+/// Rebuilding from components drops trailing separators, which would
+/// otherwise make `is_symlink` dereference a link instead of seeing it.
+fn normalize_output_directory(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::RootDir => normalized.push(keys::PATH_SEPARATOR),
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::ParentDir => normalized.push(Component::ParentDir.as_os_str()),
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        path.to_path_buf()
+    } else {
+        normalized
     }
 }
 
@@ -2094,7 +2136,7 @@ fn write_one_output(
         )));
     }
     ensure_output_parents(out_directory, relative)?;
-    let path = out_directory.join(relative);
+    let path = out_directory.join(get_normalized_relative_path(relative));
     if path.is_symlink() {
         return Err(fail_output_path(keys::OUTPUT_PATH_SYMLINK_MESSAGE, &path));
     }
@@ -2115,7 +2157,6 @@ fn write_one_output(
             ));
         }
     };
-    use std::io::Write;
     match stream.write_all(text.as_bytes()) {
         Ok(()) => Ok(()),
         Err(error) => Err(fail_output_path_error(
@@ -2131,16 +2172,17 @@ pub fn write_outputs(
     outputs: &RenderedOutputs,
     out_directory: &Path,
 ) -> Result<Vec<String>, OutputError> {
-    check_output_directory(outputs, out_directory)?;
+    let out_directory = normalize_output_directory(out_directory);
+    check_output_directory(outputs, &out_directory)?;
     if out_directory.is_symlink() || !out_directory.is_dir() {
         return Err(fail_output_path(
             keys::OUTPUT_PATH_NOT_DIRECTORY_MESSAGE,
-            out_directory,
+            &out_directory,
         ));
     }
     let mut written = Vec::new();
     for (relative_path, text) in outputs {
-        write_one_output(out_directory, relative_path, text)?;
+        write_one_output(&out_directory, relative_path, text)?;
         written.push(relative_path.clone());
     }
     Ok(written)

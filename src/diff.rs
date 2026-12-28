@@ -55,14 +55,54 @@ pub fn unified_file_diff(path: &str, old_data: Option<&[u8]>, new_data: Option<&
     let from_file = diff_file_label(path, old_data, keys::DIFF_FROM_FILE_FORMAT);
     let to_file = diff_file_label(path, new_data, keys::DIFF_TO_FILE_FORMAT);
     if is_binary_diff_data(old_data) || is_binary_diff_data(new_data) {
-        return build_templated_text(
+        return replace_diff_placeholders(
             keys::DIFF_BINARY_FORMAT,
-            &[("{from_file}", &from_file), ("{to_file}", &to_file)],
+            "{from_file}",
+            &from_file,
+            "{to_file}",
+            &to_file,
         );
     }
     let old_lines = old_data.map_or_else(Vec::new, decode_text_lines);
     let new_lines = new_data.map_or_else(Vec::new, decode_text_lines);
     unified_diff_text(&old_lines, &new_lines, &from_file, &to_file)
+}
+
+/// Replaces two placeholders in one pass, so values stay literal.
+///
+/// Sequential replacement would also rewrite placeholder spellings that
+/// arrive inside the first value, unlike Python's f-string interpolation.
+fn replace_diff_placeholders(
+    template: &str,
+    first_name: &str,
+    first_value: &str,
+    second_name: &str,
+    second_value: &str,
+) -> String {
+    let mut replaced = String::new();
+    let mut rest = template;
+    loop {
+        let first_at = rest.find(first_name);
+        let second_at = rest.find(second_name);
+        match (first_at, second_at) {
+            (None, None) => {
+                replaced.push_str(rest);
+                break;
+            }
+            (Some(at), _) if second_at.is_none_or(|other| at <= other) => {
+                replaced.push_str(&rest[..at]);
+                replaced.push_str(first_value);
+                rest = &rest[at + first_name.len()..];
+            }
+            (_, Some(at)) => {
+                replaced.push_str(&rest[..at]);
+                replaced.push_str(second_value);
+                rest = &rest[at + second_name.len()..];
+            }
+            _ => unreachable!(),
+        }
+    }
+    replaced
 }
 
 /// Returns whether diff input bytes hold a NUL byte.
@@ -86,7 +126,7 @@ fn unified_diff_text(
     to_file: &str,
 ) -> String {
     let matcher = SequenceMatcher::new(old_lines, new_lines);
-    let groups = matcher.grouped_opcodes(3);
+    let groups = matcher.grouped_opcodes(keys::UNIFIED_DIFF_CONTEXT_LINES);
     let mut text = String::new();
     let mut started = false;
     for group in &groups {
@@ -363,14 +403,14 @@ impl<'a> SequenceMatcher<'a> {
 /// Returns the popular new lines CPython's autojunk rule excludes.
 fn popular_diff_lines(b: &[String]) -> HashSet<String> {
     let mut popular = HashSet::new();
-    if b.len() < 200 {
+    if b.len() < keys::DIFF_AUTOJUNK_MINIMUM_LENGTH {
         return popular;
     }
     let mut counts: HashMap<&String, usize> = HashMap::new();
     for line in b {
         *counts.entry(line).or_default() += 1;
     }
-    let threshold = b.len() / 100 + 1;
+    let threshold = b.len() / keys::DIFF_AUTOJUNK_DIVISOR + 1;
     for (line, count) in counts {
         if count > threshold {
             popular.insert(line.clone());

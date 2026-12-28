@@ -122,3 +122,12 @@ fn falls_back_without_manifest() {
     assert_eq!(filtered.len(), 1);
     assert!(filtered.contains_key("a.txt"));
 }
+
+/// Keeps a literal `{to_file}` filename spelling inside a binary diff.
+#[test]
+fn keeps_placeholder_spelling_in_binary_labels() {
+    assert_eq!(
+        diff::unified_file_diff("weird/{to_file}.txt", Some(b"\0a"), Some(b"b")),
+        "Binary files a/weird/{to_file}.txt and b/weird/{to_file}.txt differ\n"
+    );
+}

@@ -1164,3 +1164,9 @@ pub const DIFF_HEADER_TO_FORMAT: &str = "+++ {to_file}\n";
 pub const DIFF_HUNK_HEADER_FORMAT: &str = "@@ -{a_range} +{b_range} @@\n";
 /// Prefix marking an unchanged unified diff line.
 pub const DIFF_LINE_PREFIX_SPACE: &str = " ";
+/// Context lines kept around unified diff changes.
+pub const UNIFIED_DIFF_CONTEXT_LINES: usize = 3;
+/// Minimum new-side length for difflib autojunk exclusion.
+pub const DIFF_AUTOJUNK_MINIMUM_LENGTH: usize = 200;
+/// Divisor of the difflib autojunk popularity threshold.
+pub const DIFF_AUTOJUNK_DIVISOR: usize = 100;

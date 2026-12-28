@@ -89,7 +89,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
     match arguments.command {
         Command::Validate { config } => {
             let _config = otti_infra::config::load_config(&config).map_err(|error| error.0)?;
-            println!("ok: validated {}", config.display());
+            print_validated_message(&config);
             Ok(())
         }
         Command::Render {
@@ -181,11 +181,16 @@ fn run_list_targets(arguments: ListTargetsArguments<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// Prints the validate-only success line of the Python engine.
+fn print_validated_message(config: &Path) {
+    println!("ok: validated {}", config.display());
+}
+
 /// Executes the `render` command: validate-only, in-memory, or writing outputs.
 fn run_render(config: &Path, out: Option<PathBuf>, validate: bool) -> Result<(), String> {
     let loaded = otti_infra::config::load_config(config).map_err(|error| error.0)?;
     if validate && out.is_none() {
-        println!("ok: validated {}", config.display());
+        print_validated_message(config);
         return Ok(());
     }
     let repository_root = get_repository_root(config).unwrap_or_default();
