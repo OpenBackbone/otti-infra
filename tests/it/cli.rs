@@ -205,7 +205,12 @@ fn reads_changed_files_from_stdin() {
             config,
             common::constant::CHANGED_FILES_FROM_STDIN_ARGUMENT,
         ],
-        Some(&format!("{}\n\n", common::constant::CHANGED_DEMO_PATH)),
+        Some(&format!(
+            "{}{}{}",
+            common::constant::CHANGED_DEMO_PATH,
+            otti_infra::constant::CHANGED_PATH_LINE_BREAKS[0],
+            otti_infra::constant::CHANGED_PATH_LINE_BREAKS[0]
+        )),
     );
     assert!(success, "{stderr}");
     assert_eq!(
@@ -329,8 +334,9 @@ fn reads_changed_paths_from_stdin_on_carriage_returns() {
     let (_directory, config_directory) = common::build_example_config(None);
     let config = config_directory.to_str().expect("config path");
     let stdin_text = format!(
-        "{}\r{}",
+        "{}{}{}",
         common::constant::CHANGED_DEMO_PATH,
+        otti_infra::constant::CHANGED_PATH_LINE_BREAKS[1],
         otti_infra::constant::CHANGED_ROUTES_PATH
     );
     let (success, stdout, stderr) = run_cli(

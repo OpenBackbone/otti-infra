@@ -132,3 +132,5 @@ pub const EXAMPLE_CONFIG_RELATIVE_DIRECTORY: &str = "tests/data/config.example";
 pub const INVALID_IPV4_LAN_MESSAGE: &str = "$.hosts[1].lan: '999.1.1.1' is not a 'ipv4'";
 /// Schema message of the missing-host-id variant's hosts document.
 pub const MISSING_HOST_ID_MESSAGE: &str = "$.hosts[0]: 'id' is a required property";
+/// Separator between a document path and its error message.
+pub const ERROR_MESSAGE_SEPARATOR: &str = ": ";
