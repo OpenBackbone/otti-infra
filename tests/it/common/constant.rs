@@ -142,3 +142,13 @@ pub const REPOSITORY_EXAMPLE_NAME: &str = "repository.example";
 pub const TEMPLATE_TEST_ENV_KEY: &str = "TEMPLATE_TEST";
 /// Malformed template reference used by the rejection test.
 pub const UNKNOWN_TEMPLATE_REFERENCE: &str = "{bogus}";
+/// Blueprint fixture whose env key is an unquoted integer.
+pub const NUMERIC_ENV_KEY_BLUEPRINT: &str = "numeric-env-key";
+/// Blueprint fixture whose env uses the flow form with an integer key.
+pub const FLOW_NUMERIC_ENV_KEY_BLUEPRINT: &str = "flow-numeric-env-key";
+/// Blueprint fixture whose env value is the plain boolean word `yes`.
+pub const BOOLEAN_ENV_VALUE_BLUEPRINT: &str = "boolean-env-value";
+/// Blueprint fixture whose env value quotes the word `yes`.
+pub const QUOTED_ENV_VALUE_BLUEPRINT: &str = "quoted-env-value";
+/// Env key of the boolean/quoted blueprint fixtures.
+pub const SAMPLE_ENV_KEY: &str = "SAMPLE_KEY";

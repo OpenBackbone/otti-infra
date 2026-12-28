@@ -1028,3 +1028,22 @@ pub const WORKLOAD_ENV_LINE_FORMAT: &str = "{key}={value}";
 pub const DOT: &str = ".";
 /// Escape sequence replacing one dot in the public Alloy zone regex.
 pub const ESCAPED_DOT: &str = "\\\\.";
+/// Python representation of a boolean true key.
+pub const PYTHON_TRUE_VALUE: &str = "True";
+/// Python representation of a boolean false key.
+pub const PYTHON_FALSE_VALUE: &str = "False";
+/// Python representation of a null key.
+pub const PYTHON_NONE_VALUE: &str = "None";
+/// Python representation of an infinite float key.
+pub const PYTHON_INF_VALUE: &str = "inf";
+/// Python representation of a NaN float key.
+pub const PYTHON_NAN_VALUE: &str = "nan";
+/// Separator joining Python representation list items.
+/// Separator between a Python dict repr key and value.
+pub const COLON_SPACE: &str = ": ";
+/// Suffix spelling a UTC zone in a Python datetime.
+pub const UTC_TIMESTAMP_SUFFIX: &str = " +00:00";
+/// Prefix joining a float mantissa to its Python exponent.
+pub const PYTHON_EXPONENT_PREFIX: &str = "e+";
+/// Quote character of a Python string representation.
+pub const SINGLE_QUOTE: &str = "'";

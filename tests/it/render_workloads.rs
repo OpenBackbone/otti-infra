@@ -120,6 +120,83 @@ fn renders_observability_prometheus() {
     );
 }
 
+/// Returns the expected `service.yaml` path of one blueprint fixture.
+fn blueprint_manifest_path(project: &str) -> String {
+    repository_root()
+        .join(keys::PLATFORM_BLUEPRINTS_PATH)
+        .join(project)
+        .join(keys::SERVICE_MANIFEST_FILENAME)
+        .display()
+        .to_string()
+}
+
+/// Fails with the Python message on an integer blueprint env key.
+#[test]
+fn rejects_numeric_blueprint_env_key() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::NUMERIC_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("numeric env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `123`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
+/// Fails with the Python message on a flow-style integer blueprint env key.
+#[test]
+fn rejects_flow_numeric_blueprint_env_key() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::FLOW_NUMERIC_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("flow numeric env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `123`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
+/// Fails with the Python message on a plain `yes` blueprint env value.
+#[test]
+fn rejects_boolean_blueprint_env_value() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::BOOLEAN_ENV_VALUE_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("boolean env value fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: env `{}` must be a string",
+            blueprint_manifest_path(project),
+            common::constant::SAMPLE_ENV_KEY
+        )
+    );
+}
+
+/// Accepts a quoted `yes` blueprint env value as a string.
+#[test]
+fn accepts_quoted_blueprint_env_value() {
+    let (_directory, config) = load_example_config();
+    let values = render_workloads::blueprint_env_values(
+        &config,
+        &repository_root(),
+        common::constant::QUOTED_ENV_VALUE_BLUEPRINT,
+    )
+    .expect("quoted env value loads");
+    assert_eq!(
+        values
+            .get(common::constant::SAMPLE_ENV_KEY)
+            .and_then(Value::as_str),
+        Some("yes")
+    );
+}
+
 /// Fails when a workload env value names an unknown template reference.
 #[test]
 fn rejects_unknown_template_reference() {

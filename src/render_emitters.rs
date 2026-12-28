@@ -1475,7 +1475,7 @@ fn is_canonical_number_spelling(value: &str) -> bool {
 /// Mirrors PyYAML's int and float resolver patterns exactly: octal is
 /// `0[0-7_]+`, sexagesimal groups are `[0-5]?[0-9]`, and a float exponent
 /// must carry a sign.
-fn is_yaml_11_numeric(value: &str) -> bool {
+pub(crate) fn is_yaml_11_numeric(value: &str) -> bool {
     let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
     if unsigned.is_empty() {
         return false;
@@ -1490,7 +1490,7 @@ fn is_yaml_11_numeric(value: &str) -> bool {
 }
 
 /// Returns whether a scalar resolves to a YAML 1.1 integer.
-fn is_yaml_11_int(unsigned: &str) -> bool {
+pub(crate) fn is_yaml_11_int(unsigned: &str) -> bool {
     if let Some(rest) = unsigned.strip_prefix("0b") {
         return is_yaml_11_digit_run(rest, 2);
     }
@@ -1517,7 +1517,7 @@ fn is_yaml_11_octal(text: &str) -> bool {
 }
 
 /// Returns whether a scalar is a YAML 1.1 float.
-fn is_yaml_11_float(unsigned: &str) -> bool {
+pub(crate) fn is_yaml_11_float(unsigned: &str) -> bool {
     is_yaml_11_decimal_float(unsigned)
         || is_yaml_11_leading_dot_float(unsigned)
         || is_yaml_11_sexagesimal_float(unsigned)
@@ -1649,7 +1649,7 @@ fn is_digit_underscore_run_or_empty(text: &str) -> bool {
 ///
 /// PyYAML accepts a plain `YYYY-MM-DD` date, or a datetime with a `T` or
 /// whitespace separator and `HH:MM:SS` with optional fraction and zone.
-fn is_yaml_11_timestamp(value: &str) -> bool {
+pub(crate) fn is_yaml_11_timestamp(value: &str) -> bool {
     is_yaml_11_date(value) || is_yaml_11_datetime(value)
 }
 
