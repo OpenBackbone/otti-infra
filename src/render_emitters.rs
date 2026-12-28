@@ -434,11 +434,11 @@ pub fn format_yaml_scalar(value: &str) -> String {
 }
 
 /// Returns whether the plain scalar parses back to the same string.
+///
+/// PyYAML resolves YAML 1.1 scalars, so words like `on` and numbers like
+/// `1:30` must be quoted even though serde_yaml reads them as strings.
 fn parses_back_to_same_string(value: &str) -> bool {
-    match serde_yaml::from_str::<serde_yaml::Value>(value) {
-        Ok(serde_yaml::Value::String(parsed)) => parsed == value,
-        _ => false,
-    }
+    !yaml_11_resolves_non_string(value)
 }
 
 /// Returns the compiled plain YAML scalar pattern.
@@ -1429,10 +1429,16 @@ fn yaml_11_resolves_non_string(value: &str) -> bool {
 
 /// Returns whether a plain emitted scalar was a string PyYAML would quote.
 ///
-/// Canonical number spellings stay plain: they are emitted numbers, and
-/// serde_yaml already single-quotes the corresponding strings itself.
+/// Canonical non-string spellings stay plain: they are emitted booleans,
+/// nulls and numbers, and serde_yaml already quotes the corresponding
+/// strings itself.
 fn yaml_11_plain_string_needs_quotes(value: &str) -> bool {
-    yaml_11_resolves_non_string(value) && !is_canonical_number_spelling(value)
+    yaml_11_resolves_non_string(value) && !is_canonical_non_string_spelling(value)
+}
+
+/// Returns whether a scalar is spelled exactly as a non-string value emits.
+fn is_canonical_non_string_spelling(value: &str) -> bool {
+    matches!(value, "true" | "false" | "null") || is_canonical_number_spelling(value)
 }
 
 /// Returns whether a scalar is spelled exactly as its numeric value emits.

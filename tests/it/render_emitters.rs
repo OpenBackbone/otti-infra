@@ -115,6 +115,52 @@ fn renders_yaml_near_miss_scalars_like_python() {
     );
 }
 
+/// Renders actual booleans and nulls plain, but their string forms quoted.
+#[test]
+fn renders_yaml_non_string_scalars_plain() {
+    let document = serde_json::json!({
+        "flag": true,
+        "off_flag": false,
+        "empty": null,
+        "string_true": "true",
+        "string_null": "null",
+        "word": "yes",
+    });
+    let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
+    assert_eq!(
+        rendered,
+        "# Rendered from config/; do not edit.\nflag: true\noff_flag: false\nempty: null\nstring_true: 'true'\nstring_null: 'null'\nword: 'yes'\n"
+    );
+}
+
+/// Formats Prometheus scalars exactly like the Python engine.
+#[test]
+fn formats_yaml_scalars_like_python() {
+    let cases = [
+        ("on", "\"on\""),
+        ("yes", "\"yes\""),
+        ("08", "08"),
+        ("1:30", "\"1:30\""),
+        ("07", "\"07\""),
+        ("app", "app"),
+        ("1.0e3", "1.0e3"),
+        ("true", "\"true\""),
+        ("2024-01-02", "\"2024-01-02\""),
+        ("a b", "\"a b\""),
+        ("1_000", "\"1_000\""),
+        ("~", "\"~\""),
+        ("null", "\"null\""),
+        (".inf", "\".inf\""),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(
+            render_emitters::format_yaml_scalar(value),
+            expected,
+            "scalar {value:?}"
+        );
+    }
+}
+
 /// Renders multiline strings single-quoted folded, like PyYAML.
 #[test]
 fn renders_yaml_multiline_scalars_like_python() {
