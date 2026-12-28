@@ -1,0 +1,30 @@
+{
+  "portal": true,
+  "metrics": true,
+  "routes": [
+    {
+      "name": "app",
+      "hostname": "app.example.com",
+      "access": "browser-mfa",
+      "mfa_bypass_paths": [
+        "/static/*"
+      ],
+      "upstream": "198.51.100.10:18080",
+      "target": "http://198.51.100.10:8080"
+    },
+    {
+      "project": "demo",
+      "service": "demo",
+      "hostname": "demo.example.com",
+      "port": 8081,
+      "access": "browser-mfa",
+      "upstream": "198.51.100.10:18080"
+    },
+    {
+      "name": "direct",
+      "hostname": "direct.example.com",
+      "access": "native",
+      "upstream": "198.51.100.20:9000"
+    }
+  ]
+}

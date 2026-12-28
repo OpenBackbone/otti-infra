@@ -628,3 +628,46 @@ pub const OBSERVABILITY_TEMPLATE_PATH: &str =
 pub const MANAGED_MANIFEST_FILENAME: &str = ".managed-files";
 /// Prefix of staged upload files excluded from diffs.
 pub const STAGE_PREFIX: &str = ".stage.";
+/// Format version stamped into rendered Otti agent documents.
+pub const FORMAT_VERSION: i64 = 1;
+/// Port of the Otti server on the designated server host.
+pub const OTTI_SERVER_PORT: i64 = 8787;
+/// State directory stamped into rendered Otti agent documents.
+pub const OTTI_STATE_DIR: &str = "/var/lib/otti-agent";
+/// Port of the fixed Traefik traffic listener.
+pub const TRAEFIK_LISTENER_PORT: i64 = 18080;
+/// Port of the fixed Traefik management listener.
+pub const TRAEFIK_MANAGEMENT_PORT: i64 = 18081;
+/// The `checkout` field of one deploy hosts entry.
+pub const CHECKOUT_FIELD_KEY: &str = "checkout";
+/// The `upstream` field of one routes manifest entry.
+pub const UPSTREAM_KEY: &str = "upstream";
+/// Probe kind of a probe defined in `probes.yaml`.
+pub const KIND_LOCAL: &str = "local";
+/// Probe kind of a probe derived from a route.
+pub const KIND_EXTERNAL: &str = "external";
+/// Probe module asserting an authenticated browser-MFA page.
+pub const MODULE_HTTP_MFA: &str = "http_mfa";
+/// Label keys of one probe entry, in rendered order.
+pub const PROBE_LABEL_KEYS: [&str; 4] = [KIND_KEY, MODULE_KEY, ROUTE_KEY, SERVICE_KEY];
+/// The `devices` key of the Otti inventory document.
+pub const DEVICES_KEY: &str = "devices";
+/// The `type` key of one inventory transport document.
+pub const TYPE_KEY: &str = "type";
+/// The `destination` key of one inventory transport document.
+pub const DESTINATION_KEY: &str = "destination";
+/// Field keys kept, in order, from one inventory transport document.
+pub const INVENTORY_TRANSPORT_FIELD_KEYS: [&str; 5] =
+    [TYPE_KEY, TARGET_KEY, DESTINATION_KEY, ADDRESS_KEY, PORT_KEY];
+/// The `user` key of one host deploy or SSH document.
+pub const USER_KEY: &str = "user";
+/// The `server_url` key of one Otti agent document.
+pub const SERVER_URL_KEY: &str = "server_url";
+/// The `state_dir` key of one Otti agent document.
+pub const STATE_DIR_KEY: &str = "state_dir";
+/// Plain YAML scalar pattern from the Python engine.
+pub const PLAIN_YAML_SCALAR_PATTERN: &str = r"^[A-Za-z0-9._~:/@?&=%+-]+$";
+/// Cache of the compiled plain YAML scalar pattern.
+pub(crate) static PLAIN_YAML_SCALAR_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Column width PyYAML folds long YAML scalars at.
+pub const YAML_WRAP_WIDTH: usize = 80;

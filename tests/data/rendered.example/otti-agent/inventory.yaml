@@ -1,0 +1,31 @@
+# Rendered from config/; do not edit.
+format: 1
+devices:
+- name: sensor-01
+  kind: device
+  metadata:
+    designation: device
+    access_scope: private
+  ttl_seconds: 3600
+  transport:
+    type: adb
+    target: mdns:adb-example-device
+- name: sensor-02
+  kind: device
+  metadata:
+    designation: device
+    access_scope: private
+  ttl_seconds: 300
+  mac_address: 02:00:00:00:00:31
+  transport:
+    type: ping
+    address: 192.0.2.31
+- name: sensor-03
+  kind: device
+  metadata:
+    designation: device
+    access_scope: private
+  transport:
+    type: tcp
+    address: 192.0.2.41
+    port: 8080

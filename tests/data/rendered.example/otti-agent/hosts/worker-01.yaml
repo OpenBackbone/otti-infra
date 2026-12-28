@@ -1,0 +1,24 @@
+# Rendered from config/; do not edit.
+format: 1
+server_url: http://198.51.100.10:8787
+name: worker-01
+kind: vm
+state_dir: /var/lib/otti-agent
+metadata:
+  designation: host
+  access_scope: private
+  grafana: worker
+  lan: 192.0.2.20
+  mesh: 198.51.100.20
+collectors:
+- type: docker
+native_services:
+- name: tool-service
+  labels:
+    io.otti.route.direct.host: direct.example.com
+    io.otti.route.direct.via: svc:edge-01/caddy/caddy
+    io.otti.route.direct.note: native access; Clients authenticate against the service
+      themselves.
+  metadata:
+    designation: tool
+    access_scope: public

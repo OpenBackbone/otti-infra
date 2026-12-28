@@ -1,0 +1,16 @@
+{
+  "demo": {
+    "hosts": "worker ctrl",
+    "target": "deploy@192.0.2.10",
+    "checkout": "/srv/app",
+    "mode": "pipeline",
+    "build_on": "worker"
+  },
+  "worker-agent": {
+    "hosts": "worker",
+    "target": "deploy@198.51.100.20",
+    "checkout": "/srv/deploy",
+    "mode": "manual",
+    "reason": "installed by hand on the host"
+  }
+}

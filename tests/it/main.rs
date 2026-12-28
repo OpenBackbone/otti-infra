@@ -3,4 +3,5 @@
 mod cli;
 mod common;
 mod config;
+mod render_emitters;
 mod topology;

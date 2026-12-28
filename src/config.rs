@@ -3243,7 +3243,10 @@ fn resolve_probe_address(
 }
 
 /// Builds one local probe's target string from its host and definition.
-fn local_probe_target(host: Option<&Value>, probe: &Value) -> Result<String, ConfigError> {
+pub(crate) fn local_probe_target(
+    host: Option<&Value>,
+    probe: &Value,
+) -> Result<String, ConfigError> {
     if let Some(internal) = probe
         .get(keys::INTERNAL_TARGET_KEY)
         .filter(|value| !value.is_null())
