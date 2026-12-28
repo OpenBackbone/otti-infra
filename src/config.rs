@@ -3292,6 +3292,14 @@ pub(crate) fn get_route_compose_project(route: &Value) -> Option<&str> {
         .and_then(Value::as_str)
 }
 
+/// Returns the workload project named by a route, when it has one.
+pub(crate) fn get_route_workload_project(route: &Value) -> Option<&str> {
+    route
+        .get(keys::WORKLOAD_KEY)
+        .and_then(|workload| workload.get(keys::PROJECT_KEY))
+        .and_then(Value::as_str)
+}
+
 /// Indexes route documents by their `name`, when they have one.
 fn get_routes_by_name(routes: &[Value]) -> BTreeMap<String, Value> {
     let mut by_name = BTreeMap::new();

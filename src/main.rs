@@ -90,6 +90,8 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 exclude_projects,
                 scope,
                 include_manual,
+                changed_files: Vec::new(),
+                repository_root: None,
             };
             let targets = otti_infra::topology::resolve_targets(&loaded, &selection)
                 .map_err(|error| error.0)?;
