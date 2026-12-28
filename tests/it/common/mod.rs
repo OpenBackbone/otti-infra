@@ -20,7 +20,7 @@ pub fn build_example_config(variant: Option<&str>) -> (tempfile::TempDir, std::p
 }
 
 /// Recursively copies one fixture directory over a destination directory.
-fn copy_directory(source: &Path, destination: &Path) {
+pub fn copy_directory(source: &Path, destination: &Path) {
     for entry in walk_files(source) {
         let relative = entry
             .strip_prefix(source)
