@@ -10,8 +10,9 @@ use crate::render_emitters::{
     RenderedOutputs, build_route_label_key, build_templated_text, get_string_field, route_via_chain,
 };
 use crate::render_ingress::{build_compose_override, build_object};
-use saphyr_parser::{Event, Parser, ScalarStyle};
+use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -495,6 +496,8 @@ enum ManifestValue {
     Timestamp(String),
     /// YAML string.
     Str(String),
+    /// YAML binary data in its base64 source text.
+    Bytes(String),
     /// YAML sequence.
     Seq(Vec<ManifestValue>),
     /// YAML mapping in document order, duplicate keys already collapsed.
@@ -529,7 +532,7 @@ fn get_python_int_string(negative: bool, unsigned: &str) -> String {
     match folded {
         Some(0) => "0".to_string(),
         Some(value) if negative => {
-            format!("{}{}", "-", value.unsigned_abs())
+            format!("{}{}", keys::NEGATIVE_SIGN, value.unsigned_abs())
         }
         Some(value) => value.to_string(),
         None => get_decimal_fallback_int_string(negative, unsigned),
@@ -543,6 +546,9 @@ fn get_folded_manifest_int(unsigned: &str) -> Option<i128> {
     }
     if let Some(rest) = unsigned.strip_prefix("0x") {
         return fold_manifest_int(rest, 16);
+    }
+    if let Some(rest) = unsigned.strip_prefix("0o") {
+        return fold_manifest_int(rest, 8);
     }
     if unsigned.contains(':') {
         return fold_sexagesimal_int(unsigned);
@@ -575,7 +581,7 @@ fn get_decimal_fallback_int_string(negative: bool, unsigned: &str) -> String {
     let trimmed = cleaned.trim_start_matches('0');
     let digits = if trimmed.is_empty() { "0" } else { trimmed };
     if negative && digits != "0" {
-        format!("{}{}", "-", digits)
+        format!("{}{}", keys::NEGATIVE_SIGN, digits)
     } else {
         digits.to_string()
     }
@@ -632,16 +638,18 @@ fn get_sexagesimal_float_value(negative: bool, unsigned: &str) -> f64 {
 
 /// Returns whether one plain scalar is a PyYAML null word.
 fn is_manifest_null_word(text: &str) -> bool {
-    matches!(text, "" | "~" | "null" | "Null" | "NULL")
+    keys::MANIFEST_NULL_WORDS.contains(&text)
 }
 
 /// Returns the boolean of one PyYAML boolean word, when it is one.
 fn get_manifest_bool_word(text: &str) -> Option<bool> {
-    match text {
-        "true" | "True" | "TRUE" | "yes" | "Yes" | "YES" | "on" | "On" | "ON" => Some(true),
-        "false" | "False" | "FALSE" | "no" | "No" | "NO" | "off" | "Off" | "OFF" => Some(false),
-        _ => None,
+    if keys::MANIFEST_TRUE_WORDS.contains(&text) {
+        return Some(true);
     }
+    if keys::MANIFEST_FALSE_WORDS.contains(&text) {
+        return Some(false);
+    }
+    None
 }
 
 /// Resolves one plain scalar the way PyYAML's safe loader does.
@@ -655,9 +663,12 @@ fn resolve_plain_manifest_scalar(text: &str) -> ManifestValue {
     if crate::render_emitters::is_yaml_11_timestamp(text) {
         return ManifestValue::Timestamp(text.to_string());
     }
-    let (negative, unsigned) = match text.strip_prefix('-') {
+    let (negative, unsigned) = match text.strip_prefix(keys::NEGATIVE_SIGN) {
         Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
+        None => (
+            false,
+            text.strip_prefix(keys::POSITIVE_SIGN).unwrap_or(text),
+        ),
     };
     if crate::render_emitters::is_yaml_11_int(unsigned) {
         return ManifestValue::Int(get_python_int_string(negative, unsigned));
@@ -668,12 +679,160 @@ fn resolve_plain_manifest_scalar(text: &str) -> ManifestValue {
     ManifestValue::Str(text.to_string())
 }
 
-/// Resolves one scanned scalar event, keeping non-plain styles as strings.
-fn resolve_manifest_scalar(text: &str, style: ScalarStyle, has_tag: bool) -> ManifestValue {
-    if style == ScalarStyle::Plain && !has_tag {
-        return resolve_plain_manifest_scalar(text);
+/// Fails one invalid tagged manifest scalar like the safe loader does.
+fn fail_tagged_manifest_scalar(text: &str, suffix: &str) -> String {
+    build_templated_text(
+        keys::INVALID_TAGGED_MANIFEST_SCALAR_MESSAGE,
+        &[("{text}", text), ("{suffix}", suffix)],
+    )
+}
+
+/// Returns whether one unsigned scalar is valid for an explicit `!!int` tag.
+fn is_tagged_manifest_int(unsigned: &str) -> bool {
+    if let Some(rest) = unsigned.strip_prefix("0b") {
+        return !rest.is_empty()
+            && rest
+                .chars()
+                .all(|character| matches!(character, '0' | '1' | '_'));
     }
-    ManifestValue::Str(text.to_string())
+    if let Some(rest) = unsigned.strip_prefix("0x") {
+        return !rest.is_empty()
+            && rest
+                .chars()
+                .all(|character| character.is_ascii_hexdigit() || character == '_');
+    }
+    if let Some(rest) = unsigned.strip_prefix("0o") {
+        return !rest.is_empty()
+            && rest
+                .chars()
+                .all(|character| matches!(character, '0'..='7' | '_'));
+    }
+    crate::render_emitters::is_yaml_11_int(unsigned)
+}
+
+/// Resolves one scalar carrying an explicit core-schema tag.
+fn resolve_tagged_manifest_scalar(text: &str, suffix: &str) -> Result<ManifestValue, String> {
+    if suffix == keys::YAML_TAG_BOOL_SUFFIX {
+        return match get_manifest_bool_word(text) {
+            Some(value) => Ok(ManifestValue::Bool(value)),
+            None => Err(fail_tagged_manifest_scalar(text, suffix)),
+        };
+    }
+    if suffix == keys::YAML_TAG_INT_SUFFIX {
+        return resolve_tagged_manifest_int(text, suffix);
+    }
+    if suffix == keys::YAML_TAG_FLOAT_SUFFIX {
+        return resolve_tagged_manifest_float(text, suffix);
+    }
+    if suffix == keys::YAML_TAG_STR_SUFFIX {
+        return Ok(ManifestValue::Str(text.to_string()));
+    }
+    if suffix == keys::TYPE_NULL {
+        return Ok(ManifestValue::Null);
+    }
+    if suffix == keys::YAML_TAG_TIMESTAMP_SUFFIX {
+        return if crate::render_emitters::is_yaml_11_timestamp(text) {
+            Ok(ManifestValue::Timestamp(text.to_string()))
+        } else {
+            Err(fail_tagged_manifest_scalar(text, suffix))
+        };
+    }
+    if suffix == keys::YAML_TAG_BINARY_SUFFIX {
+        let cleaned: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+        return Ok(ManifestValue::Bytes(cleaned));
+    }
+    Err(fail_tagged_manifest_scalar(text, suffix))
+}
+
+/// Resolves one `!!int` scalar.
+fn resolve_tagged_manifest_int(text: &str, suffix: &str) -> Result<ManifestValue, String> {
+    let (negative, unsigned) = match text.strip_prefix(keys::NEGATIVE_SIGN) {
+        Some(rest) => (true, rest),
+        None => (
+            false,
+            text.strip_prefix(keys::POSITIVE_SIGN).unwrap_or(text),
+        ),
+    };
+    if is_tagged_manifest_int(unsigned) {
+        return Ok(ManifestValue::Int(get_python_int_string(
+            negative, unsigned,
+        )));
+    }
+    Err(fail_tagged_manifest_scalar(text, suffix))
+}
+
+/// Returns whether one unsigned scalar is a sexagesimal float for `!!float`.
+fn is_tagged_sexagesimal_float(unsigned: &str) -> bool {
+    let (head, tail) = match unsigned.split_once('.') {
+        Some(pair) => pair,
+        None => return false,
+    };
+    let groups_ok = head.split(':').all(|group| {
+        !group.is_empty()
+            && group
+                .chars()
+                .all(|character| character.is_ascii_digit() || character == '_')
+    });
+    let tail_ok = !tail.is_empty()
+        && tail
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '_');
+    groups_ok && tail_ok && head.contains(':')
+}
+
+/// Resolves one `!!float` scalar.
+fn resolve_tagged_manifest_float(text: &str, suffix: &str) -> Result<ManifestValue, String> {
+    let (negative, unsigned) = match text.strip_prefix(keys::NEGATIVE_SIGN) {
+        Some(rest) => (true, rest),
+        None => (
+            false,
+            text.strip_prefix(keys::POSITIVE_SIGN).unwrap_or(text),
+        ),
+    };
+    let cleaned: String = unsigned
+        .chars()
+        .filter(|character| *character != '_')
+        .collect();
+    let valid = matches!(
+        unsigned,
+        ".inf" | ".Inf" | ".INF" | ".nan" | ".NaN" | ".NAN"
+    ) || is_tagged_sexagesimal_float(unsigned)
+        || (!cleaned.is_empty() && cleaned.parse::<f64>().is_ok());
+    if valid {
+        return Ok(ManifestValue::Float(get_python_float_value(
+            negative, unsigned,
+        )));
+    }
+    Err(fail_tagged_manifest_scalar(text, suffix))
+}
+
+/// Resolves one scanned scalar event, applying explicit tags like PyYAML.
+fn resolve_manifest_scalar(
+    text: &str,
+    style: ScalarStyle,
+    tag: Option<&Cow<'_, Tag>>,
+) -> Result<ManifestValue, String> {
+    match tag {
+        Some(tag) if tag.is_yaml_core_schema() => resolve_tagged_manifest_scalar(text, &tag.suffix),
+        Some(tag) => Err(fail_tagged_manifest_scalar(text, &tag.suffix)),
+        None if style == ScalarStyle::Plain => Ok(resolve_plain_manifest_scalar(text)),
+        None => Ok(ManifestValue::Str(text.to_string())),
+    }
+}
+
+/// Checks one collection tag against the collection kind it arrived on.
+fn check_manifest_collection_tag(
+    tag: &Option<Cow<'_, Tag>>,
+    expected_suffix: &str,
+) -> Result<(), String> {
+    match tag {
+        None => Ok(()),
+        Some(tag) if tag.is_yaml_core_schema() && tag.suffix == expected_suffix => Ok(()),
+        Some(tag) => Err(build_templated_text(
+            keys::INVALID_MANIFEST_NODE_TAG_MESSAGE,
+            &[("{suffix}", &tag.suffix)],
+        )),
+    }
 }
 
 /// Returns Python's `repr` spelling of one float value.
@@ -683,12 +842,12 @@ fn get_python_float_string(value: f64) -> String {
     }
     if value.is_infinite() {
         return if value.is_sign_negative() {
-            format!("{}{}", "-", keys::PYTHON_INF_VALUE)
+            format!("{}{}", keys::NEGATIVE_SIGN, keys::PYTHON_INF_VALUE)
         } else {
             keys::PYTHON_INF_VALUE.to_string()
         };
     }
-    let text = format!("{value:?}");
+    let text = format!("{:?}", value);
     match text.split_once('e') {
         Some((head, exponent)) if !exponent.starts_with('-') && !exponent.starts_with('+') => {
             format!("{}{}{}", head, keys::PYTHON_EXPONENT_PREFIX, exponent)
@@ -709,41 +868,41 @@ fn get_python_timestamp_string(text: &str) -> String {
 /// Returns Python's `str` spelling of one manifest value, for error messages.
 fn get_manifest_python_str(value: &ManifestValue) -> String {
     match value {
+        ManifestValue::Str(text) => text.clone(),
+        ManifestValue::Seq(_) | ManifestValue::Map(_) | ManifestValue::Bytes(_) => {
+            get_manifest_python_repr(value)
+        }
         ManifestValue::Null => keys::PYTHON_NONE_VALUE.to_string(),
         ManifestValue::Bool(true) => keys::PYTHON_TRUE_VALUE.to_string(),
         ManifestValue::Bool(false) => keys::PYTHON_FALSE_VALUE.to_string(),
         ManifestValue::Int(text) => text.clone(),
         ManifestValue::Float(number) => get_python_float_string(*number),
         ManifestValue::Timestamp(text) => get_python_timestamp_string(text),
-        ManifestValue::Str(text) => text.clone(),
-        ManifestValue::Seq(items) => {
-            let parts: Vec<String> = items.iter().map(get_manifest_python_repr).collect();
-            format!("[{}]", parts.join(keys::COMMA_SEPARATOR))
-        }
-        ManifestValue::Map(entries) => {
-            let parts: Vec<String> = entries
-                .iter()
-                .map(|(key, entry_value)| {
-                    format!(
-                        "{}{}{}",
-                        get_manifest_python_repr(key),
-                        keys::COLON_SPACE,
-                        get_manifest_python_repr(entry_value)
-                    )
-                })
-                .collect();
-            format!("{{{}}}", parts.join(keys::COMMA_SEPARATOR))
-        }
     }
 }
 
 /// Returns Python's `repr` spelling of one manifest value inside a container.
 fn get_manifest_python_repr(value: &ManifestValue) -> String {
     match value {
-        ManifestValue::Str(text) => format!("{}{}{}", keys::SINGLE_QUOTE, text, keys::SINGLE_QUOTE),
+        ManifestValue::Str(text) => {
+            format!("{}{}{}", keys::SINGLE_QUOTE, text, keys::SINGLE_QUOTE)
+        }
+        ManifestValue::Bytes(text) => {
+            format!(
+                "{}{}{}",
+                keys::PYTHON_BYTES_PREFIX,
+                text,
+                keys::SINGLE_QUOTE
+            )
+        }
         ManifestValue::Seq(items) => {
             let parts: Vec<String> = items.iter().map(get_manifest_python_repr).collect();
-            format!("[{}]", parts.join(keys::COMMA_SEPARATOR))
+            format!(
+                "{}{}{}",
+                keys::OPEN_BRACKET,
+                parts.join(keys::COMMA_SEPARATOR),
+                keys::CLOSE_BRACKET
+            )
         }
         ManifestValue::Map(entries) => {
             let parts: Vec<String> = entries
@@ -757,7 +916,12 @@ fn get_manifest_python_repr(value: &ManifestValue) -> String {
                     )
                 })
                 .collect();
-            format!("{{{}}}", parts.join(keys::COMMA_SEPARATOR))
+            format!(
+                "{}{}{}",
+                keys::OPEN_BRACE,
+                parts.join(keys::COMMA_SEPARATOR),
+                keys::CLOSE_BRACE
+            )
         }
         other => get_manifest_python_str(other),
     }
@@ -781,6 +945,7 @@ fn manifest_to_json(value: &ManifestValue) -> Value {
         },
         ManifestValue::Timestamp(text) => Value::String(text.clone()),
         ManifestValue::Str(text) => Value::String(text.clone()),
+        ManifestValue::Bytes(text) => Value::String(text.clone()),
         ManifestValue::Seq(items) => Value::Array(items.iter().map(manifest_to_json).collect()),
         ManifestValue::Map(entries) => {
             let mut object = Map::new();
@@ -871,7 +1036,7 @@ impl<'input> ManifestBuilder<'input> {
     fn build_value(&mut self) -> Result<ManifestValue, String> {
         match self.next_builder_event() {
             Some(Event::Scalar(text, style, anchor_id, tag)) => {
-                let value = resolve_manifest_scalar(&text, style, tag.is_some());
+                let value = resolve_manifest_scalar(&text, style, tag.as_ref())?;
                 self.register_anchor(anchor_id, &value);
                 Ok(value)
             }
@@ -880,8 +1045,14 @@ impl<'input> ManifestBuilder<'input> {
                 .get(&anchor_id)
                 .cloned()
                 .unwrap_or(ManifestValue::Null)),
-            Some(Event::SequenceStart(anchor_id, _)) => self.build_sequence(anchor_id),
-            Some(Event::MappingStart(anchor_id, _)) => self.build_mapping(anchor_id),
+            Some(Event::SequenceStart(anchor_id, tag)) => {
+                check_manifest_collection_tag(&tag, keys::YAML_TAG_SEQ_SUFFIX)?;
+                self.build_sequence(anchor_id)
+            }
+            Some(Event::MappingStart(anchor_id, tag)) => {
+                check_manifest_collection_tag(&tag, keys::YAML_TAG_MAP_SUFFIX)?;
+                self.build_mapping(anchor_id)
+            }
             _ => Ok(ManifestValue::Null),
         }
     }

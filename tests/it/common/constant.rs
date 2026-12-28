@@ -152,3 +152,13 @@ pub const BOOLEAN_ENV_VALUE_BLUEPRINT: &str = "boolean-env-value";
 pub const QUOTED_ENV_VALUE_BLUEPRINT: &str = "quoted-env-value";
 /// Env key of the boolean/quoted blueprint fixtures.
 pub const SAMPLE_ENV_KEY: &str = "SAMPLE_KEY";
+/// Blueprint fixture whose env value carries an explicit boolean tag.
+pub const TAGGED_BOOLEAN_ENV_VALUE_BLUEPRINT: &str = "tagged-boolean-env-value";
+/// Blueprint fixture whose env value carries an explicit integer tag.
+pub const TAGGED_INTEGER_ENV_VALUE_BLUEPRINT: &str = "tagged-integer-env-value";
+/// Blueprint fixture whose env value carries an explicit string tag.
+pub const TAGGED_STRING_ENV_VALUE_BLUEPRINT: &str = "tagged-string-env-value";
+/// Blueprint fixture whose env key carries an explicit integer tag.
+pub const TAGGED_INTEGER_ENV_KEY_BLUEPRINT: &str = "tagged-integer-env-key";
+/// Env key of the tagged boolean blueprint fixture.
+pub const FLAG_ENV_KEY: &str = "FLAG";

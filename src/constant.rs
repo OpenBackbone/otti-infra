@@ -1047,3 +1047,49 @@ pub const UTC_TIMESTAMP_SUFFIX: &str = " +00:00";
 pub const PYTHON_EXPONENT_PREFIX: &str = "e+";
 /// Quote character of a Python string representation.
 pub const SINGLE_QUOTE: &str = "'";
+/// Sign marking a negative manifest number.
+pub const NEGATIVE_SIGN: &str = "-";
+/// Sign marking a positive manifest number.
+pub const POSITIVE_SIGN: &str = "+";
+/// Opening bracket of a Python list representation.
+pub const OPEN_BRACKET: &str = "[";
+/// Closing bracket of a Python list representation.
+pub const CLOSE_BRACKET: &str = "]";
+/// Opening brace of a Python dict representation.
+pub const OPEN_BRACE: &str = "{";
+/// Closing brace of a Python dict representation.
+pub const CLOSE_BRACE: &str = "}";
+/// Prefix of a Python bytes representation.
+pub const PYTHON_BYTES_PREFIX: &str = "b'";
+/// Core-schema tag suffix resolving a scalar as boolean.
+pub const YAML_TAG_BOOL_SUFFIX: &str = "bool";
+/// Core-schema tag suffix resolving a scalar as integer.
+pub const YAML_TAG_INT_SUFFIX: &str = "int";
+/// Core-schema tag suffix resolving a scalar as float.
+pub const YAML_TAG_FLOAT_SUFFIX: &str = "float";
+/// Core-schema tag suffix resolving a scalar as string.
+pub const YAML_TAG_STR_SUFFIX: &str = "str";
+/// Core-schema tag suffix resolving a scalar as timestamp.
+pub const YAML_TAG_TIMESTAMP_SUFFIX: &str = "timestamp";
+/// Core-schema tag suffix resolving a scalar as bytes.
+pub const YAML_TAG_BINARY_SUFFIX: &str = "binary";
+/// Core-schema tag suffix of a sequence node.
+pub const YAML_TAG_SEQ_SUFFIX: &str = "seq";
+/// Core-schema tag suffix of a mapping node.
+pub const YAML_TAG_MAP_SUFFIX: &str = "map";
+/// Plain spellings PyYAML resolves as boolean true.
+pub const MANIFEST_TRUE_WORDS: [&str; 9] = [
+    "true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON",
+];
+/// Plain spellings PyYAML resolves as boolean false.
+pub const MANIFEST_FALSE_WORDS: [&str; 9] = [
+    "false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF",
+];
+/// Plain spellings PyYAML resolves as null.
+pub const MANIFEST_NULL_WORDS: [&str; 5] = ["", "~", "null", "Null", "NULL"];
+/// Message rejecting a manifest scalar whose tag value is invalid.
+pub const INVALID_TAGGED_MANIFEST_SCALAR_MESSAGE: &str =
+    "invalid tagged manifest scalar `{text}` for tag `{suffix}`";
+/// Message rejecting a manifest collection tag of the wrong kind.
+pub const INVALID_MANIFEST_NODE_TAG_MESSAGE: &str =
+    "manifest node tag `{suffix}` does not match its kind";
