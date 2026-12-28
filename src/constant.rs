@@ -5,6 +5,44 @@ use std::sync::{Mutex, OnceLock};
 
 /// Error line prefix printed by the CLI, matching the Python engine.
 pub const ERROR_PREFIX: &str = "ERROR:";
+/// Binary and `--help` program name of the engine CLI.
+pub const BINARY_NAME: &str = "otti-infra";
+/// Subcommand validating one instance config directory.
+pub const VALIDATE_COMMAND: &str = "validate";
+/// Subcommand printing resolved deployment targets as JSON.
+pub const LIST_TARGETS_COMMAND: &str = "list-targets";
+/// CLI flag naming the instance config directory.
+pub const CONFIG_FLAG: &str = "config";
+/// CLI flag naming one workload project to deploy.
+pub const PROJECT_FLAG: &str = "project";
+/// CLI flag naming a host id or alias limiting the targets.
+pub const HOST_FLAG: &str = "host";
+/// CLI flag naming the ingress group to deploy.
+pub const INGRESS_FLAG: &str = "ingress";
+/// CLI flag selecting every pipeline workload.
+pub const ALL_WORKLOADS_FLAG: &str = "all-workloads";
+/// CLI flag excluding workload projects from the selection.
+pub const EXCLUDE_PROJECT_FLAG: &str = "exclude-project";
+/// CLI flag limiting the selection to one scope.
+pub const SCOPE_FLAG: &str = "scope";
+/// CLI flag allowing an explicitly named `manual` workload.
+pub const INCLUDE_MANUAL_FLAG: &str = "include-manual";
+/// CLI flag mapping one changed repository path to targets.
+pub const CHANGED_FILE_FLAG: &str = "changed-file";
+/// CLI flag reading changed repository paths from stdin.
+pub const CHANGED_FILES_FROM_STDIN_FLAG: &str = "changed-files-from-stdin";
+/// Placeholder for a workload project flag value.
+pub const NAME_VALUE_NAME: &str = "NAME";
+/// Placeholder for a host flag value.
+pub const HOST_VALUE_NAME: &str = "HOST";
+/// Placeholder for an ingress group flag value.
+pub const GROUP_VALUE_NAME: &str = "GROUP";
+/// Placeholder for a changed-file flag value.
+pub const PATH_VALUE_NAME: &str = "PATH";
+/// Line boundaries the Python engine splits changed-path stdin on.
+pub const CHANGED_PATH_LINE_BREAKS: [char; 10] = [
+    '\n', '\r', '\u{b}', '\u{c}', '\u{1c}', '\u{1d}', '\u{1e}', '\u{85}', '\u{2028}', '\u{2029}',
+];
 /// Separator joining remote directory segments.
 pub const PATH_SEPARATOR: &str = "/";
 /// Config format version every instance document must declare.
@@ -105,6 +143,11 @@ pub const INGRESS_GROUP_ALL: &str = "all";
 pub const SCOPE_WORKLOADS: &str = "workloads";
 /// Scope limiting targets to ingress components.
 pub const SCOPE_INGRESS: &str = "ingress";
+/// Ingress group values accepted by the CLI `--ingress` flag.
+pub const INGRESS_GROUP_VALUES: [&str; 3] =
+    [INGRESS_GROUP_ROUTING, INGRESS_GROUP_EDGE, INGRESS_GROUP_ALL];
+/// Scope values accepted by the CLI `--scope` flag.
+pub const SCOPE_VALUES: [&str; 2] = [SCOPE_WORKLOADS, SCOPE_INGRESS];
 /// Changed-path prefix of one workload document per project.
 pub const CHANGED_WORKLOADS_PREFIX: &str = "config/workloads/";
 /// Changed-path prefix of platform blueprint overlays.
