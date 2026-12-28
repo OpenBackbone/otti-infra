@@ -178,3 +178,9 @@ pub const QUOTE_BYTES_ENV_KEY_BLUEPRINT: &str = "quote-bytes-env-key";
 pub const PENDING_PAD_ENV_KEY_BLUEPRINT: &str = "pending-pad-env-key";
 /// Blueprint fixture whose binary env key pads before two data characters.
 pub const PENDING_PAD_MORE_ENV_KEY_BLUEPRINT: &str = "pending-pad-more-env-key";
+/// Argument naming the rendered-artifacts output directory.
+pub const OUT_ARGUMENT: &str = "--out";
+/// Argument requesting validation without writing files.
+pub const VALIDATE_ARGUMENT: &str = "--validate";
+/// File name of the generated Python diff fixture cases.
+pub const DIFF_CASES_NAME: &str = "diff_cases.json";

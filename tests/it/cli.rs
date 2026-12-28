@@ -374,3 +374,86 @@ fn resolves_changed_file_with_bare_relative_config() {
         [common::constant::DEMO_PROJECT.to_string()]
     );
 }
+
+/// Copies the fake repository platform tree next to the instance config.
+fn copy_platform_fixture(root_path: &std::path::Path) {
+    let source = common::constant::fixture_directory(common::constant::REPOSITORY_EXAMPLE_NAME)
+        .join(otti_infra::constant::PLATFORM_BLUEPRINTS_PATH)
+        .parent()
+        .expect("platform directory")
+        .to_path_buf();
+    common::copy_directory(&source, &root_path.join("platform"));
+}
+
+/// Validates only, writing nothing, when `render --validate` has no `--out`.
+#[test]
+fn render_validate_only_writes_nothing() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::RENDER_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::VALIDATE_ARGUMENT,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(stdout, format!("ok: validated {config}\n"));
+}
+
+/// Renders in memory without output when neither flag is given.
+#[test]
+fn render_without_out_prints_nothing() {
+    let (_instance_root, root_path, config_directory) = build_instance_repo();
+    copy_platform_fixture(&root_path);
+    let config = config_directory.to_str().expect("config path");
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::RENDER_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert!(stdout.is_empty(), "{stdout}");
+}
+
+/// Writes every rendered artifact and reports each written path.
+#[test]
+fn render_writes_outputs_and_reports_paths() {
+    let (_instance_root, root_path, config_directory) = build_instance_repo();
+    copy_platform_fixture(&root_path);
+    let config = config_directory.to_str().expect("config path");
+    let out_directory = root_path.join("out");
+    let out_text = out_directory.to_str().expect("out path");
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::RENDER_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::OUT_ARGUMENT,
+            out_text,
+            common::constant::VALIDATE_ARGUMENT,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert_eq!(lines.len(), 18);
+    assert!(
+        lines.iter().all(|line| line.starts_with("wrote: ")),
+        "{stdout}"
+    );
+    let expected_ssh =
+        std::fs::read_to_string(out_directory.join(otti_infra::constant::OUTPUT_SSH_CONFIG))
+            .expect("written ssh config");
+    let fixture_ssh = std::fs::read_to_string(
+        common::constant::fixture_directory(common::constant::RENDERED_EXAMPLE_NAME)
+            .join(otti_infra::constant::OUTPUT_SSH_CONFIG),
+    )
+    .expect("fixture ssh config");
+    assert_eq!(expected_ssh, fixture_ssh);
+}

@@ -1872,8 +1872,9 @@ pub fn add_outputs(
         .filter(|path| outputs.contains_key(path.as_str()))
         .collect();
     if let Some(duplicate) = duplicates.first() {
-        return Err(OutputError::new(format!(
-            "duplicate output path `{duplicate}` produced by emitters"
+        return Err(OutputError::new(build_templated_text(
+            keys::DUPLICATE_EMITTER_OUTPUT_MESSAGE,
+            &[("{}", duplicate.as_str())],
         )));
     }
     outputs.extend(
@@ -1888,19 +1889,261 @@ pub fn add_outputs(
 ///
 /// Generic blueprints resolve from `<repository_root>/platform/blueprints`
 /// after the configured blueprint overlay directories.
-pub fn render_all(
-    _config: &Config,
-    _repository_root: &Path,
-) -> Result<RenderedOutputs, RenderError> {
-    todo!()
+pub fn render_all(config: &Config, repository_root: &Path) -> Result<RenderedOutputs, RenderError> {
+    let mut outputs = RenderedOutputs::new();
+    outputs.insert(
+        keys::OUTPUT_SSH_CONFIG.to_string(),
+        render_ssh_config(config)?,
+    );
+    outputs.insert(
+        keys::OUTPUT_HOSTS_JSON.to_string(),
+        render_deploy_hosts_json(config)?,
+    );
+    outputs.insert(
+        keys::OUTPUT_SYNC_HOSTS_TSV.to_string(),
+        render_deploy_sync_hosts_tsv(config)?,
+    );
+    if config.routes.is_some() {
+        outputs.insert(
+            keys::OUTPUT_ROUTES_JSON.to_string(),
+            render_routes_json(config)?,
+        );
+        outputs.insert(
+            keys::OUTPUT_INGRESS_HOSTS_TSV.to_string(),
+            render_ingress_hosts_tsv(config)?,
+        );
+    }
+    if !config.probes.is_empty()
+        || config.routes.is_some()
+        || config.workloads.contains_key(keys::OBSERVABILITY_PROJECT)
+    {
+        outputs.insert(
+            keys::OUTPUT_TARGETS_YML.to_string(),
+            render_targets_yaml(config)?,
+        );
+    }
+    add_outputs(&mut outputs, &render_otti_agent_outputs(config)?)?;
+    if config.routes.is_some() {
+        add_outputs(
+            &mut outputs,
+            &crate::render_ingress::render_ingress_outputs(config)?,
+        )?;
+    }
+    add_outputs(
+        &mut outputs,
+        &crate::render_workloads::render_workload_outputs(config, repository_root)?,
+    )?;
+    Ok(outputs)
+}
+
+/// Returns one path as display text for an output error message.
+fn path_text(path: &Path) -> String {
+    path.display().to_string()
+}
+
+/// Fails with one templated output path message.
+fn fail_output_path(message: &str, path: &Path) -> OutputError {
+    OutputError::new(build_templated_text(
+        message,
+        &[("{path}", &path_text(path))],
+    ))
+}
+
+/// Fails with one templated output path and error message.
+fn fail_output_path_error(message: &str, path: &Path, error: &str) -> OutputError {
+    OutputError::new(build_templated_text(
+        message,
+        &[("{path}", &path_text(path)), ("{error}", error)],
+    ))
+}
+
+/// Checks the output directory itself before any file is written.
+fn check_output_directory(
+    outputs: &RenderedOutputs,
+    out_directory: &Path,
+) -> Result<(), OutputError> {
+    if out_directory.is_symlink() {
+        return Err(fail_output_path(
+            keys::OUTPUT_PATH_SYMLINK_MESSAGE,
+            out_directory,
+        ));
+    }
+    if !out_directory.exists() {
+        match std::fs::create_dir_all(out_directory) {
+            Ok(()) => {}
+            Err(error) => {
+                return Err(fail_output_path_error(
+                    keys::CANNOT_CREATE_OUTPUT_DIRECTORY_MESSAGE,
+                    out_directory,
+                    &error.to_string(),
+                ));
+            }
+        }
+        return Ok(());
+    }
+    if !out_directory.is_dir() {
+        return Err(fail_output_path(
+            keys::OUTPUT_PATH_NOT_DIRECTORY_MESSAGE,
+            out_directory,
+        ));
+    }
+    for relative_path in outputs.keys() {
+        check_output_path_components(out_directory, relative_path)?;
+    }
+    let mut entries = match std::fs::read_dir(out_directory) {
+        Ok(entries) => entries,
+        Err(error) => {
+            return Err(fail_output_path_error(
+                keys::PATH_ERROR_MESSAGE,
+                out_directory,
+                &error.to_string(),
+            ));
+        }
+    };
+    if entries.next().is_some() {
+        return Err(fail_output_path(
+            keys::OUTPUT_DIRECTORY_NOT_EMPTY_MESSAGE,
+            out_directory,
+        ));
+    }
+    Ok(())
+}
+
+/// Checks every existing component of one output path for symlinks.
+fn check_output_path_components(
+    out_directory: &Path,
+    relative_path: &str,
+) -> Result<(), OutputError> {
+    let mut candidate = out_directory.to_path_buf();
+    for component in Path::new(relative_path).components() {
+        candidate.push(component);
+        if candidate.is_symlink() {
+            return Err(fail_output_path(
+                keys::OUTPUT_PATH_SYMLINK_MESSAGE,
+                &candidate,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Creates the parent directories of one output path, refusing symlinks.
+fn ensure_output_parents(out_directory: &Path, relative_path: &Path) -> Result<(), OutputError> {
+    let mut parent = out_directory.to_path_buf();
+    let parent_relative = relative_path.parent().unwrap_or(Path::new(""));
+    for component in parent_relative.components() {
+        parent.push(component);
+        if parent.is_symlink() {
+            return Err(fail_output_path(
+                keys::REFUSING_SYMLINK_WRITE_MESSAGE,
+                &parent,
+            ));
+        }
+        if parent.exists() {
+            if !parent.is_dir() {
+                return Err(fail_output_path(
+                    keys::OUTPUT_PATH_NOT_DIRECTORY_MESSAGE,
+                    &parent,
+                ));
+            }
+        } else if let Err(error) = std::fs::create_dir(&parent) {
+            return Err(fail_output_path_error(
+                keys::CANNOT_CREATE_DIRECTORY_MESSAGE,
+                &parent,
+                &error.to_string(),
+            ));
+        }
+        if parent.is_symlink() || !parent.is_dir() {
+            return Err(fail_output_path(
+                keys::OUTPUT_PATH_NOT_DIRECTORY_MESSAGE,
+                &parent,
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Returns whether one relative output path is unsafe to write.
+fn is_invalid_output_path(relative_path: &Path) -> bool {
+    if relative_path.is_absolute() {
+        return true;
+    }
+    let mut components = relative_path.components();
+    match components.next() {
+        None => true,
+        Some(_) => relative_path
+            .components()
+            .any(|component| component == std::path::Component::ParentDir),
+    }
+}
+
+/// Writes one rendered output file without overwriting anything.
+fn write_one_output(
+    out_directory: &Path,
+    relative_path: &str,
+    text: &str,
+) -> Result<(), OutputError> {
+    let relative = Path::new(relative_path);
+    if is_invalid_output_path(relative) {
+        return Err(OutputError::new(build_templated_text(
+            keys::INVALID_OUTPUT_PATH_MESSAGE,
+            &[
+                ("{path}", &path_text(out_directory)),
+                ("{relative_path}", relative_path),
+            ],
+        )));
+    }
+    ensure_output_parents(out_directory, relative)?;
+    let path = out_directory.join(relative);
+    if path.is_symlink() {
+        return Err(fail_output_path(keys::OUTPUT_PATH_SYMLINK_MESSAGE, &path));
+    }
+    let mut stream = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(fail_output_path(keys::OUTPUT_PATH_EXISTS_MESSAGE, &path));
+        }
+        Err(error) => {
+            return Err(fail_output_path_error(
+                keys::CANNOT_WRITE_OUTPUT_MESSAGE,
+                &path,
+                &error.to_string(),
+            ));
+        }
+    };
+    use std::io::Write;
+    match stream.write_all(text.as_bytes()) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(fail_output_path_error(
+            keys::CANNOT_WRITE_OUTPUT_MESSAGE,
+            &path,
+            &error.to_string(),
+        )),
+    }
 }
 
 /// Writes rendered outputs into a new or empty non-symlink directory.
 pub fn write_outputs(
-    _outputs: &RenderedOutputs,
-    _out_directory: &Path,
+    outputs: &RenderedOutputs,
+    out_directory: &Path,
 ) -> Result<Vec<String>, OutputError> {
-    todo!()
+    check_output_directory(outputs, out_directory)?;
+    if out_directory.is_symlink() || !out_directory.is_dir() {
+        return Err(fail_output_path(
+            keys::OUTPUT_PATH_NOT_DIRECTORY_MESSAGE,
+            out_directory,
+        ));
+    }
+    let mut written = Vec::new();
+    for (relative_path, text) in outputs {
+        write_one_output(out_directory, relative_path, text)?;
+        written.push(relative_path.clone());
+    }
+    Ok(written)
 }
 
 /// Returns a required field's string value, empty when absent or not text.

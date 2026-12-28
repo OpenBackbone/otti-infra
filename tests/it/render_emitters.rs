@@ -208,3 +208,108 @@ fn renders_otti_agent_outputs() {
         "two agent hosts plus the inventory render"
     );
 }
+
+/// Returns the fake repository root holding the Alloy template fixture.
+fn repository_root() -> std::path::PathBuf {
+    common::constant::fixture_directory(common::constant::REPOSITORY_EXAMPLE_NAME)
+}
+
+/// Renders the whole example config byte-identically to the Python engine.
+#[test]
+fn renders_all_example_outputs_byte_identically() {
+    let (_directory, config) = load_example_config();
+    let outputs =
+        render_emitters::render_all(&config, &repository_root()).expect("example renders");
+    assert_eq!(outputs.len(), 18);
+    for (relative_path, text) in &outputs {
+        assert_eq!(
+            text,
+            &read_expected_output(relative_path),
+            "{relative_path}"
+        );
+    }
+}
+
+/// Builds one small rendered-output set for `write_outputs` tests.
+fn small_outputs() -> render_emitters::RenderedOutputs {
+    let mut outputs = render_emitters::RenderedOutputs::new();
+    outputs.insert("a/b.txt".to_string(), "nested\n".to_string());
+    outputs.insert("c.txt".to_string(), "top\n".to_string());
+    outputs
+}
+
+/// Writes outputs into a fresh nested directory, sorted by path.
+#[test]
+fn writes_outputs_into_new_directory() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let out_directory = directory.path().join("out");
+    let written =
+        render_emitters::write_outputs(&small_outputs(), &out_directory).expect("outputs write");
+    assert_eq!(written, ["a/b.txt", "c.txt"]);
+    assert_eq!(
+        std::fs::read_to_string(out_directory.join("a/b.txt")).expect("nested output"),
+        "nested\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(out_directory.join("c.txt")).expect("top output"),
+        "top\n"
+    );
+}
+
+/// Refuses to write into a non-empty output directory.
+#[test]
+fn refuses_non_empty_output_directory() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    std::fs::write(directory.path().join("existing.txt"), "old").expect("seed file");
+    let error = render_emitters::write_outputs(&small_outputs(), directory.path())
+        .expect_err("non-empty directory refused");
+    assert!(
+        error.to_string().contains("output directory is not empty"),
+        "{error}"
+    );
+}
+
+/// Refuses a symlinked output directory.
+#[test]
+fn refuses_symlinked_output_directory() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let target = directory.path().join("real");
+    std::fs::create_dir(&target).expect("create target dir");
+    let link = directory.path().join("link");
+    std::os::unix::fs::symlink(&target, &link).expect("create dir symlink");
+    let error = render_emitters::write_outputs(&small_outputs(), &link)
+        .expect_err("symlinked directory refused");
+    assert!(
+        error.to_string().contains("output path is a symlink"),
+        "{error}"
+    );
+}
+
+/// Refuses a symlinked component inside an empty output directory.
+#[test]
+fn refuses_symlinked_output_component() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let elsewhere = directory.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).expect("create elsewhere dir");
+    let out_directory = directory.path().join("out");
+    std::fs::create_dir(&out_directory).expect("create out dir");
+    std::os::unix::fs::symlink(&elsewhere, out_directory.join("a"))
+        .expect("create component symlink");
+    let error = render_emitters::write_outputs(&small_outputs(), &out_directory)
+        .expect_err("symlinked component refused");
+    assert!(
+        error.to_string().contains("output path is a symlink"),
+        "{error}"
+    );
+}
+
+/// Refuses an output path escaping the output directory.
+#[test]
+fn refuses_escaping_output_path() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut outputs = render_emitters::RenderedOutputs::new();
+    outputs.insert("../escape.txt".to_string(), "bad\n".to_string());
+    let error = render_emitters::write_outputs(&outputs, &directory.path().join("out"))
+        .expect_err("escaping path refused");
+    assert!(error.to_string().contains("invalid output path"), "{error}");
+}

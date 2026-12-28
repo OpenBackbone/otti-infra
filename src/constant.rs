@@ -1038,7 +1038,6 @@ pub const PYTHON_NONE_VALUE: &str = "None";
 pub const PYTHON_INF_VALUE: &str = "inf";
 /// Python representation of a NaN float key.
 pub const PYTHON_NAN_VALUE: &str = "nan";
-/// Separator joining Python representation list items.
 /// Separator between a Python dict repr key and value.
 pub const COLON_SPACE: &str = ": ";
 /// Suffix spelling a UTC zone in a Python datetime.
@@ -1125,3 +1124,43 @@ pub const BASE64_INCORRECT_PADDING_MESSAGE: &str = "Incorrect padding";
 pub const BASE64_INVALID_LENGTH_MESSAGE: &str = "Invalid base64-encoded string: number of data characters ({count}) cannot be 1 more than a multiple of 4";
 /// One backslash character escaping a quote byte.
 pub const SINGLE_BACKSLASH: &str = "\\";
+/// Message rejecting a symlinked output path.
+pub const OUTPUT_PATH_SYMLINK_MESSAGE: &str = "{path}: output path is a symlink";
+/// Message rejecting an output path that is not a directory.
+pub const OUTPUT_PATH_NOT_DIRECTORY_MESSAGE: &str = "{path}: output path is not a directory";
+/// Message rejecting a non-empty output directory.
+pub const OUTPUT_DIRECTORY_NOT_EMPTY_MESSAGE: &str = "{path}: output directory is not empty";
+/// Message wrapping an output directory creation failure.
+pub const CANNOT_CREATE_OUTPUT_DIRECTORY_MESSAGE: &str =
+    "{path}: cannot create output directory: {error}";
+/// Message rejecting an unsafe relative output path.
+pub const INVALID_OUTPUT_PATH_MESSAGE: &str = "{path}: invalid output path `{relative_path}`";
+/// Message refusing to write through a symlinked parent directory.
+pub const REFUSING_SYMLINK_WRITE_MESSAGE: &str = "{path}: refusing to write through a symlink";
+/// Message wrapping an output subdirectory creation failure.
+pub const CANNOT_CREATE_DIRECTORY_MESSAGE: &str = "{path}: cannot create directory: {error}";
+/// Message rejecting an already existing output file.
+pub const OUTPUT_PATH_EXISTS_MESSAGE: &str = "{path}: output path already exists";
+/// Message wrapping an output file write failure.
+pub const CANNOT_WRITE_OUTPUT_MESSAGE: &str = "{path}: cannot write output: {error}";
+/// Message rejecting a duplicate emitter output path.
+pub const DUPLICATE_EMITTER_OUTPUT_MESSAGE: &str =
+    "duplicate output path `{}` produced by emitters";
+/// Template of one written-output CLI line (`{path}`).
+pub const WROTE_OUTPUT_FORMAT: &str = "wrote: {path}";
+/// Diff header path of an added or removed file.
+pub const DEV_NULL_PATH: &str = "/dev/null";
+/// Template of a diff source file label (`{path}`).
+pub const DIFF_FROM_FILE_FORMAT: &str = "a/{path}";
+/// Template of a diff target file label (`{path}`).
+pub const DIFF_TO_FILE_FORMAT: &str = "b/{path}";
+/// Template of a binary-files-differ diff line (`{from_file}`, `{to_file}`).
+pub const DIFF_BINARY_FORMAT: &str = "Binary files {from_file} and {to_file} differ\n";
+/// Template of a unified diff source header line (`{from_file}`).
+pub const DIFF_HEADER_FROM_FORMAT: &str = "--- {from_file}\n";
+/// Template of a unified diff target header line (`{to_file}`).
+pub const DIFF_HEADER_TO_FORMAT: &str = "+++ {to_file}\n";
+/// Template of a unified diff hunk header line (`{a_range}`, `{b_range}`).
+pub const DIFF_HUNK_HEADER_FORMAT: &str = "@@ -{a_range} +{b_range} @@\n";
+/// Prefix marking an unchanged unified diff line.
+pub const DIFF_LINE_PREFIX_SPACE: &str = " ";
