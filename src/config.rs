@@ -200,8 +200,106 @@ fn build_validator(schema_name: &str) -> Result<jsonschema::Validator, ConfigErr
     // (schemas use `format: ipv4`, which the semantic pass must not see).
     jsonschema::draft202012::options()
         .should_validate_formats(true)
+        .with_keyword(keys::TYPE_KEYWORD, build_strict_type_validator)
         .build(&document)
         .map_err(|error| fail(format!("embedded schema {schema_name}: {error}")))
+}
+
+/// One schema `type` check with the Python engine's strict integer semantics.
+///
+/// The jsonschema crate accepts integral floats such as `1.0` as integers;
+/// the Python engine's redefined checker does not.
+struct StrictTypeValidator {
+    /// Declared type names of the schema node.
+    types: Vec<String>,
+    /// Schema location of the `type` keyword, for error reporting.
+    location: jsonschema::paths::Location,
+}
+
+impl jsonschema::Keyword for StrictTypeValidator {
+    fn validate<'i>(
+        &self,
+        instance: &'i Value,
+        location: &jsonschema::paths::LazyLocation,
+    ) -> Result<(), jsonschema::ValidationError<'i>> {
+        match self.is_valid(instance) {
+            true => Ok(()),
+            false => Err(jsonschema::ValidationError::custom(
+                self.location.clone(),
+                location.into(),
+                instance,
+                build_type_error_message(&self.types, instance),
+            )),
+        }
+    }
+
+    fn is_valid(&self, instance: &Value) -> bool {
+        self.types
+            .iter()
+            .any(|type_name| instance_matches_type(instance, type_name))
+    }
+}
+
+/// Builds one strict `type` validator from a schema `type` value.
+///
+/// The allowance covers the error type of the factory signature prescribed
+/// by `jsonschema::ValidationOptions::with_keyword`.
+#[allow(clippy::result_large_err)]
+fn build_strict_type_validator<'a>(
+    _parent: &'a Map<String, Value>,
+    schema: &'a Value,
+    path: jsonschema::paths::Location,
+) -> Result<Box<dyn jsonschema::Keyword>, jsonschema::ValidationError<'a>> {
+    Ok(Box::new(StrictTypeValidator {
+        types: get_schema_type_names(schema),
+        location: path,
+    }))
+}
+
+/// Returns the type names declared by one schema `type` value.
+///
+/// Malformed declarations (absent from the embedded schemas) match nothing.
+fn get_schema_type_names(schema: &Value) -> Vec<String> {
+    match schema {
+        Value::String(name) => vec![name.to_string()],
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Returns true when an instance value matches one declared schema type.
+fn instance_matches_type(instance: &Value, type_name: &str) -> bool {
+    match type_name {
+        keys::TYPE_ARRAY => instance.is_array(),
+        keys::TYPE_BOOLEAN => instance.is_boolean(),
+        keys::TYPE_INTEGER => {
+            matches!(instance, Value::Number(number) if number.is_i64() || number.is_u64())
+        }
+        keys::TYPE_NULL => instance.is_null(),
+        keys::TYPE_NUMBER => instance.is_number(),
+        keys::TYPE_OBJECT => instance.is_object(),
+        keys::TYPE_STRING => instance.is_string(),
+        _ => false,
+    }
+}
+
+/// Builds the crate-style type error message for one instance value.
+fn build_type_error_message(types: &[String], instance: &Value) -> String {
+    match types {
+        [single] => format!("{instance} is not of type \"{single}\""),
+        _ => format!(
+            "{instance} is not of types {}",
+            types
+                .iter()
+                .map(|type_name| format!("\"{type_name}\""))
+                .collect::<Vec<String>>()
+                .join(", ")
+        ),
+    }
 }
 
 /// Returns the cached validator for one schema name.
@@ -238,68 +336,185 @@ fn format_json_path(parts: &[Value]) -> String {
     rendered
 }
 
-/// Converts Rust-crate quoted values in one schema message to Python repr style.
+/// Converts Rust-crate values in one schema message to Python repr style.
 ///
-/// The Rust crate double-quotes values (escaping inner double quotes);
-/// Python's jsonschema uses repr(), which single-quotes and escapes single
-/// quotes and backslashes instead. A blind quote swap corrupts values that
-/// contain a double quote, so quoted spans are re-quoted properly.
+/// The Rust crate double-quotes strings (escaping inner double quotes) and
+/// prints bare `true`, `false` and `null`; Python's jsonschema uses repr(),
+/// which single-quotes and escapes single quotes and backslashes instead,
+/// and prints `True`, `False` and `None`. A blind quote swap corrupts
+/// values that contain a double quote, so quoted spans are re-quoted
+/// properly and bare scalar tokens are replaced whole.
 fn convert_schema_message(message: &str) -> String {
+    let characters: Vec<char> = message.chars().collect();
     let mut converted = String::with_capacity(message.len());
-    let mut characters = message.chars();
-    while let Some(character) = characters.next() {
-        if character != '"' {
-            converted.push(character);
-            continue;
-        }
-        let mut content = String::new();
-        while let Some(escaped) = characters.next() {
-            match escaped {
-                '"' => break,
-                '\\' => match characters.next() {
-                    Some('"') => content.push('"'),
-                    Some('\\') => content.push('\\'),
-                    Some(other) => {
-                        content.push('\\');
-                        content.push(other);
-                    }
-                    None => content.push('\\'),
-                },
-                other => content.push(other),
+    let mut index = 0;
+    while index < characters.len() {
+        match characters[index] {
+            '"' => {
+                let (repr, next) = convert_quoted_span(&characters, index);
+                converted.push_str(&repr);
+                index = next;
             }
+            _ => match get_bare_scalar_repr(&characters, index) {
+                Some((repr, length)) => {
+                    converted.push_str(repr);
+                    index += length;
+                }
+                None => {
+                    converted.push(characters[index]);
+                    index += 1;
+                }
+            },
         }
-        // Python repr() picks double quotes when the value has a single
-        // quote and no double quote; otherwise it single-quotes.
-        let quote = match (content.contains('\''), content.contains('"')) {
-            (true, false) => '"',
-            _ => '\'',
-        };
-        converted.push(quote);
-        for content_character in content.chars() {
-            if content_character == '\\' || content_character == quote {
-                converted.push('\\');
-            }
-            converted.push(content_character);
-        }
-        converted.push(quote);
     }
     converted
 }
 
-/// Converts one JSON pointer (`/hosts/0/id`) to Python's `$` path format.
-fn format_json_pointer(pointer: &str) -> String {
-    let mut rendered = "$".to_string();
-    for segment in pointer.split('/').skip(1) {
-        let segment = segment.replace("~1", "/").replace("~0", "~");
-        match segment.parse::<usize>() {
-            Ok(_) => rendered.push_str(&format!("[{segment}]")),
-            Err(_) => {
-                rendered.push('.');
-                rendered.push_str(&segment);
+/// Converts one double-quoted span starting at `start` to a Python repr.
+fn convert_quoted_span(characters: &[char], start: usize) -> (String, usize) {
+    let mut content = String::new();
+    let mut index = start + 1;
+    while index < characters.len() {
+        match characters[index] {
+            '"' => return (build_python_string_repr(&content), index + 1),
+            '\\' => {
+                let (text, length) = get_escaped_text(characters, index);
+                content.push_str(&text);
+                index += length;
+            }
+            other => {
+                content.push(other);
+                index += 1;
             }
         }
     }
-    rendered
+    (build_python_string_repr(&content), index)
+}
+
+/// Returns the text and length of one backslash escape at `backslash`.
+fn get_escaped_text(characters: &[char], backslash: usize) -> (String, usize) {
+    match characters.get(backslash + 1) {
+        Some('"') => ("\"".to_string(), 2),
+        Some('\\') => ("\\".to_string(), 2),
+        Some(other) => {
+            let mut text = "\\".to_string();
+            text.push(*other);
+            (text, 2)
+        }
+        None => ("\\".to_string(), 1),
+    }
+}
+
+/// Renders one string the way Python's repr() would.
+fn build_python_string_repr(text: &str) -> String {
+    // Python repr() picks double quotes when the value has a single
+    // quote and no double quote; otherwise it single-quotes.
+    let quote = match (text.contains('\''), text.contains('"')) {
+        (true, false) => '"',
+        _ => '\'',
+    };
+    let mut repr = String::new();
+    repr.push(quote);
+    for character in text.chars() {
+        match character == '\\' || character == quote {
+            true => {
+                repr.push('\\');
+                repr.push(character);
+            }
+            false => repr.push(character),
+        }
+    }
+    repr.push(quote);
+    repr
+}
+
+/// Returns the Python repr replacing a bare JSON scalar at `start`, if any.
+fn get_bare_scalar_repr(characters: &[char], start: usize) -> Option<(&'static str, usize)> {
+    match has_scalar_boundary_before(characters, start) {
+        true => keys::JSON_SCALAR_TOKENS
+            .iter()
+            .find_map(|(token, repr)| match_bare_scalar_token(characters, start, token, repr)),
+        false => None,
+    }
+}
+
+/// Returns the replacement when one bare scalar token starts at `start`.
+fn match_bare_scalar_token(
+    characters: &[char],
+    start: usize,
+    token: &str,
+    repr: &'static str,
+) -> Option<(&'static str, usize)> {
+    let token_characters: Vec<char> = token.chars().collect();
+    match characters[start..].starts_with(&token_characters)
+        && has_scalar_boundary_after(characters, start + token_characters.len())
+    {
+        true => Some((repr, token_characters.len())),
+        false => None,
+    }
+}
+
+/// Returns true when a scalar token may start at `start`.
+fn has_scalar_boundary_before(characters: &[char], start: usize) -> bool {
+    match start {
+        0 => true,
+        _ => matches!(characters[start - 1], ' ' | '\t' | '[' | '{' | ',' | ':'),
+    }
+}
+
+/// Returns true when a scalar token may end at `end`.
+fn has_scalar_boundary_after(characters: &[char], end: usize) -> bool {
+    match characters.get(end) {
+        None => true,
+        Some(character) => matches!(character, ' ' | '\t' | ',' | ']' | '}' | ':' | ';'),
+    }
+}
+
+/// Converts one JSON pointer to Python's `$` path format.
+///
+/// Segment kinds come from the document tree, so a numeric mapping key
+/// renders as `.123` while an array index renders as `[123]`.
+fn format_error_path(pointer: &str, document: &Value) -> String {
+    let mut parts: Vec<Value> = Vec::new();
+    let mut current = document;
+    for raw_segment in pointer.split('/').skip(1) {
+        let segment = raw_segment
+            .replace(keys::JSON_POINTER_SLASH_ESCAPE, "/")
+            .replace(keys::JSON_POINTER_TILDE_ESCAPE, "~");
+        match current {
+            Value::Array(items) => match get_array_item(items, &segment) {
+                Some((index, item)) => {
+                    parts.push(Value::from(index));
+                    current = item;
+                }
+                None => {
+                    parts.push(Value::String(segment));
+                    break;
+                }
+            },
+            Value::Object(object) => match object.get(&segment) {
+                Some(item) => {
+                    parts.push(Value::String(segment));
+                    current = item;
+                }
+                None => {
+                    parts.push(Value::String(segment));
+                    break;
+                }
+            },
+            _ => {
+                parts.push(Value::String(segment));
+                break;
+            }
+        }
+    }
+    format_json_path(&parts)
+}
+
+/// Returns one array item and its index for a pointer segment, if any.
+fn get_array_item<'a>(items: &'a [Value], segment: &str) -> Option<(usize, &'a Value)> {
+    let index: usize = segment.parse().ok()?;
+    items.get(index).map(|item| (index, item))
 }
 
 /// Returns true when the string carries a control character.
@@ -354,12 +569,359 @@ fn check_string_scalars(
     }
 }
 
+/// Formats one filesystem error the way Python's `OSError` string does.
+fn format_os_error(path: &Path, error: &std::io::Error) -> String {
+    match error.raw_os_error() {
+        Some(code) => format!(
+            "{}: [Errno {code}] {}: {}",
+            path.display(),
+            get_os_error_text(error, code),
+            build_python_string_repr(&path.display().to_string())
+        ),
+        None => format!("{}: {error}", path.display()),
+    }
+}
+
+/// Returns the bare OS error text without Rust's `(os error N)` suffix.
+fn get_os_error_text(error: &std::io::Error, code: i32) -> String {
+    let suffix = format!(" (os error {code})");
+    match error.to_string().strip_suffix(&suffix) {
+        Some(text) => text.to_string(),
+        None => error.to_string(),
+    }
+}
+
+/// Formats one YAML parse error the way PyYAML's error string does.
+fn format_yaml_error(path: &Path, text: &str, error: &serde_yaml::Error) -> String {
+    match get_duplicate_key_error(text, error) {
+        Some(message) => format!("{}: {message}", path.display()),
+        None => format!(
+            "{}: {}",
+            path.display(),
+            convert_yaml_error_message(text, error)
+        ),
+    }
+}
+
+/// Converts one serde_yaml error message to PyYAML's context/problem layout.
+fn convert_yaml_error_message(text: &str, error: &serde_yaml::Error) -> String {
+    match build_yaml_error_text_from_message(text, &error.to_string()) {
+        Some(rendered) => rendered,
+        None => error.to_string(),
+    }
+}
+
+/// Parses `problem at line L column C[, context at line L2 column C2]`
+/// and renders it in PyYAML's layout.
+fn build_yaml_error_text_from_message(text: &str, message: &str) -> Option<String> {
+    let (problem, rest) = message.split_once(keys::YAML_LOCATION_SEPARATOR)?;
+    let (problem_mark, after) = parse_yaml_mark(rest)?;
+    let context = get_yaml_context(after)?;
+    Some(build_yaml_error_text(
+        text,
+        problem.to_string(),
+        problem_mark,
+        context,
+    ))
+}
+
+/// Returns the optional context part following a problem mark.
+fn get_yaml_context(after: &str) -> Option<Option<(String, (usize, usize))>> {
+    match after {
+        "" => Some(None),
+        _ => {
+            let (context, mark_text) = after
+                .strip_prefix(", ")?
+                .split_once(keys::YAML_LOCATION_SEPARATOR)?;
+            let (context_mark, tail) = parse_yaml_mark(mark_text)?;
+            match tail {
+                "" => Some(Some((context.to_string(), context_mark))),
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Parses one `L column C` mark, returning the remaining text after it.
+fn parse_yaml_mark(text: &str) -> Option<((usize, usize), &str)> {
+    let (line_text, after) = text.split_once(keys::YAML_COLUMN_SEPARATOR)?;
+    let line: usize = line_text.parse().ok()?;
+    let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let column: usize = digits.parse().ok()?;
+    Some(((line, column), &after[digits.len()..]))
+}
+
+/// Renders one PyYAML-style error from its problem and context parts.
+fn build_yaml_error_text(
+    text: &str,
+    problem: String,
+    problem_mark: (usize, usize),
+    context: Option<(String, (usize, usize))>,
+) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    if let Some((context_text, context_mark)) = context {
+        lines.push(context_text);
+        if context_mark != problem_mark {
+            lines.push(format_yaml_mark(text, context_mark));
+        }
+    }
+    lines.push(problem);
+    lines.push(format_yaml_mark(text, problem_mark));
+    lines.join("\n")
+}
+
+/// Renders one location line with its source snippet, as PyYAML does.
+fn format_yaml_mark(text: &str, mark: (usize, usize)) -> String {
+    let (line, column) = mark;
+    format!(
+        "{}\"{}\", line {line}, column {column}:\n{}",
+        keys::YAML_MARK_PREFIX,
+        keys::YAML_SOURCE_NAME,
+        format_yaml_snippet(text, mark)
+    )
+}
+
+/// Renders one source snippet with a caret, truncated as PyYAML truncates.
+fn format_yaml_snippet(text: &str, mark: (usize, usize)) -> String {
+    let characters: Vec<char> = get_yaml_line(text, mark.0).chars().collect();
+    let pointer = mark.1.saturating_sub(1).min(characters.len());
+    let (start, head) = get_snippet_start(pointer);
+    let (end, tail) = get_snippet_end(&characters, pointer);
+    let snippet: String = characters[start..end].iter().collect();
+    let caret_indent = keys::YAML_SNIPPET_INDENT.len() + (pointer - start) + head.len();
+    format!(
+        "{}{}{}{}\n{}^",
+        keys::YAML_SNIPPET_INDENT,
+        head,
+        snippet,
+        tail,
+        " ".repeat(caret_indent)
+    )
+}
+
+/// Returns the source line of a 1-based line number, empty when absent.
+fn get_yaml_line(text: &str, line_number: usize) -> &str {
+    text.lines()
+        .nth(line_number.saturating_sub(1))
+        .unwrap_or_default()
+}
+
+/// Returns the snippet window start and ellipsis before the caret.
+fn get_snippet_start(pointer: usize) -> (usize, &'static str) {
+    let mut start = pointer;
+    while start > 0 {
+        match pointer - start > keys::YAML_SNIPPET_MAX_LENGTH / 2 - 1 {
+            true => {
+                return (
+                    start + keys::YAML_SNIPPET_ELLIPSIS.len(),
+                    keys::YAML_SNIPPET_ELLIPSIS,
+                );
+            }
+            false => start -= 1,
+        }
+    }
+    (0, "")
+}
+
+/// Returns the snippet window end and ellipsis after the caret window.
+fn get_snippet_end(characters: &[char], pointer: usize) -> (usize, &'static str) {
+    let mut end = pointer;
+    while end < characters.len() {
+        match end - pointer > keys::YAML_SNIPPET_MAX_LENGTH / 2 - 1 {
+            true => {
+                return (
+                    end.saturating_sub(keys::YAML_SNIPPET_ELLIPSIS.len()),
+                    keys::YAML_SNIPPET_ELLIPSIS,
+                );
+            }
+            false => end += 1,
+        }
+    }
+    (characters.len(), "")
+}
+
+/// Builds the PyYAML duplicate-key error for one duplicate error, if any.
+fn get_duplicate_key_error(text: &str, error: &serde_yaml::Error) -> Option<String> {
+    let mapping_mark = get_error_mark(error)?;
+    let message = strip_yaml_location_suffix(&error.to_string(), mapping_mark);
+    let duplicate_key = get_duplicate_key_value(&message)?;
+    let key_mark =
+        get_duplicate_key_mark(text, &duplicate_key, mapping_mark).unwrap_or(mapping_mark);
+    let problem = format!(
+        "{} {}",
+        keys::DUPLICATE_KEY_TEXT,
+        build_python_value_repr(&duplicate_key)
+    );
+    Some(build_yaml_error_text(
+        text,
+        problem,
+        key_mark,
+        Some((keys::YAML_MAPPING_CONTEXT.to_string(), mapping_mark)),
+    ))
+}
+
+/// Returns the `(line, column)` location of one serde_yaml error, if any.
+fn get_error_mark(error: &serde_yaml::Error) -> Option<(usize, usize)> {
+    error
+        .location()
+        .map(|location| (location.line(), location.column()))
+}
+
+/// Strips Rust's trailing ` at line L column C` from one error message.
+fn strip_yaml_location_suffix(message: &str, mark: (usize, usize)) -> String {
+    let suffix = format!(
+        "{}{}{}",
+        keys::YAML_LOCATION_SEPARATOR,
+        mark.0,
+        format!("{}{}", keys::YAML_COLUMN_SEPARATOR, mark.1).as_str()
+    );
+    match message.strip_suffix(&suffix) {
+        Some(stripped) => stripped.to_string(),
+        None => message.to_string(),
+    }
+}
+
+/// Returns the duplicated key embedded in one duplicate-key message, if any.
+fn get_duplicate_key_value(message: &str) -> Option<Value> {
+    let prefix = format!("{} ", keys::DUPLICATE_KEY_TEXT);
+    let start = message.find(&prefix)? + prefix.len();
+    serde_json::from_str(&message[start..]).ok()
+}
+
+/// Renders one JSON value the way Python's repr() would.
+fn build_python_value_repr(value: &Value) -> String {
+    match value {
+        Value::String(text) => build_python_string_repr(text),
+        Value::Bool(true) => keys::JSON_SCALAR_TOKENS[0].1.to_string(),
+        Value::Bool(false) => keys::JSON_SCALAR_TOKENS[1].1.to_string(),
+        Value::Null => keys::JSON_SCALAR_TOKENS[2].1.to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(build_python_value_repr)
+                .collect::<Vec<String>>()
+                .join(", ")
+        ),
+        Value::Object(object) => format!(
+            "{{{}}}",
+            object
+                .iter()
+                .map(|(key, item)| format!(
+                    "{}: {}",
+                    build_python_string_repr(key),
+                    build_python_value_repr(item)
+                ))
+                .collect::<Vec<String>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// Locates the second occurrence of a duplicated mapping key in the source.
+fn get_duplicate_key_mark(
+    text: &str,
+    key: &Value,
+    mapping_mark: (usize, usize),
+) -> Option<(usize, usize)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let tokens = get_key_token_candidates(key);
+    match find_duplicate_in_mapping_line(&lines, &tokens, mapping_mark) {
+        Some(mark) => Some(mark),
+        None => find_duplicate_key_line(&lines, &tokens, mapping_mark),
+    }
+}
+
+/// Returns the plain, single-quoted and double-quoted forms of one key.
+fn get_key_token_candidates(key: &Value) -> Vec<String> {
+    match key {
+        Value::String(text) => vec![
+            text.clone(),
+            format!("'{}'", text.replace('\'', "''")),
+            serde_json::to_string(text).unwrap_or_default(),
+        ],
+        other => vec![other.to_string()],
+    }
+}
+
+/// Finds a second key occurrence on the mapping's first line (flow style).
+fn find_duplicate_in_mapping_line(
+    lines: &[&str],
+    tokens: &[String],
+    mapping_mark: (usize, usize),
+) -> Option<(usize, usize)> {
+    let line = lines.get(mapping_mark.0.saturating_sub(1))?;
+    let first_end = get_key_token_end(line, tokens, mapping_mark.1.saturating_sub(1))?;
+    let duplicate_start = find_key_token(&line[first_end..], tokens)? + first_end;
+    Some((mapping_mark.0, duplicate_start + 1))
+}
+
+/// Finds a second key occurrence on a later line at the mapping indent.
+fn find_duplicate_key_line(
+    lines: &[&str],
+    tokens: &[String],
+    mapping_mark: (usize, usize),
+) -> Option<(usize, usize)> {
+    let indent = mapping_mark.1.saturating_sub(1);
+    let mut found = None;
+    for (index, line) in lines.iter().enumerate().skip(mapping_mark.0) {
+        if let Some(column) = get_indented_key_column(line, tokens, indent) {
+            found = Some((index + 1, column));
+            break;
+        }
+    }
+    found
+}
+
+/// Returns the 1-based column of a key token at one indent, if present.
+fn get_indented_key_column(line: &str, tokens: &[String], indent: usize) -> Option<usize> {
+    let trimmed = line.trim_start_matches(' ');
+    match line.len() - trimmed.len() == indent
+        && tokens
+            .iter()
+            .any(|token| is_key_token_at(trimmed, 0, token))
+    {
+        true => Some(indent + 1),
+        false => None,
+    }
+}
+
+/// Returns the byte end of a key token at or after one byte offset.
+fn get_key_token_end(line: &str, tokens: &[String], start: usize) -> Option<usize> {
+    tokens.iter().find_map(|token| {
+        let at = line[start..].find(token.as_str())? + start;
+        match is_key_token_at(line, at, token) {
+            true => Some(at + token.len()),
+            false => None,
+        }
+    })
+}
+
+/// Finds the byte offset of a key token followed by a colon.
+fn find_key_token(text: &str, tokens: &[String]) -> Option<usize> {
+    tokens.iter().find_map(|token| {
+        let at = text.find(token.as_str())?;
+        match is_key_token_at(text, at, token) {
+            true => Some(at),
+            false => None,
+        }
+    })
+}
+
+/// Returns true when a key token at `at` is followed by a colon.
+fn is_key_token_at(line: &str, at: usize, token: &str) -> bool {
+    line[at..]
+        .strip_prefix(token)
+        .is_some_and(|rest| rest.trim_start().starts_with(':'))
+}
+
 /// Loads one YAML mapping and validates it against its JSON Schema.
 fn load_checked_document(path: &Path, schema_name: &str) -> Result<Value, ConfigError> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| fail(format!("{}: {error}", path.display())))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|error| fail(format_os_error(path, &error)))?;
     let parsed: YamlValue = serde_yaml::from_str(&text)
-        .map_err(|error| fail(format!("{}: {error}", path.display())))?;
+        .map_err(|error| fail(format_yaml_error(path, &text, &error)))?;
     let document = parsed
         .convert_to_json()
         .map_err(|error| fail(format!("{}: {error}", path.display())))?;
@@ -372,7 +934,7 @@ fn load_checked_document(path: &Path, schema_name: &str) -> Result<Value, Config
         .iter_errors(&document)
         .map(|error| {
             (
-                format_json_pointer(error.instance_path.as_str()),
+                format_error_path(error.instance_path.as_str(), &document),
                 convert_schema_message(&error.to_string()),
             )
         })
@@ -466,6 +1028,11 @@ fn get_array_field<'a>(
         .ok_or_else(|| fail(format!("{context}: field `{key}` must be a list")))
 }
 
+/// Returns one optional field as a boolean, false when absent.
+fn get_optional_bool_field(object: &Map<String, Value>, key: &str) -> bool {
+    object.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// Returns one field as a list, empty when absent.
 fn get_optional_array_field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a [Value] {
     object
@@ -475,23 +1042,62 @@ fn get_optional_array_field<'a>(object: &'a Map<String, Value>, key: &str) -> &'
         .unwrap_or(&[])
 }
 
-/// Parses one strict IPv4 CIDR into its masked network address and mask.
+/// Parses one strict IPv4 network like Python's `IPv4Network(strict=True)`.
+///
+/// Accepts a prefix length (`/24`), a dotted netmask
+/// (`/255.255.255.0`) and a bare address (`/32`); rejects signed or
+/// non-digit prefixes, non-contiguous netmasks and set host bits.
 fn parse_ipv4_network(text: &str) -> Option<(u32, u32)> {
-    let (address, prefix) = text.split_once('/')?;
-    let address: Ipv4Addr = Ipv4Addr::from_str(address).ok()?;
-    let prefix: u32 = prefix.parse().ok()?;
-    if prefix > keys::IPV4_BITS {
-        return None;
-    }
-    let mask = match prefix {
-        0 => 0,
-        _ => u32::MAX << (keys::IPV4_BITS - prefix),
+    let (address_text, prefix_text) = match text.split_once('/') {
+        Some((address, prefix)) => (address, Some(prefix)),
+        None => (text, None),
     };
+    let address: Ipv4Addr = address_text.parse().ok()?;
     let network = u32::from(address);
-    if network & !mask != 0 {
-        return None;
+    let mask = get_ipv4_mask(prefix_text)?;
+    match network & !mask {
+        0 => Some((network, mask)),
+        _ => None,
     }
-    Some((network, mask))
+}
+
+/// Returns the netmask of one prefix part: length, dotted mask, or bare.
+fn get_ipv4_mask(prefix_text: Option<&str>) -> Option<u32> {
+    match prefix_text {
+        None => Some(u32::MAX),
+        Some(prefix) => match prefix.contains('.') {
+            true => get_dotted_mask(prefix),
+            false => get_prefix_mask(prefix),
+        },
+    }
+}
+
+/// Returns the netmask of one dotted netmask part, when contiguous.
+fn get_dotted_mask(prefix: &str) -> Option<u32> {
+    let mask_address: Ipv4Addr = prefix.parse().ok()?;
+    let mask = u32::from(mask_address);
+    let inverted = !mask;
+    match inverted & inverted.wrapping_add(1) {
+        0 => Some(mask),
+        _ => None,
+    }
+}
+
+/// Returns the netmask of one decimal prefix length part, when in range.
+fn get_prefix_mask(prefix: &str) -> Option<u32> {
+    match prefix.is_empty() || !prefix.chars().all(|c| c.is_ascii_digit()) {
+        true => None,
+        false => {
+            let length: u32 = prefix.parse().ok()?;
+            match length > keys::IPV4_BITS {
+                true => None,
+                false => Some(match length {
+                    0 => 0,
+                    _ => u32::MAX << (keys::IPV4_BITS - length),
+                }),
+            }
+        }
+    }
 }
 
 /// Returns true when an IPv4 address sits inside one masked network.
@@ -512,7 +1118,7 @@ fn parse_instance(config_directory: &Path) -> Result<Value, ConfigError> {
     let mut document = load_checked_document(&path, keys::SCHEMA_INSTANCE)?;
     let object = get_object_mut(&mut document, &path.display().to_string())?;
     if let Some(networks) = object.get_mut(keys::NETWORKS_KEY) {
-        let networks_object = get_object_mut(networks, "instance networks")?;
+        let networks_object = get_object_mut(networks, keys::INSTANCE_NETWORKS_LABEL)?;
         for key in [keys::LAN_KEY, keys::MESH_KEY] {
             if let Some(raw) = networks_object.get(key).cloned() {
                 let text = raw.as_str().unwrap_or_default();
@@ -1007,7 +1613,7 @@ fn parse_host(
     seen_ids: &mut HashSet<String>,
     seen_aliases: &mut HashSet<String>,
 ) -> Result<Value, ConfigError> {
-    let context = format!("{}: $.hosts[{index}]", path.display());
+    let context = format!("{}: {}[{index}]", path.display(), keys::HOSTS_JSON_PATH);
     let raw_object = get_object(raw, &context)?;
     let (host_id, alias) = get_host_identity(raw_object, &context, seen_ids, seen_aliases)?;
     let addresses = parse_host_addresses(raw_object, networks, &context, &host_id)?;
@@ -1091,7 +1697,12 @@ fn validate_host_aliases(
         require_unique(
             &mut seen_ssh_aliases,
             &ssh_alias,
-            &format!("{}: $.hosts[{index}].ssh.alias", path.display()),
+            &format!(
+                "{}: {}[{index}]{}",
+                path.display(),
+                keys::HOSTS_JSON_PATH,
+                keys::HOST_SSH_ALIAS_SUFFIX
+            ),
             "host alias",
         )?;
         let host_id = host
@@ -1116,13 +1727,14 @@ fn parse_hosts(
 ) -> Result<(Vec<Value>, BTreeMap<String, Value>), ConfigError> {
     let path = config_directory.join(keys::HOSTS_FILE);
     let document = load_checked_document(&path, keys::SCHEMA_HOSTS)?;
-    let document_object = get_object(&document, "hosts document")?;
+    let document_object = get_object(&document, keys::HOSTS_DOCUMENT_LABEL)?;
     let mut hosts: Vec<Value> = Vec::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut seen_aliases: HashSet<String> = HashSet::new();
-    for (index, raw) in get_array_field(document_object, keys::HOSTS_KEY, "hosts document")?
-        .iter()
-        .enumerate()
+    for (index, raw) in
+        get_array_field(document_object, keys::HOSTS_KEY, keys::HOSTS_DOCUMENT_LABEL)?
+            .iter()
+            .enumerate()
     {
         hosts.push(parse_host(
             raw,
@@ -1176,7 +1788,8 @@ fn split_image_digest(
     let (name_part, digest_part) = reference.split_once('@').expect("one @");
     if !image_pattern(keys::IMAGE_DIGEST_PATTERN).is_match(digest_part) {
         return Err(fail(format!(
-            "{label} must use a sha256 digest like `@sha256:<64 hex digits>`"
+            "{label} must use a sha256 digest like `{}`",
+            keys::SHA256_DIGEST_EXAMPLE
         )));
     }
     Ok((name_part.to_string(), Some(digest_part.to_string())))
@@ -1198,12 +1811,14 @@ fn split_image_tag(reference: &str, label: &str) -> Result<(String, Option<Strin
             }
             if tag_text == keys::LOCAL_IMAGE_TAG {
                 return Err(fail(format!(
-                    "{label} must not use the `:local` tag; pin a registry image tag"
+                    "{label} must not use the `:{}` tag; pin a registry image tag",
+                    keys::LOCAL_IMAGE_TAG
                 )));
             }
             if tag_text == keys::LATEST_IMAGE_TAG {
                 return Err(fail(format!(
-                    "{label} must not use the `:latest` tag; pin a registry image tag"
+                    "{label} must not use the `:{}` tag; pin a registry image tag",
+                    keys::LATEST_IMAGE_TAG
                 )));
             }
             if !image_pattern(keys::IMAGE_TAG_PATTERN).is_match(tag_text) {
@@ -1280,34 +1895,48 @@ fn validate_workload_image(
 
 /// Lists the workload files of the workloads directory in file name order.
 fn get_workload_paths(directory: &Path) -> Result<Vec<PathBuf>, ConfigError> {
-    if !directory.is_dir() {
-        return Err(fail(format!(
+    match directory.is_dir() {
+        false => Err(fail(format!(
             "{}: missing workloads directory",
             directory.display()
-        )));
+        ))),
+        true => get_workload_yaml_paths(directory),
     }
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(directory)
-        .map_err(|error| fail(format!("{}: {error}", directory.display())))?
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext == keys::YAML_EXTENSION)
-                && path.is_file()
-        })
-        .collect();
+}
+
+/// Lists the `*.yaml` entries of the workloads directory in file name order.
+///
+/// Entries are attempted as workloads even when they are not plain files,
+/// matching Python's `Path.glob` enumeration.
+fn get_workload_yaml_paths(directory: &Path) -> Result<Vec<PathBuf>, ConfigError> {
+    let entries =
+        std::fs::read_dir(directory).map_err(|error| fail(format_os_error(directory, &error)))?;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| fail(format_os_error(directory, &error)))?;
+        let path = entry.path();
+        if is_yaml_path(&path) {
+            paths.push(path);
+        }
+    }
     paths.sort_by_key(|path| {
         path.file_name()
             .map(|name| name.to_os_string())
             .unwrap_or_default()
     });
-    if paths.is_empty() {
-        return Err(fail(format!(
+    match paths.is_empty() {
+        true => Err(fail(format!(
             "{}: no workload files found",
             directory.display()
-        )));
+        ))),
+        false => Ok(paths),
     }
-    Ok(paths)
+}
+
+/// Returns true when a path names a `.yaml` entry.
+fn is_yaml_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext == keys::YAML_EXTENSION)
 }
 
 /// Rejects a workload whose env sets IMAGE instead of the top-level field.
@@ -2126,7 +2755,11 @@ fn parse_protected_route(
     hosts_by_id: &BTreeMap<String, Value>,
     routes: &[Value],
 ) -> Result<Value, ConfigError> {
-    let prefix = format!("{}: $.protected_routes[{index}]", path.display());
+    let prefix = format!(
+        "{}: {}[{index}]",
+        path.display(),
+        keys::PROTECTED_ROUTES_JSON_PATH
+    );
     let raw_object = get_object(raw, &prefix)?;
     let target = raw_object
         .get(keys::TARGET_KEY)
@@ -2193,7 +2826,11 @@ fn parse_oidc_client(
     route_by_name: &BTreeMap<String, Value>,
     seen_client_ids: &mut HashSet<String>,
 ) -> Result<Value, ConfigError> {
-    let prefix = format!("{}: $.oidc_clients[{index}]", path.display());
+    let prefix = format!(
+        "{}: {}[{index}]",
+        path.display(),
+        keys::OIDC_CLIENTS_JSON_PATH
+    );
     let mut client = get_object(raw, &prefix)?.clone();
     let client_id = get_string_field(&client, keys::ID_KEY, &prefix)?;
     require_unique(
@@ -2252,25 +2889,32 @@ fn build_routes_document(
     normalized.insert(keys::PORTAL_KEY.to_string(), Value::Bool(portal));
     normalized.insert(
         keys::METRICS_KEY.to_string(),
-        document_object
-            .get(keys::METRICS_KEY)
-            .cloned()
-            .unwrap_or(Value::Bool(false)),
+        Value::Bool(get_optional_bool_field(document_object, keys::METRICS_KEY)),
     );
     normalized.insert(
         keys::SESSION_COOKIE_KEY.to_string(),
-        get_field(document_object, keys::SESSION_COOKIE_KEY, "routes document")?.clone(),
+        get_field(
+            document_object,
+            keys::SESSION_COOKIE_KEY,
+            keys::ROUTES_DOCUMENT_LABEL,
+        )?
+        .clone(),
     );
     normalized.insert(
         keys::TRAEFIK_LABEL_KEY.to_string(),
-        get_field(document_object, keys::TRAEFIK_LABEL_KEY, "routes document")?.clone(),
+        get_field(
+            document_object,
+            keys::TRAEFIK_LABEL_KEY,
+            keys::ROUTES_DOCUMENT_LABEL,
+        )?
+        .clone(),
     );
     normalized.insert(
         keys::WILDCARD_CERT_KEY.to_string(),
-        document_object
-            .get(keys::WILDCARD_CERT_KEY)
-            .cloned()
-            .unwrap_or(Value::Bool(false)),
+        Value::Bool(get_optional_bool_field(
+            document_object,
+            keys::WILDCARD_CERT_KEY,
+        )),
     );
     let mut reserved: Vec<String> = reserved_labels.into_iter().collect();
     reserved.sort();
@@ -2322,11 +2966,15 @@ fn parse_route_entries(
     path: &Path,
 ) -> Result<Vec<Value>, ConfigError> {
     let mut routes: Vec<Value> = Vec::new();
-    for (index, raw) in get_array_field(document_object, keys::ROUTES_KEY, "routes document")?
-        .iter()
-        .enumerate()
+    for (index, raw) in get_array_field(
+        document_object,
+        keys::ROUTES_KEY,
+        keys::ROUTES_DOCUMENT_LABEL,
+    )?
+    .iter()
+    .enumerate()
     {
-        let prefix = format!("{}: $.routes[{index}]", path.display());
+        let prefix = format!("{}: {}[{index}]", path.display(), keys::ROUTES_JSON_PATH);
         let raw_object = get_object(raw, &prefix)?.clone();
         routes.push(parse_route_entry(state, &raw_object, &prefix)?);
     }
@@ -2344,16 +2992,17 @@ fn parse_routes(
     if !path.is_file() {
         return Ok(None);
     }
-    let instance_object = get_object(instance, "instance document")?;
+    let instance_object = get_object(instance, keys::INSTANCE_DOCUMENT_LABEL)?;
     validate_instance_for_routes(instance_object, &path)?;
     let document = load_checked_document(&path, keys::SCHEMA_ROUTES)?;
-    let document_object = get_object(&document, "routes document")?;
-    let zone = get_string_field(instance_object, keys::ZONE_KEY, "instance document")?;
+    let document_object = get_object(&document, keys::ROUTES_DOCUMENT_LABEL)?;
+    let zone = get_string_field(
+        instance_object,
+        keys::ZONE_KEY,
+        keys::INSTANCE_DOCUMENT_LABEL,
+    )?;
     let reserved_labels = get_reserved_labels(document_object);
-    let portal = document_object
-        .get(keys::PORTAL_KEY)
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let portal = get_optional_bool_field(document_object, keys::PORTAL_KEY);
     let hostname_pattern =
         regex::Regex::new(keys::HOSTNAME_LABEL_PATTERN).expect("hostname pattern");
     let mut state = RouteParseState {
@@ -2445,9 +3094,8 @@ fn local_probe_target(host: Option<&Value>, probe: &Value) -> Result<String, Con
 /// Returns the route documents of a routes document, or an empty slice.
 fn get_route_documents(routes: &Value) -> &[Value] {
     routes
-        .get(keys::ROUTES_KEY)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
+        .as_object()
+        .map(|object| get_optional_array_field(object, keys::ROUTES_KEY))
         .unwrap_or(&[])
 }
 
@@ -2472,21 +3120,25 @@ fn get_routes_by_name(routes: &[Value]) -> BTreeMap<String, Value> {
 
 /// Maps route names and compose projects to their route definitions.
 fn build_route_probe_lookup(routes: Option<&Value>) -> BTreeMap<String, Value> {
-    let mut lookup = BTreeMap::new();
-    let Some(routes) = routes else {
-        return lookup;
+    let mut lookup = match routes {
+        Some(routes) => get_routes_by_name(get_route_documents(routes)),
+        None => BTreeMap::new(),
     };
-    for route in get_route_documents(routes) {
-        if let Some(name) = route.get(keys::NAME_KEY).and_then(Value::as_str) {
-            lookup.insert(name.to_string(), route.clone());
-        }
+    if let Some(routes) = routes {
+        insert_route_compose_projects(&mut lookup, get_route_documents(routes));
+    }
+    lookup
+}
+
+/// Adds route definitions by compose project to a route lookup.
+fn insert_route_compose_projects(lookup: &mut BTreeMap<String, Value>, routes: &[Value]) {
+    for route in routes {
         if let Some(project) = get_route_compose_project(route) {
             lookup
                 .entry(project.to_string())
                 .or_insert_with(|| route.clone());
         }
     }
-    lookup
 }
 
 /// Returns the workload host id and TCP port a route targets.
@@ -2688,7 +3340,7 @@ fn parse_probe(
     lookup: &BTreeMap<String, Value>,
     workloads: &BTreeMap<String, Value>,
 ) -> Result<Value, ConfigError> {
-    let prefix = format!("{}: $.probes[{index}]", path.display());
+    let prefix = format!("{}: {}[{index}]", path.display(), keys::PROBES_JSON_PATH);
     let mut probe = get_object(raw, &prefix)?.clone();
     let service = get_string_field(&probe, keys::SERVICE_KEY, &prefix)?;
     if let Some(internal) = parse_internal_target_probe(&probe) {
@@ -2784,12 +3436,16 @@ fn parse_probes(
         return Ok(Vec::new());
     }
     let document = load_checked_document(&path, keys::SCHEMA_PROBES)?;
-    let document_object = get_object(&document, "probes document")?;
+    let document_object = get_object(&document, keys::PROBES_DOCUMENT_LABEL)?;
     let lookup = build_route_probe_lookup(routes);
     let mut probes: Vec<Value> = Vec::new();
-    for (index, raw) in get_array_field(document_object, keys::PROBES_KEY, "probes document")?
-        .iter()
-        .enumerate()
+    for (index, raw) in get_array_field(
+        document_object,
+        keys::PROBES_KEY,
+        keys::PROBES_DOCUMENT_LABEL,
+    )?
+    .iter()
+    .enumerate()
     {
         probes.push(parse_probe(
             raw,
@@ -2839,9 +3495,8 @@ fn validate_label_service_references(
 
 /// Returns the native service documents of an agent host document.
 fn get_native_services(otti: &Value) -> &[Value] {
-    otti.get(keys::NATIVE_SERVICES_KEY)
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
+    otti.as_object()
+        .map(|object| get_optional_array_field(object, keys::NATIVE_SERVICES_KEY))
         .unwrap_or(&[])
 }
 
@@ -2951,8 +3606,12 @@ fn validate_host_references(
     hosts: &[Value],
     hosts_by_id: &BTreeMap<String, Value>,
 ) -> Result<(), ConfigError> {
-    let instance_object = get_object(instance, "instance document")?;
-    let roles = get_object_field(instance_object, keys::ROLES_KEY, "instance document")?;
+    let instance_object = get_object(instance, keys::INSTANCE_DOCUMENT_LABEL)?;
+    let roles = get_object_field(
+        instance_object,
+        keys::ROLES_KEY,
+        keys::INSTANCE_DOCUMENT_LABEL,
+    )?;
     validate_role_host_references(roles, hosts_by_id)?;
     for host in hosts {
         let host_id = host
@@ -2989,7 +3648,11 @@ fn validate_ingress_role_addresses(
     instance_object: &Map<String, Value>,
     hosts_by_id: &BTreeMap<String, Value>,
 ) -> Result<(), ConfigError> {
-    let roles = get_object_field(instance_object, keys::ROLES_KEY, "instance document")?;
+    let roles = get_object_field(
+        instance_object,
+        keys::ROLES_KEY,
+        keys::INSTANCE_DOCUMENT_LABEL,
+    )?;
     for role_key in [keys::ROLE_INGRESS_ROUTING, keys::ROLE_INGRESS_EDGE] {
         if !roles.contains_key(role_key) {
             return Err(fail(format!(
@@ -3056,7 +3719,7 @@ fn validate_route_references(
     hosts_by_id: &BTreeMap<String, Value>,
     routes: Option<&Value>,
 ) -> Result<(), ConfigError> {
-    let instance_object = get_object(instance, "instance document")?;
+    let instance_object = get_object(instance, keys::INSTANCE_DOCUMENT_LABEL)?;
     let mut route_by_name: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(routes_value) = routes {
         validate_ingress_role_addresses(instance_object, hosts_by_id)?;
@@ -3074,6 +3737,21 @@ fn validate_route_references(
     Ok(())
 }
 
+/// Resolves one configured blueprint overlay directory, or reports it.
+fn get_blueprint_directory(
+    config_directory: &Path,
+    entry_text: &str,
+) -> Result<PathBuf, ConfigError> {
+    let directory = config_directory.join(entry_text);
+    match directory.canonicalize() {
+        Ok(canonical) if canonical.is_dir() => Ok(canonical),
+        _ => Err(fail(format!(
+            "{}: $.blueprint_directories: `{entry_text}` is not a directory",
+            config_directory.join(keys::INSTANCE_FILE).display()
+        ))),
+    }
+}
+
 /// Resolves configured blueprint overlay directories relative to the config.
 fn resolve_blueprint_directories(
     config_directory: &Path,
@@ -3086,20 +3764,7 @@ fn resolve_blueprint_directories(
         .unwrap_or_default();
     for entry in entries {
         let entry_text = entry.as_str().unwrap_or_default().to_string();
-        let directory = config_directory.join(&entry_text);
-        let canonical = directory.canonicalize().map_err(|_| {
-            fail(format!(
-                "{}: $.blueprint_directories: `{entry_text}` is not a directory",
-                config_directory.join(keys::INSTANCE_FILE).display()
-            ))
-        })?;
-        if !canonical.is_dir() {
-            return Err(fail(format!(
-                "{}: $.blueprint_directories: `{entry_text}` is not a directory",
-                config_directory.join(keys::INSTANCE_FILE).display()
-            )));
-        }
-        directories.push(canonical);
+        directories.push(get_blueprint_directory(config_directory, &entry_text)?);
     }
     Ok(directories)
 }

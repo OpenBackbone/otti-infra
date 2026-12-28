@@ -157,6 +157,72 @@ pub const MODE_KEY: &str = "mode";
 pub const REMOTE_DIRECTORY_KEY: &str = "remote_directory";
 /// Number of bits in an IPv4 address, and its longest prefix length.
 pub const IPV4_BITS: u32 = 32;
+/// Schema `type` keyword name, overridden for strict integer checks.
+pub const TYPE_KEYWORD: &str = "type";
+/// Schema type name of an array instance.
+pub const TYPE_ARRAY: &str = "array";
+/// Schema type name of a boolean instance.
+pub const TYPE_BOOLEAN: &str = "boolean";
+/// Schema type name of an integer instance.
+pub const TYPE_INTEGER: &str = "integer";
+/// Schema type name of a null instance.
+pub const TYPE_NULL: &str = "null";
+/// Schema type name of a number instance.
+pub const TYPE_NUMBER: &str = "number";
+/// Schema type name of an object instance.
+pub const TYPE_OBJECT: &str = "object";
+/// Schema type name of a string instance.
+pub const TYPE_STRING: &str = "string";
+/// JSON scalar tokens and their Python reprs in schema messages.
+pub const JSON_SCALAR_TOKENS: [(&str, &str); 3] =
+    [("true", "True"), ("false", "False"), ("null", "None")];
+/// Example digest suffix shown in image digest errors.
+pub const SHA256_DIGEST_EXAMPLE: &str = "@sha256:<64 hex digits>";
+/// JSON path prefix of host documents in error messages.
+pub const HOSTS_JSON_PATH: &str = "$.hosts";
+/// JSON path suffix of a host's SSH alias in error messages.
+pub const HOST_SSH_ALIAS_SUFFIX: &str = ".ssh.alias";
+/// JSON path prefix of protected route documents in error messages.
+pub const PROTECTED_ROUTES_JSON_PATH: &str = "$.protected_routes";
+/// JSON path prefix of OIDC client documents in error messages.
+pub const OIDC_CLIENTS_JSON_PATH: &str = "$.oidc_clients";
+/// JSON path prefix of route documents in error messages.
+pub const ROUTES_JSON_PATH: &str = "$.routes";
+/// JSON path prefix of probe documents in error messages.
+pub const PROBES_JSON_PATH: &str = "$.probes";
+/// Error context label for the hosts document.
+pub const HOSTS_DOCUMENT_LABEL: &str = "hosts document";
+/// Error context label for the routes document.
+pub const ROUTES_DOCUMENT_LABEL: &str = "routes document";
+/// Error context label for the instance document.
+pub const INSTANCE_DOCUMENT_LABEL: &str = "instance document";
+/// Error context label for the probes document.
+pub const PROBES_DOCUMENT_LABEL: &str = "probes document";
+/// Error context label for the instance networks document.
+pub const INSTANCE_NETWORKS_LABEL: &str = "instance networks";
+/// Context word of a duplicate-key mapping in YAML diagnostics.
+pub const YAML_MAPPING_CONTEXT: &str = "mapping";
+/// Source name shown in YAML diagnostic locations.
+pub const YAML_SOURCE_NAME: &str = "<unicode string>";
+/// Indent of a line in a YAML diagnostic snippet.
+pub const YAML_SNIPPET_INDENT: &str = "    ";
+/// Prefix of a YAML diagnostic location line.
+pub const YAML_MARK_PREFIX: &str = "  in ";
+/// Text introducing a duplicate key in YAML diagnostics.
+pub const DUPLICATE_KEY_TEXT: &str = "duplicate key";
+/// Separator introducing the line in a Rust YAML error location.
+pub const YAML_LOCATION_SEPARATOR: &str = " at line ";
+/// Separator introducing the column in a Rust YAML error location.
+pub const YAML_COLUMN_SEPARATOR: &str = " column ";
+/// Ellipsis marking a truncated YAML diagnostic snippet.
+pub const YAML_SNIPPET_ELLIPSIS: &str = " ... ";
+/// Maximum snippet width in YAML diagnostics, as in PyYAML.
+pub const YAML_SNIPPET_MAX_LENGTH: usize = 75;
+/// JSON pointer escape for a slash in a mapping key.
+pub const JSON_POINTER_SLASH_ESCAPE: &str = "~1";
+/// JSON pointer escape for a tilde in a mapping key.
+pub const JSON_POINTER_TILDE_ESCAPE: &str = "~0";
+
 /// The `access` document key.
 pub const ACCESS_KEY: &str = "access";
 /// The `access_scope` document key.
