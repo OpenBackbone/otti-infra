@@ -76,3 +76,25 @@ pub const DUPLICATE_HOST_ID_KEY_SPACED_VARIANT: &str = "duplicate-host-id-key-sp
 pub const INVALID_UTF8_INCOMPLETE_VARIANT: &str = "invalid-utf8-incomplete";
 /// Variant breaking a three-byte UTF-8 sequence with an ASCII byte.
 pub const INVALID_UTF8_CONTINUATION_VARIANT: &str = "invalid-utf8-continuation";
+/// Directory name of the instance config inside its repository root.
+pub const CONFIG_DIRECTORY_NAME: &str = "config";
+/// Repository-relative changed path of the example demo blueprint compose.
+pub const CHANGED_BLUEPRINT_DEMO_PATH: &str = "platform/blueprints/demo/compose.yaml";
+/// Repository-relative changed path of the render emitters module.
+pub const CHANGED_RENDER_EMITTERS_PATH: &str = "platform/render/render_emitters.py";
+/// Repository-relative changed path of the Traefik ingress compose.
+pub const CHANGED_TRAEFIK_PATH: &str = "platform/ingress/traefik/compose.yaml";
+/// Repository-relative changed path of the Caddy ingress compose.
+pub const CHANGED_CADDY_PATH: &str = "platform/ingress/caddy/compose.yaml";
+/// Repository-relative changed path of the Authelia ingress compose.
+pub const CHANGED_AUTHELIA_PATH: &str = "platform/ingress/authelia/compose.yaml";
+/// Repository-relative changed path of a non-YAML file under a workload.
+pub const CHANGED_WORKLOADS_README_PATH: &str = "config/workloads/demo/README.md";
+/// Repository-relative changed path of a nested YAML file under a workload.
+pub const CHANGED_WORKLOADS_COMPOSE_PATH: &str = "config/workloads/demo/compose.yaml";
+/// Variant marking the manual workload as scaffold.
+pub const SCAFFOLD_WORKLOAD_VARIANT: &str = "scaffold-workload";
+/// Variant placing the demo workload on the non-routing worker host.
+pub const DEMO_ON_WORKER_VARIANT: &str = "demo-on-worker";
+/// Variant making the workloads directory itself a blueprint overlay.
+pub const WORKLOADS_OVERLAY_VARIANT: &str = "workloads-overlay";
