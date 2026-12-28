@@ -104,11 +104,85 @@ impl YamlValue {
     }
 
     /// Renders this value as the stable key used for duplicate detection.
-    fn duplicate_key_repr(&self) -> String {
+    fn get_duplicate_key_text(&self) -> String {
         match self {
             YamlValue::Str(value) => format!("str:{value}"),
             other => format!("json:{}", other.convert_to_json().unwrap_or(Value::Null)),
         }
+    }
+}
+
+/// Visitor that builds a `YamlValue`, rejecting duplicate mapping keys.
+struct YamlVisitor;
+
+impl<'de> Visitor<'de> for YamlVisitor {
+    type Value = YamlValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("any YAML value")
+    }
+
+    fn visit_bool<E: DeError>(self, value: bool) -> Result<YamlValue, E> {
+        Ok(YamlValue::Bool(value))
+    }
+
+    fn visit_i64<E: DeError>(self, value: i64) -> Result<YamlValue, E> {
+        Ok(YamlValue::Int(value))
+    }
+
+    fn visit_u64<E: DeError>(self, value: u64) -> Result<YamlValue, E> {
+        Ok(YamlValue::UInt(value))
+    }
+
+    fn visit_f64<E: DeError>(self, value: f64) -> Result<YamlValue, E> {
+        Ok(YamlValue::Float(value))
+    }
+
+    fn visit_str<E: DeError>(self, value: &str) -> Result<YamlValue, E> {
+        Ok(YamlValue::Str(value.to_string()))
+    }
+
+    fn visit_string<E: DeError>(self, value: String) -> Result<YamlValue, E> {
+        Ok(YamlValue::Str(value))
+    }
+
+    fn visit_none<E: DeError>(self) -> Result<YamlValue, E> {
+        Ok(YamlValue::Null)
+    }
+
+    fn visit_unit<E: DeError>(self) -> Result<YamlValue, E> {
+        Ok(YamlValue::Null)
+    }
+
+    fn visit_some<D2>(self, deserializer: D2) -> Result<YamlValue, D2::Error>
+    where
+        D2: serde::Deserializer<'de>,
+    {
+        YamlValue::deserialize(deserializer)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<YamlValue, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(YamlValue::Seq(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<YamlValue, A::Error> {
+        let mut entries: Vec<(YamlValue, YamlValue)> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        while let Some((key, value)) = map.next_entry::<YamlValue, YamlValue>()? {
+            let duplicate_key = key.get_duplicate_key_text();
+            if !seen.insert(duplicate_key) {
+                return Err(DeError::custom(format!(
+                    "duplicate key {}",
+                    key.convert_to_json().unwrap_or(Value::Null)
+                )));
+            }
+            entries.push((key, value));
+        }
+        Ok(YamlValue::Map(entries))
     }
 }
 
@@ -117,79 +191,6 @@ impl<'de> Deserialize<'de> for YamlValue {
     where
         D: serde::Deserializer<'de>,
     {
-        struct YamlVisitor;
-
-        impl<'de> Visitor<'de> for YamlVisitor {
-            type Value = YamlValue;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-                formatter.write_str("any YAML value")
-            }
-
-            fn visit_bool<E: DeError>(self, value: bool) -> Result<YamlValue, E> {
-                Ok(YamlValue::Bool(value))
-            }
-
-            fn visit_i64<E: DeError>(self, value: i64) -> Result<YamlValue, E> {
-                Ok(YamlValue::Int(value))
-            }
-
-            fn visit_u64<E: DeError>(self, value: u64) -> Result<YamlValue, E> {
-                Ok(YamlValue::UInt(value))
-            }
-
-            fn visit_f64<E: DeError>(self, value: f64) -> Result<YamlValue, E> {
-                Ok(YamlValue::Float(value))
-            }
-
-            fn visit_str<E: DeError>(self, value: &str) -> Result<YamlValue, E> {
-                Ok(YamlValue::Str(value.to_string()))
-            }
-
-            fn visit_string<E: DeError>(self, value: String) -> Result<YamlValue, E> {
-                Ok(YamlValue::Str(value))
-            }
-
-            fn visit_none<E: DeError>(self) -> Result<YamlValue, E> {
-                Ok(YamlValue::Null)
-            }
-
-            fn visit_unit<E: DeError>(self) -> Result<YamlValue, E> {
-                Ok(YamlValue::Null)
-            }
-
-            fn visit_some<D2>(self, deserializer: D2) -> Result<YamlValue, D2::Error>
-            where
-                D2: serde::Deserializer<'de>,
-            {
-                YamlValue::deserialize(deserializer)
-            }
-
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<YamlValue, A::Error> {
-                let mut items = Vec::new();
-                while let Some(item) = seq.next_element()? {
-                    items.push(item);
-                }
-                Ok(YamlValue::Seq(items))
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<YamlValue, A::Error> {
-                let mut entries: Vec<(YamlValue, YamlValue)> = Vec::new();
-                let mut seen: HashSet<String> = HashSet::new();
-                while let Some((key, value)) = map.next_entry::<YamlValue, YamlValue>()? {
-                    let repr = key.duplicate_key_repr();
-                    if !seen.insert(repr) {
-                        return Err(DeError::custom(format!(
-                            "duplicate key {}",
-                            key.convert_to_json().unwrap_or(Value::Null)
-                        )));
-                    }
-                    entries.push((key, value));
-                }
-                Ok(YamlValue::Map(entries))
-            }
-        }
-
         deserializer.deserialize_any(YamlVisitor)
     }
 }
@@ -492,13 +493,13 @@ fn parse_ipv4_network(text: &str) -> Option<(u32, u32)> {
     let (address, prefix) = text.split_once('/')?;
     let address: Ipv4Addr = Ipv4Addr::from_str(address).ok()?;
     let prefix: u32 = prefix.parse().ok()?;
-    if prefix > 32 {
+    if prefix > keys::IPV4_BITS {
         return None;
     }
     let mask = if prefix == 0 {
         0
     } else {
-        u32::MAX << (32 - prefix)
+        u32::MAX << (keys::IPV4_BITS - prefix)
     };
     let network = u32::from(address);
     if network & !mask != 0 {
@@ -1952,20 +1953,27 @@ fn parse_probes(
         };
         let explicit_address = get_optional_string_field(&probe, "address");
         let host_addresses = host.get("addresses").and_then(Value::as_object);
-        if let Some(explicit) = &explicit_address {
-            if !host_addresses.is_some_and(|addresses| addresses.contains_key(explicit.as_str())) {
-                return Err(fail(format!(
-                    "{prefix}.address: probe `{service}`: host `{host_id}` \
-                     has no {explicit} address"
-                )));
+        match &explicit_address {
+            Some(explicit) => {
+                if !host_addresses
+                    .is_some_and(|addresses| addresses.contains_key(explicit.as_str()))
+                {
+                    return Err(fail(format!(
+                        "{prefix}.address: probe `{service}`: host `{host_id}` \
+                         has no {explicit} address"
+                    )));
+                }
             }
-        } else if !host_addresses.is_some_and(|addresses| {
-            addresses.contains_key(keys::LAN_KEY) || addresses.contains_key(keys::MESH_KEY)
-        }) {
-            return Err(fail(format!(
-                "{prefix}.host: probe `{service}`: host `{host_id}` has no \
-                 lan or mesh address"
-            )));
+            None => {
+                if !host_addresses.is_some_and(|addresses| {
+                    addresses.contains_key(keys::LAN_KEY) || addresses.contains_key(keys::MESH_KEY)
+                }) {
+                    return Err(fail(format!(
+                        "{prefix}.host: probe `{service}`: host `{host_id}` has no \
+                         lan or mesh address"
+                    )));
+                }
+            }
         }
         let (scheme_value, path_value) = if module == keys::MODULE_TCP_CONNECT {
             if port.is_null() {

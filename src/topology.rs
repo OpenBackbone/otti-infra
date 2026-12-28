@@ -31,10 +31,9 @@ pub struct Target {
 impl Target {
     /// Returns the remote bundle directory segment of this target.
     pub fn remote_directory(&self) -> String {
-        let segment = if self.kind == keys::TARGET_KIND_WORKLOAD {
-            keys::WORKLOAD_REMOTE_KIND
-        } else {
-            keys::INGRESS_REMOTE_KIND
+        let segment = match self.kind.as_str() {
+            keys::TARGET_KIND_WORKLOAD => keys::WORKLOAD_REMOTE_KIND,
+            _ => keys::INGRESS_REMOTE_KIND,
         };
         format!("{segment}{}{}", keys::PATH_SEPARATOR, self.name)
     }
@@ -42,23 +41,26 @@ impl Target {
     /// Returns the JSON description used by `--list-targets`.
     pub fn convert_to_json(&self) -> Value {
         let mut document = Map::new();
-        document.insert("kind".to_string(), Value::String(self.kind.clone()));
-        document.insert("name".to_string(), Value::String(self.name.clone()));
+        document.insert(keys::KIND_KEY.to_string(), Value::String(self.kind.clone()));
+        document.insert(keys::NAME_KEY.to_string(), Value::String(self.name.clone()));
         document.insert(
-            "group".to_string(),
+            keys::GROUP_KEY.to_string(),
             self.group.clone().map(Value::String).unwrap_or(Value::Null),
         );
-        document.insert("host".to_string(), Value::String(self.host_id.clone()));
         document.insert(
-            "host_alias".to_string(),
+            keys::HOST_KEY.to_string(),
+            Value::String(self.host_id.clone()),
+        );
+        document.insert(
+            keys::HOST_ALIAS_KEY.to_string(),
             self.host_alias
                 .clone()
                 .map(Value::String)
                 .unwrap_or(Value::Null),
         );
-        document.insert("mode".to_string(), Value::String(self.mode.clone()));
+        document.insert(keys::MODE_KEY.to_string(), Value::String(self.mode.clone()));
         document.insert(
-            "remote_directory".to_string(),
+            keys::REMOTE_DIRECTORY_KEY.to_string(),
             Value::String(self.remote_directory()),
         );
         Value::Object(document)
@@ -89,7 +91,7 @@ pub struct TargetSelection {
 }
 
 /// Returns the sorted names of workloads with mode `pipeline`.
-pub fn get_pipeline_workload_names(config: &Config) -> Vec<String> {
+fn get_pipeline_workload_names(config: &Config) -> Vec<String> {
     config
         .workloads
         .iter()
@@ -106,7 +108,7 @@ fn resolve_host_reference<'a>(config: &'a Config, value: &str) -> Result<&'a Val
         return Ok(host);
     }
     for host in &config.hosts {
-        if host.get("alias").and_then(Value::as_str) == Some(value) {
+        if host.get(keys::ALIAS_KEY).and_then(Value::as_str) == Some(value) {
             return Ok(host);
         }
     }
@@ -154,7 +156,7 @@ fn build_ingress_target_map(config: &Config) -> BTreeMap<String, Target> {
                     name: component.to_string(),
                     host_id: host_id.to_string(),
                     host_alias: host
-                        .get("alias")
+                        .get(keys::ALIAS_KEY)
                         .and_then(Value::as_str)
                         .map(str::to_string),
                     group: Some(group.to_string()),
@@ -171,7 +173,7 @@ fn build_workload_target(config: &Config, project: &str) -> Target {
     let workload = &config.workloads[project];
     let mode = get_workload_mode(config, project);
     let host_id = workload
-        .get("host")
+        .get(keys::HOST_KEY)
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
@@ -181,7 +183,7 @@ fn build_workload_target(config: &Config, project: &str) -> Target {
         name: project.to_string(),
         host_id: host_id.clone(),
         host_alias: host
-            .get("alias")
+            .get(keys::ALIAS_KEY)
             .and_then(Value::as_str)
             .map(str::to_string),
         group: None,
@@ -219,50 +221,49 @@ fn validate_workload_mode(
     Ok(())
 }
 
+/// Returns the apply-order rank of a target kind, workloads first.
+fn get_target_kind_order(kind: &str) -> usize {
+    match kind {
+        keys::TARGET_KIND_WORKLOAD => 0,
+        _ => 1,
+    }
+}
+
+/// Returns the apply-order rank of an ingress group, routing first.
+fn get_ingress_group_order(group: Option<&str>) -> usize {
+    match group {
+        Some(keys::INGRESS_GROUP_ROUTING) => 0,
+        Some(keys::INGRESS_GROUP_EDGE) => 1,
+        _ => 0,
+    }
+}
+
+/// Returns the apply-order rank of an ingress component in `INGRESS_COMPONENTS`.
+fn get_ingress_component_order(name: &str) -> usize {
+    keys::INGRESS_COMPONENTS
+        .iter()
+        .position(|component| *component == name)
+        .unwrap_or(0)
+}
+
 /// Compares two targets into the deterministic apply order.
 fn compare_targets(left: &Target, right: &Target) -> std::cmp::Ordering {
-    fn kind_order(kind: &str) -> i32 {
-        if kind == keys::TARGET_KIND_WORKLOAD {
-            0
-        } else {
-            1
-        }
-    }
-    fn group_order(group: Option<&str>) -> i32 {
-        match group {
-            Some(group) if group == keys::INGRESS_GROUP_ROUTING => 0,
-            Some(group) if group == keys::INGRESS_GROUP_EDGE => 1,
-            _ => 0,
-        }
-    }
-    fn component_order(name: &str) -> i32 {
-        if name == keys::INGRESS_COMPONENTS[0] {
-            return 0;
-        }
-        if name == keys::INGRESS_COMPONENTS[1] {
-            return 1;
-        }
-        if name == keys::INGRESS_COMPONENTS[2] {
-            return 2;
-        }
-        0
-    }
     (
-        kind_order(&left.kind),
-        group_order(left.group.as_deref()),
-        component_order(&left.name),
+        get_target_kind_order(&left.kind),
+        get_ingress_group_order(left.group.as_deref()),
+        get_ingress_component_order(&left.name),
         left.name.as_str(),
     )
         .cmp(&(
-            kind_order(&right.kind),
-            group_order(right.group.as_deref()),
-            component_order(&right.name),
+            get_target_kind_order(&right.kind),
+            get_ingress_group_order(right.group.as_deref()),
+            get_ingress_component_order(&right.name),
             right.name.as_str(),
         ))
 }
 
 /// Normalizes one changed repository path to a relative POSIX path.
-pub fn normalize_changed_path(value: &str, repository_root: Option<&Path>) -> String {
+fn normalize_changed_path(value: &str, repository_root: Option<&Path>) -> String {
     let mut path = value.trim().replace('\\', keys::PATH_SEPARATOR);
     let current_directory_prefix = format!(".{}", keys::PATH_SEPARATOR);
     while let Some(stripped) = path.strip_prefix(&current_directory_prefix) {
@@ -313,8 +314,181 @@ fn add_changed_workload(
     }
 }
 
+/// What one changed repository path selects, named before any target is added.
+enum ChangedPathSelection<'a> {
+    /// One workload project named by the path.
+    WorkloadProject(&'a str),
+    /// The probes document, selecting observability when it is configured.
+    Probes,
+    /// The routes document.
+    Routes,
+    /// A core document or render engine file, selecting every pipeline target.
+    AllTargets,
+    /// A file of the Traefik ingress component.
+    Traefik,
+    /// A file of the Caddy or Authelia ingress components.
+    EdgeIngress,
+    /// A path that selects nothing.
+    Unrelated,
+}
+
+/// Returns the first segment of a relative path, or an empty string.
+fn get_first_path_segment(relative: &str) -> &str {
+    relative
+        .split(keys::PATH_SEPARATOR)
+        .next()
+        .unwrap_or_default()
+}
+
+/// Names the workload project a relative path belongs to, when it has one.
+fn get_project_path_selection(relative: &str) -> ChangedPathSelection<'_> {
+    match get_first_path_segment(relative) {
+        "" => ChangedPathSelection::Unrelated,
+        project => ChangedPathSelection::WorkloadProject(project),
+    }
+}
+
+/// Names what one normalized changed path selects, in the engine's order.
+fn get_changed_path_selection<'a>(
+    path: &'a str,
+    overlay_prefixes: &'a [String],
+) -> ChangedPathSelection<'a> {
+    if let Some(relative) = path.strip_prefix(keys::CHANGED_WORKLOADS_PREFIX) {
+        if path.ends_with(keys::YAML_SUFFIX) && !relative.contains(keys::PATH_SEPARATOR) {
+            let project = &relative[..relative.len() - keys::YAML_SUFFIX.len()];
+            return ChangedPathSelection::WorkloadProject(project);
+        }
+        return ChangedPathSelection::Unrelated;
+    }
+    if let Some(relative) = path.strip_prefix(keys::CHANGED_BLUEPRINTS_PREFIX) {
+        return get_project_path_selection(relative);
+    }
+    if let Some(prefix) = overlay_prefixes
+        .iter()
+        .find(|prefix| path.starts_with(prefix.as_str()))
+    {
+        return get_project_path_selection(&path[prefix.len()..]);
+    }
+    if path == keys::CHANGED_PROBES_PATH {
+        return ChangedPathSelection::Probes;
+    }
+    if path == keys::CHANGED_ROUTES_PATH {
+        return ChangedPathSelection::Routes;
+    }
+    if path == keys::CHANGED_HOSTS_PATH
+        || path == keys::CHANGED_INSTANCE_PATH
+        || path == keys::CHANGED_RENDER_DIRECTORY
+        || path.starts_with(keys::CHANGED_RENDER_PREFIX)
+    {
+        return ChangedPathSelection::AllTargets;
+    }
+    if path.starts_with(keys::CHANGED_TRAEFIK_PREFIX) {
+        return ChangedPathSelection::Traefik;
+    }
+    if path.starts_with(keys::CHANGED_CADDY_PREFIX)
+        || path.starts_with(keys::CHANGED_AUTHELIA_PREFIX)
+    {
+        return ChangedPathSelection::EdgeIngress;
+    }
+    ChangedPathSelection::Unrelated
+}
+
+/// Adds one ingress component target when the component is configured.
+fn add_changed_ingress_component(
+    selected: &mut HashSet<(String, String)>,
+    ingress_map: &BTreeMap<String, Target>,
+    component: &str,
+) {
+    if ingress_map.contains_key(component) {
+        selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.to_string()));
+    }
+}
+
+/// Adds every pipeline workload and every configured ingress component.
+fn add_all_pipeline_targets(
+    selected: &mut HashSet<(String, String)>,
+    pipeline_names: &[String],
+    ingress_map: &BTreeMap<String, Target>,
+) {
+    for project in pipeline_names {
+        selected.insert((keys::TARGET_KIND_WORKLOAD.to_string(), project.clone()));
+    }
+    for component in ingress_map.keys() {
+        add_changed_ingress_component(selected, ingress_map, component);
+    }
+}
+
+/// Adds the edge ingress components for a Caddy or Authelia change.
+fn add_changed_edge_ingress_targets(
+    selected: &mut HashSet<(String, String)>,
+    ingress_map: &BTreeMap<String, Target>,
+) {
+    let Some(components) = get_ingress_components(keys::INGRESS_GROUP_EDGE) else {
+        return;
+    };
+    for component in components {
+        add_changed_ingress_component(selected, ingress_map, component);
+    }
+}
+
+/// Adds the targets a changed routes document selects.
+fn add_targets_for_changed_routes(
+    selected: &mut HashSet<(String, String)>,
+    config: &Config,
+    ingress_map: &BTreeMap<String, Target>,
+    pipeline: &HashSet<String>,
+    pipeline_names: &[String],
+    observability_selected: bool,
+) {
+    for component in ingress_map.keys() {
+        add_changed_ingress_component(selected, ingress_map, component);
+    }
+    if let Some(routes) = config
+        .routes
+        .as_ref()
+        .and_then(|routes| routes.get(keys::ROUTES_KEY))
+        .and_then(Value::as_array)
+    {
+        for route in routes {
+            if let Some(project) = route
+                .get(keys::COMPOSE_KEY)
+                .and_then(|compose| compose.get(keys::PROJECT_KEY))
+                .and_then(Value::as_str)
+            {
+                add_changed_workload(selected, pipeline, project);
+            }
+            if let Some(project) = route
+                .get(keys::WORKLOAD_KEY)
+                .and_then(|workload| workload.get(keys::PROJECT_KEY))
+                .and_then(Value::as_str)
+            {
+                add_changed_workload(selected, pipeline, project);
+            }
+        }
+    }
+    if observability_selected {
+        add_changed_workload(selected, pipeline, keys::OBSERVABILITY_PROJECT);
+    }
+    let routing_host = config
+        .instance
+        .get(keys::ROLES_KEY)
+        .and_then(|roles| roles.get(keys::ROLE_INGRESS_ROUTING))
+        .and_then(Value::as_str);
+    if let Some(routing_host) = routing_host {
+        for project in pipeline_names {
+            if config.workloads[project]
+                .get(keys::HOST_KEY)
+                .and_then(Value::as_str)
+                == Some(routing_host)
+            {
+                add_changed_workload(selected, pipeline, project);
+            }
+        }
+    }
+}
+
 /// Maps normalized changed repository paths to selected target keys.
-pub fn get_changed_file_targets(
+fn get_changed_file_targets(
     config: &Config,
     changed_paths: &[String],
     repository_root: Option<&Path>,
@@ -326,127 +500,47 @@ pub fn get_changed_file_targets(
     let observability_selected = pipeline.contains(keys::OBSERVABILITY_PROJECT);
     let overlay_prefixes = get_overlay_path_prefixes(config, repository_root);
     for path in changed_paths {
-        if let Some(relative) = path.strip_prefix(keys::CHANGED_WORKLOADS_PREFIX) {
-            if path.ends_with(keys::YAML_SUFFIX) && !relative.contains(keys::PATH_SEPARATOR) {
-                let project = &relative[..relative.len() - keys::YAML_SUFFIX.len()];
+        match get_changed_path_selection(path, &overlay_prefixes) {
+            ChangedPathSelection::WorkloadProject(project) => {
                 add_changed_workload(&mut selected, &pipeline, project);
             }
-        } else if let Some(relative) = path.strip_prefix(keys::CHANGED_BLUEPRINTS_PREFIX) {
-            let project = relative
-                .split(keys::PATH_SEPARATOR)
-                .next()
-                .unwrap_or_default();
-            if !project.is_empty() {
-                add_changed_workload(&mut selected, &pipeline, project);
-            }
-        } else if let Some(prefix) = overlay_prefixes
-            .iter()
-            .find(|prefix| path.starts_with(prefix.as_str()))
-        {
-            let relative = &path[prefix.len()..];
-            let project = relative
-                .split(keys::PATH_SEPARATOR)
-                .next()
-                .unwrap_or_default();
-            if !project.is_empty() {
-                add_changed_workload(&mut selected, &pipeline, project);
-            }
-        } else if path == keys::CHANGED_PROBES_PATH {
-            if observability_selected {
-                add_changed_workload(&mut selected, &pipeline, keys::OBSERVABILITY_PROJECT);
-            }
-        } else if path == keys::CHANGED_ROUTES_PATH {
-            for component in ingress_map.keys() {
-                selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.clone()));
-            }
-            if let Some(routes) = config
-                .routes
-                .as_ref()
-                .and_then(|routes| routes.get(keys::ROUTES_KEY))
-                .and_then(Value::as_array)
-            {
-                for route in routes {
-                    if let Some(project) = route
-                        .get("compose")
-                        .and_then(|compose| compose.get("project"))
-                        .and_then(Value::as_str)
-                    {
-                        add_changed_workload(&mut selected, &pipeline, project);
-                    }
-                    if let Some(project) = route
-                        .get("workload")
-                        .and_then(|workload| workload.get("project"))
-                        .and_then(Value::as_str)
-                    {
-                        add_changed_workload(&mut selected, &pipeline, project);
-                    }
+            ChangedPathSelection::Probes => {
+                if observability_selected {
+                    add_changed_workload(&mut selected, &pipeline, keys::OBSERVABILITY_PROJECT);
                 }
             }
-            if observability_selected {
-                add_changed_workload(&mut selected, &pipeline, keys::OBSERVABILITY_PROJECT);
+            ChangedPathSelection::Routes => add_targets_for_changed_routes(
+                &mut selected,
+                config,
+                &ingress_map,
+                &pipeline,
+                &pipeline_names,
+                observability_selected,
+            ),
+            ChangedPathSelection::AllTargets => {
+                add_all_pipeline_targets(&mut selected, &pipeline_names, &ingress_map);
             }
-            let routing_host = config
-                .instance
-                .get(keys::ROLES_KEY)
-                .and_then(|roles| roles.get(keys::ROLE_INGRESS_ROUTING))
-                .and_then(Value::as_str);
-            if let Some(routing_host) = routing_host {
-                for project in &pipeline_names {
-                    if config.workloads[project]
-                        .get("host")
-                        .and_then(Value::as_str)
-                        == Some(routing_host)
-                    {
-                        add_changed_workload(&mut selected, &pipeline, project);
-                    }
-                }
+            ChangedPathSelection::Traefik => add_changed_ingress_component(
+                &mut selected,
+                &ingress_map,
+                keys::INGRESS_COMPONENTS[0],
+            ),
+            ChangedPathSelection::EdgeIngress => {
+                add_changed_edge_ingress_targets(&mut selected, &ingress_map);
             }
-        } else if path == keys::CHANGED_HOSTS_PATH
-            || path == keys::CHANGED_INSTANCE_PATH
-            || path == keys::CHANGED_RENDER_DIRECTORY
-            || path.starts_with(keys::CHANGED_RENDER_PREFIX)
-        {
-            for project in &pipeline_names {
-                selected.insert((keys::TARGET_KIND_WORKLOAD.to_string(), project.clone()));
-            }
-            for component in ingress_map.keys() {
-                selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.clone()));
-            }
-        } else if path.starts_with(keys::CHANGED_TRAEFIK_PREFIX) {
-            if ingress_map.contains_key(keys::INGRESS_COMPONENTS[0]) {
-                selected.insert((
-                    keys::TARGET_KIND_INGRESS.to_string(),
-                    keys::INGRESS_COMPONENTS[0].to_string(),
-                ));
-            }
-        } else if (path.starts_with(keys::CHANGED_CADDY_PREFIX)
-            || path.starts_with(keys::CHANGED_AUTHELIA_PREFIX))
-            && let Some(components) = get_ingress_components(keys::INGRESS_GROUP_EDGE)
-        {
-            for component in components {
-                if ingress_map.contains_key(*component) {
-                    selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.to_string()));
-                }
-            }
+            ChangedPathSelection::Unrelated => {}
         }
     }
     selected
 }
 
-/// Resolves selections into ordered targets without touching any host.
-pub fn resolve_targets(
+/// Adds explicitly selected projects to a target selection.
+fn add_selected_projects(
     config: &Config,
     selection: &TargetSelection,
-) -> Result<Vec<Target>, ConfigError> {
-    match selection.scope.as_deref() {
-        None => {}
-        Some(keys::SCOPE_WORKLOADS) | Some(keys::SCOPE_INGRESS) => {}
-        Some(other) => return Err(fail(format!("unknown scope `{other}`"))),
-    }
-    let ingress_map = build_ingress_target_map(config);
-    let mut selected: HashSet<(String, String)> = HashSet::new();
+    selected: &mut HashSet<(String, String)>,
+) -> Result<bool, ConfigError> {
     let mut explicit_selection = false;
-
     if selection.all_workloads {
         explicit_selection = true;
         for project in get_pipeline_workload_names(config) {
@@ -461,28 +555,130 @@ pub fn resolve_targets(
         validate_workload_mode(config, project, selection.include_manual)?;
         selected.insert((keys::TARGET_KIND_WORKLOAD.to_string(), project.clone()));
     }
-    if let Some(ingress) = &selection.ingress {
-        explicit_selection = true;
-        let groups: Vec<&str> = if ingress == keys::INGRESS_GROUP_ALL {
-            vec![keys::INGRESS_GROUP_ROUTING, keys::INGRESS_GROUP_EDGE]
-        } else {
-            vec![ingress.as_str()]
+    Ok(explicit_selection)
+}
+
+/// Adds explicitly selected ingress components to a target selection.
+fn add_selected_ingress(
+    selection: &TargetSelection,
+    ingress_map: &BTreeMap<String, Target>,
+    selected: &mut HashSet<(String, String)>,
+) -> Result<bool, ConfigError> {
+    let Some(ingress) = &selection.ingress else {
+        return Ok(false);
+    };
+    let groups: Vec<&str> = match ingress.as_str() {
+        keys::INGRESS_GROUP_ALL => vec![keys::INGRESS_GROUP_ROUTING, keys::INGRESS_GROUP_EDGE],
+        group => vec![group],
+    };
+    for group in groups {
+        let Some(components) = get_ingress_components(group) else {
+            return Err(fail(format!("unknown ingress group `{group}`")));
         };
-        for group in groups {
-            let Some(components) = get_ingress_components(group) else {
-                return Err(fail(format!("unknown ingress group `{group}`")));
-            };
-            for component in components {
-                if !ingress_map.contains_key(*component) {
-                    return Err(fail(
-                        "ingress is not configured (add config/routes.yaml \
-                         and ingress roles to deploy ingress)"
-                            .to_string(),
-                    ));
-                }
-                selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.to_string()));
+        for component in components {
+            if !ingress_map.contains_key(*component) {
+                return Err(fail(
+                    "ingress is not configured (add config/routes.yaml \
+                     and ingress roles to deploy ingress)"
+                        .to_string(),
+                ));
             }
+            selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.to_string()));
         }
+    }
+    Ok(true)
+}
+
+/// Resolves the host ids named by a selection, when any are named.
+fn get_selected_host_ids(
+    config: &Config,
+    selection: &TargetSelection,
+) -> Result<Option<HashSet<String>>, ConfigError> {
+    if selection.hosts.is_empty() {
+        return Ok(None);
+    }
+    let mut host_ids = HashSet::new();
+    for value in &selection.hosts {
+        let host = resolve_host_reference(config, value)?;
+        host_ids.insert(
+            host.get(keys::ID_KEY)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        );
+    }
+    Ok(Some(host_ids))
+}
+
+/// Builds one target for each selected key.
+fn build_selected_targets(
+    config: &Config,
+    selection: &TargetSelection,
+    selected: &HashSet<(String, String)>,
+    ingress_map: &BTreeMap<String, Target>,
+) -> Result<Vec<Target>, ConfigError> {
+    let mut targets: Vec<Target> = Vec::new();
+    for (kind, name) in selected {
+        if kind == keys::TARGET_KIND_WORKLOAD {
+            if !config.workloads.contains_key(name) {
+                continue;
+            }
+            validate_workload_mode(config, name, selection.include_manual)?;
+            targets.push(build_workload_target(config, name));
+            continue;
+        }
+        if let Some(target) = ingress_map.get(name) {
+            targets.push(target.clone());
+        }
+    }
+    Ok(targets)
+}
+
+/// Filters resolved targets by scope, selected hosts and excluded projects.
+fn filter_targets(
+    targets: &mut Vec<Target>,
+    selection: &TargetSelection,
+    selected_hosts: &Option<HashSet<String>>,
+) {
+    match selection.scope.as_deref() {
+        Some(keys::SCOPE_WORKLOADS) => {
+            targets.retain(|target| target.kind == keys::TARGET_KIND_WORKLOAD);
+        }
+        Some(keys::SCOPE_INGRESS) => {
+            targets.retain(|target| target.kind == keys::TARGET_KIND_INGRESS);
+        }
+        _ => {}
+    }
+    if let Some(host_ids) = selected_hosts {
+        targets.retain(|target| host_ids.contains(&target.host_id));
+    }
+    if !selection.exclude_projects.is_empty() {
+        let excluded: HashSet<&str> = selection
+            .exclude_projects
+            .iter()
+            .map(String::as_str)
+            .collect();
+        targets.retain(|target| {
+            !(target.kind == keys::TARGET_KIND_WORKLOAD && excluded.contains(target.name.as_str()))
+        });
+    }
+}
+
+/// Resolves selections into ordered targets without touching any host.
+pub fn resolve_targets(
+    config: &Config,
+    selection: &TargetSelection,
+) -> Result<Vec<Target>, ConfigError> {
+    match selection.scope.as_deref() {
+        None => {}
+        Some(keys::SCOPE_WORKLOADS) | Some(keys::SCOPE_INGRESS) => {}
+        Some(other) => return Err(fail(format!("unknown scope `{other}`"))),
+    }
+    let ingress_map = build_ingress_target_map(config);
+    let mut selected: HashSet<(String, String)> = HashSet::new();
+    let mut explicit_selection = add_selected_projects(config, selection, &mut selected)?;
+    if add_selected_ingress(selection, &ingress_map, &mut selected)? {
+        explicit_selection = true;
     }
     let changed_paths: Vec<String> = selection
         .changed_files
@@ -498,27 +694,13 @@ pub fn resolve_targets(
             selection.repository_root.as_deref(),
         ));
     }
-    let mut selected_hosts: Option<HashSet<String>> = None;
-    if !selection.hosts.is_empty() {
-        let mut host_ids = HashSet::new();
-        for value in &selection.hosts {
-            let host = resolve_host_reference(config, value)?;
-            host_ids.insert(
-                host.get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string(),
-            );
-        }
-        selected_hosts = Some(host_ids);
-    }
+    let selected_hosts = get_selected_host_ids(config, selection)?;
     if !selection.hosts.is_empty() && !explicit_selection {
-        for project in get_pipeline_workload_names(config) {
-            selected.insert((keys::TARGET_KIND_WORKLOAD.to_string(), project));
-        }
-        for component in ingress_map.keys() {
-            selected.insert((keys::TARGET_KIND_INGRESS.to_string(), component.clone()));
-        }
+        add_all_pipeline_targets(
+            &mut selected,
+            &get_pipeline_workload_names(config),
+            &ingress_map,
+        );
     }
     if !explicit_selection && selection.hosts.is_empty() {
         return Err(fail(
@@ -526,38 +708,8 @@ pub fn resolve_targets(
              --ingress, --host or --changed-file",
         ));
     }
-    let mut targets: Vec<Target> = Vec::new();
-    for (kind, name) in &selected {
-        if kind == keys::TARGET_KIND_WORKLOAD {
-            if !config.workloads.contains_key(name) {
-                continue;
-            }
-            validate_workload_mode(config, name, selection.include_manual)?;
-            targets.push(build_workload_target(config, name));
-        } else if let Some(target) = ingress_map.get(name) {
-            targets.push(target.clone());
-        }
-    }
-    if let Some(scope) = &selection.scope {
-        if scope == keys::SCOPE_WORKLOADS {
-            targets.retain(|target| target.kind == keys::TARGET_KIND_WORKLOAD);
-        } else if scope == keys::SCOPE_INGRESS {
-            targets.retain(|target| target.kind == keys::TARGET_KIND_INGRESS);
-        }
-    }
-    if let Some(host_ids) = &selected_hosts {
-        targets.retain(|target| host_ids.contains(&target.host_id));
-    }
-    if !selection.exclude_projects.is_empty() {
-        let excluded: HashSet<&str> = selection
-            .exclude_projects
-            .iter()
-            .map(String::as_str)
-            .collect();
-        targets.retain(|target| {
-            !(target.kind == keys::TARGET_KIND_WORKLOAD && excluded.contains(target.name.as_str()))
-        });
-    }
+    let mut targets = build_selected_targets(config, selection, &selected, &ingress_map)?;
+    filter_targets(&mut targets, selection, &selected_hosts);
     targets.sort_by(compare_targets);
     Ok(targets)
 }

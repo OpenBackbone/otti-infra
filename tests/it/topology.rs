@@ -1,7 +1,7 @@
 //! Target resolution through the public API.
 
 use otti_infra::config::load_config;
-use otti_infra::topology::{TargetSelection, normalize_changed_path, resolve_targets};
+use otti_infra::topology::{TargetSelection, resolve_targets};
 
 use crate::common;
 
@@ -166,9 +166,9 @@ fn changed_probes_file_selects_nothing_here() {
     assert!(names.is_empty());
 }
 
-/// Normalizes an absolute changed path against a relative repository root.
+/// Resolves an absolute changed path against a relative repository root.
 #[test]
-fn normalizes_absolute_path_with_relative_root() {
+fn resolves_absolute_changed_path_with_relative_root() {
     let relative_root = std::path::PathBuf::from("tests")
         .join("data")
         .join(common::constant::EXAMPLE_CONFIG_NAME);
@@ -177,6 +177,14 @@ fn normalizes_absolute_path_with_relative_root() {
         .join("config")
         .join("workloads")
         .join("demo.yaml");
-    let normalized = normalize_changed_path(&absolute.display().to_string(), Some(&relative_root));
-    assert_eq!(normalized, "config/workloads/demo.yaml");
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = load_config(&config_directory).expect("example config loads");
+    let selection = TargetSelection {
+        changed_files: vec![absolute.display().to_string()],
+        repository_root: Some(relative_root),
+        ..TargetSelection::default()
+    };
+    let targets = resolve_targets(&config, &selection).expect("targets resolve");
+    let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+    assert_eq!(names, ["demo"]);
 }

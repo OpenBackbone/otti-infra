@@ -34,7 +34,7 @@ enum Command {
         #[arg(long = "host", num_args = 1.., value_name = "HOST")]
         hosts: Vec<String>,
         /// Ingress group to deploy (`routing`, `edge` or `all`).
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(["routing", "edge", "all"]), value_name = "GROUP")]
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new([otti_infra::constant::INGRESS_GROUP_ROUTING, otti_infra::constant::INGRESS_GROUP_EDGE, otti_infra::constant::INGRESS_GROUP_ALL]), value_name = "GROUP")]
         ingress: Option<String>,
         /// Select every pipeline workload.
         #[arg(long)]
@@ -43,7 +43,7 @@ enum Command {
         #[arg(long = "exclude-project", num_args = 1.., value_name = "NAME")]
         exclude_projects: Vec<String>,
         /// Limit to one scope (`workloads` or `ingress`).
-        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new(["workloads", "ingress"]))]
+        #[arg(long, value_parser = clap::builder::PossibleValuesParser::new([otti_infra::constant::SCOPE_WORKLOADS, otti_infra::constant::SCOPE_INGRESS]))]
         scope: Option<String>,
         /// Allow an explicitly named `manual` workload.
         #[arg(long)]

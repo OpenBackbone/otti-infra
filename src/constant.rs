@@ -126,3 +126,29 @@ pub const CHANGED_AUTHELIA_PREFIX: &str = "platform/ingress/authelia/";
 pub const YAML_SUFFIX: &str = ".yaml";
 /// Project that runs `otti-server`.
 pub const OTTI_SERVER_PROJECT: &str = "otti-server";
+/// The `host` document key.
+pub const HOST_KEY: &str = "host";
+/// The `compose` document key.
+pub const COMPOSE_KEY: &str = "compose";
+/// The `project` document key.
+pub const PROJECT_KEY: &str = "project";
+/// The `workload` document key.
+pub const WORKLOAD_KEY: &str = "workload";
+/// The `id` document key.
+pub const ID_KEY: &str = "id";
+/// The `alias` document key.
+pub const ALIAS_KEY: &str = "alias";
+/// The `kind` target JSON key.
+pub const KIND_KEY: &str = "kind";
+/// The `name` target JSON key.
+pub const NAME_KEY: &str = "name";
+/// The `group` target JSON key.
+pub const GROUP_KEY: &str = "group";
+/// The `host_alias` target JSON key.
+pub const HOST_ALIAS_KEY: &str = "host_alias";
+/// The `mode` target JSON key.
+pub const MODE_KEY: &str = "mode";
+/// The `remote_directory` target JSON key.
+pub const REMOTE_DIRECTORY_KEY: &str = "remote_directory";
+/// Number of bits in an IPv4 address, and its longest prefix length.
+pub const IPV4_BITS: u32 = 32;
