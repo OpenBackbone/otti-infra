@@ -81,13 +81,17 @@ fn resolve_variant_error(variant: Option<&str>, selection: TargetSelection) -> S
 
 /// Returns every pipeline and ingress target name of the example config.
 fn get_all_example_target_names() -> Vec<String> {
-    let mut names = vec!["demo".to_string()];
-    names.extend(
-        INGRESS_COMPONENTS
-            .iter()
-            .map(|component| component.to_string()),
-    );
+    let mut names = vec![common::constant::DEMO_PROJECT.to_string()];
+    names.extend(get_ingress_component_names());
     names
+}
+
+/// Returns the ingress component names of the example config.
+fn get_ingress_component_names() -> Vec<String> {
+    INGRESS_COMPONENTS
+        .iter()
+        .map(|component| component.to_string())
+        .collect()
 }
 
 /// Rejects a selection naming a host that does not exist.
@@ -107,7 +111,7 @@ fn rejects_unknown_host() {
 fn rejects_unknown_ingress_group() {
     assert_eq!(
         resolve_example_error(TargetSelection {
-            ingress: Some("typo".to_string()),
+            ingress: Some(common::constant::INVALID_SELECTION_VALUE.to_string()),
             ..TargetSelection::default()
         }),
         "unknown ingress group `typo`"
@@ -119,7 +123,7 @@ fn rejects_unknown_ingress_group() {
 fn rejects_unknown_scope() {
     assert_eq!(
         resolve_example_error(TargetSelection {
-            scope: Some("typo".to_string()),
+            scope: Some(common::constant::INVALID_SELECTION_VALUE.to_string()),
             ..TargetSelection::default()
         }),
         "unknown scope `typo`"
@@ -131,7 +135,7 @@ fn rejects_unknown_scope() {
 fn rejects_manual_workload_without_flag() {
     assert_eq!(
         resolve_example_error(TargetSelection {
-            projects: vec!["worker-agent".to_string()],
+            projects: vec![common::constant::WORKER_AGENT_PROJECT.to_string()],
             ..TargetSelection::default()
         }),
         "workload `worker-agent` has mode manual; pass --include-manual to deploy it"
@@ -142,7 +146,7 @@ fn rejects_manual_workload_without_flag() {
 #[test]
 fn resolves_manual_workload_with_flag() {
     let names = resolve_example_names(TargetSelection {
-        projects: vec!["worker-agent".to_string()],
+        projects: vec![common::constant::WORKER_AGENT_PROJECT.to_string()],
         include_manual: true,
         ..TargetSelection::default()
     });
@@ -156,7 +160,7 @@ fn rejects_scaffold_workload() {
         resolve_variant_error(
             Some(common::constant::SCAFFOLD_WORKLOAD_VARIANT),
             TargetSelection {
-                projects: vec!["worker-agent".to_string()],
+                projects: vec![common::constant::WORKER_AGENT_PROJECT.to_string()],
                 include_manual: true,
                 ..TargetSelection::default()
             },
@@ -169,7 +173,7 @@ fn rejects_scaffold_workload() {
 #[test]
 fn filters_targets_by_host_alias() {
     let names = resolve_example_names(TargetSelection {
-        hosts: vec!["ctrl".to_string()],
+        hosts: vec![common::constant::CONTROL_HOST_ALIAS.to_string()],
         ..TargetSelection::default()
     });
     assert_eq!(names, ["demo".to_string(), "traefik".to_string()]);
@@ -196,13 +200,7 @@ fn limits_targets_to_ingress_scope() {
         scope: Some(SCOPE_INGRESS.to_string()),
         ..TargetSelection::default()
     });
-    assert_eq!(
-        names,
-        INGRESS_COMPONENTS
-            .iter()
-            .map(|c| c.to_string())
-            .collect::<Vec<String>>()
-    );
+    assert_eq!(names, get_ingress_component_names());
 }
 
 /// Removes excluded workload projects from the selection.
@@ -210,7 +208,7 @@ fn limits_targets_to_ingress_scope() {
 fn excludes_named_workload_projects() {
     let names = resolve_example_names(TargetSelection {
         all_workloads: true,
-        exclude_projects: vec!["demo".to_string()],
+        exclude_projects: vec![common::constant::DEMO_PROJECT.to_string()],
         ..TargetSelection::default()
     });
     assert!(names.is_empty());
@@ -221,16 +219,10 @@ fn excludes_named_workload_projects() {
 fn exclusion_does_not_remove_ingress_components() {
     let names = resolve_example_names(TargetSelection {
         ingress: Some(INGRESS_GROUP_ALL.to_string()),
-        exclude_projects: vec!["traefik".to_string()],
+        exclude_projects: vec![INGRESS_COMPONENTS[0].to_string()],
         ..TargetSelection::default()
     });
-    assert_eq!(
-        names,
-        INGRESS_COMPONENTS
-            .iter()
-            .map(|c| c.to_string())
-            .collect::<Vec<String>>()
-    );
+    assert_eq!(names, get_ingress_component_names());
 }
 
 /// Resolves a changed workload document to that workload.
@@ -417,14 +409,13 @@ fn resolves_workload_directory_paths_through_overlay() {
 /// Resolves an absolute changed path against a relative repository root.
 #[test]
 fn resolves_absolute_changed_path_with_relative_root() {
-    let relative_root = std::path::PathBuf::from("tests")
-        .join("data")
-        .join(common::constant::EXAMPLE_CONFIG_NAME);
+    let relative_root =
+        std::path::PathBuf::from(common::constant::EXAMPLE_CONFIG_RELATIVE_DIRECTORY);
     let canonical_root = relative_root.canonicalize().expect("fixture root");
     let absolute = canonical_root
-        .join("config")
+        .join(common::constant::CONFIG_DIRECTORY_NAME)
         .join(WORKLOADS_DIRECTORY)
-        .join("demo.yaml");
+        .join(common::constant::DEMO_WORKLOAD_FILE);
     let (_directory, config_directory) = common::build_example_config(None);
     let config = load_config(&config_directory).expect("example config loads");
     let selection = TargetSelection {

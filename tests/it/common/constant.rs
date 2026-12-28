@@ -98,3 +98,13 @@ pub const SCAFFOLD_WORKLOAD_VARIANT: &str = "scaffold-workload";
 pub const DEMO_ON_WORKER_VARIANT: &str = "demo-on-worker";
 /// Variant making the workloads directory itself a blueprint overlay.
 pub const WORKLOADS_OVERLAY_VARIANT: &str = "workloads-overlay";
+/// Invalid ingress group or scope value used by rejection tests.
+pub const INVALID_SELECTION_VALUE: &str = "typo";
+/// Name of the example config's manual worker-agent workload.
+pub const WORKER_AGENT_PROJECT: &str = "worker-agent";
+/// Alias of the example config's control host.
+pub const CONTROL_HOST_ALIAS: &str = "ctrl";
+/// Name of the example config's demo project.
+pub const DEMO_PROJECT: &str = "demo";
+/// Relative path of the example config fixture from the crate root.
+pub const EXAMPLE_CONFIG_RELATIVE_DIRECTORY: &str = "tests/data/config.example";
