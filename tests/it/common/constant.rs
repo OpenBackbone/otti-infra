@@ -76,8 +76,34 @@ pub const DUPLICATE_HOST_ID_KEY_SPACED_VARIANT: &str = "duplicate-host-id-key-sp
 pub const INVALID_UTF8_INCOMPLETE_VARIANT: &str = "invalid-utf8-incomplete";
 /// Variant breaking a three-byte UTF-8 sequence with an ASCII byte.
 pub const INVALID_UTF8_CONTINUATION_VARIANT: &str = "invalid-utf8-continuation";
+/// Variant marking the manual workload as scaffold.
+pub const SCAFFOLD_WORKLOAD_VARIANT: &str = "scaffold-workload";
+/// Variant placing the demo workload on the non-routing worker host.
+pub const DEMO_ON_WORKER_VARIANT: &str = "demo-on-worker";
+/// Variant making the workloads directory itself a blueprint overlay.
+pub const WORKLOADS_OVERLAY_VARIANT: &str = "workloads-overlay";
+/// CLI argument naming the instance config directory.
+pub const CONFIG_ARGUMENT: &str = "--config";
+/// CLI argument naming workload projects to deploy.
+pub const PROJECT_ARGUMENT: &str = "--project";
+/// CLI argument naming the ingress group to deploy.
+pub const INGRESS_ARGUMENT: &str = "--ingress";
+/// CLI argument selecting every pipeline workload.
+pub const ALL_WORKLOADS_ARGUMENT: &str = "--all-workloads";
+/// CLI argument limiting the selection to one scope.
+pub const SCOPE_ARGUMENT: &str = "--scope";
+/// CLI argument allowing an explicitly named `manual` workload.
+pub const INCLUDE_MANUAL_ARGUMENT: &str = "--include-manual";
+/// CLI argument mapping one changed repository path to targets.
+pub const CHANGED_FILE_ARGUMENT: &str = "--changed-file";
+/// CLI argument reading changed repository paths from stdin.
+pub const CHANGED_FILES_FROM_STDIN_ARGUMENT: &str = "--changed-files-from-stdin";
 /// Directory name of the instance config inside its repository root.
 pub const CONFIG_DIRECTORY_NAME: &str = "config";
+/// Relative config argument naming the parent directory's config directory.
+pub const PARENT_CONFIG_ARGUMENT: &str = "../config";
+/// Repository-relative changed path of the example config's `demo` workload.
+pub const CHANGED_DEMO_PATH: &str = "config/workloads/demo.yaml";
 /// Repository-relative changed path of the example demo blueprint compose.
 pub const CHANGED_BLUEPRINT_DEMO_PATH: &str = "platform/blueprints/demo/compose.yaml";
 /// Repository-relative changed path of the render emitters module.
@@ -92,12 +118,6 @@ pub const CHANGED_AUTHELIA_PATH: &str = "platform/ingress/authelia/compose.yaml"
 pub const CHANGED_WORKLOADS_README_PATH: &str = "config/workloads/demo/README.md";
 /// Repository-relative changed path of a nested YAML file under a workload.
 pub const CHANGED_WORKLOADS_COMPOSE_PATH: &str = "config/workloads/demo/compose.yaml";
-/// Variant marking the manual workload as scaffold.
-pub const SCAFFOLD_WORKLOAD_VARIANT: &str = "scaffold-workload";
-/// Variant placing the demo workload on the non-routing worker host.
-pub const DEMO_ON_WORKER_VARIANT: &str = "demo-on-worker";
-/// Variant making the workloads directory itself a blueprint overlay.
-pub const WORKLOADS_OVERLAY_VARIANT: &str = "workloads-overlay";
 /// Invalid ingress group or scope value used by rejection tests.
 pub const INVALID_SELECTION_VALUE: &str = "typo";
 /// Name of the example config's manual worker-agent workload.

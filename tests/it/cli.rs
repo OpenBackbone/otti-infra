@@ -44,7 +44,7 @@ fn run_cli_in(
 }
 
 /// Parses the `name` fields of a `list-targets` JSON document.
-fn target_names(stdout: &str) -> Vec<String> {
+fn get_target_names(stdout: &str) -> Vec<String> {
     let document: serde_json::Value = serde_json::from_str(stdout).expect("stdout is JSON");
     document
         .as_array()
@@ -66,7 +66,13 @@ fn rejects_unknown_ingress_group() {
     let (_directory, config_directory) = common::build_example_config(None);
     let config = config_directory.to_str().expect("config path");
     let (success, stdout, stderr) = run_cli(
-        &["list-targets", "--config", config, "--ingress", "typo"],
+        &[
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::INGRESS_ARGUMENT,
+            "typo",
+        ],
         None,
     );
     assert!(!success);
@@ -81,11 +87,11 @@ fn rejects_unknown_scope() {
     let config = config_directory.to_str().expect("config path");
     let (success, stdout, stderr) = run_cli(
         &[
-            "list-targets",
-            "--config",
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
             config,
-            "--all-workloads",
-            "--scope",
+            common::constant::ALL_WORKLOADS_ARGUMENT,
+            common::constant::SCOPE_ARGUMENT,
             "typo",
         ],
         None,
@@ -102,19 +108,19 @@ fn accepts_multiple_project_values() {
     let config = config_directory.to_str().expect("config path");
     let (success, stdout, stderr) = run_cli(
         &[
-            "list-targets",
-            "--config",
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
             config,
-            "--project",
+            common::constant::PROJECT_ARGUMENT,
             "demo",
             "worker-agent",
-            "--include-manual",
+            common::constant::INCLUDE_MANUAL_ARGUMENT,
         ],
         None,
     );
     assert!(success, "{stderr}");
     assert_eq!(
-        target_names(&stdout),
+        get_target_names(&stdout),
         ["demo".to_string(), "worker-agent".to_string()]
     );
 }
@@ -126,18 +132,18 @@ fn accepts_multiple_changed_file_values() {
     let config = config_directory.to_str().expect("config path");
     let (success, stdout, stderr) = run_cli(
         &[
-            "list-targets",
-            "--config",
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
             config,
-            "--changed-file",
-            "config/workloads/demo.yaml",
-            "config/routes.yaml",
+            common::constant::CHANGED_FILE_ARGUMENT,
+            common::constant::CHANGED_DEMO_PATH,
+            otti_infra::constant::CHANGED_ROUTES_PATH,
         ],
         None,
     );
     assert!(success, "{stderr}");
     assert_eq!(
-        target_names(&stdout),
+        get_target_names(&stdout),
         [
             "demo".to_string(),
             "traefik".to_string(),
@@ -154,30 +160,39 @@ fn reads_changed_files_from_stdin() {
     let config = config_directory.to_str().expect("config path");
     let (success, stdout, stderr) = run_cli(
         &[
-            "list-targets",
-            "--config",
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
             config,
-            "--changed-files-from-stdin",
+            common::constant::CHANGED_FILES_FROM_STDIN_ARGUMENT,
         ],
-        Some("config/workloads/demo.yaml\n\n"),
+        Some(&format!("{}\n\n", common::constant::CHANGED_DEMO_PATH)),
     );
     assert!(success, "{stderr}");
-    assert_eq!(target_names(&stdout), ["demo".to_string()]);
+    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
 }
 
 /// Reports an invalid IPv4 `lan` with the Python schema message.
 #[test]
 fn reports_invalid_ipv4_lan_like_the_python_engine() {
-    let (_directory, config_directory) = common::build_example_config(Some("invalid-ipv4-lan"));
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_IPV4_LAN_VARIANT));
     let config = config_directory.to_str().expect("config path");
-    let hosts_path = config_directory.join("hosts.yaml");
-    let (success, stdout, stderr) = run_cli(&["validate", "--config", config], None);
+    let hosts_path = config_directory.join(otti_infra::constant::HOSTS_FILE);
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::VALIDATE_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+        ],
+        None,
+    );
     assert!(!success);
     assert!(stdout.is_empty());
     assert_eq!(
         stderr.trim(),
         format!(
-            "ERROR: {}: $.hosts[1].lan: '999.1.1.1' is not a 'ipv4'",
+            "{} {}: $.hosts[1].lan: '999.1.1.1' is not a 'ipv4'",
+            otti_infra::constant::ERROR_PREFIX,
             hosts_path.display()
         )
     );
@@ -186,16 +201,25 @@ fn reports_invalid_ipv4_lan_like_the_python_engine() {
 /// Reports a missing host `id` with the Python required-property message.
 #[test]
 fn reports_missing_host_id_like_the_python_engine() {
-    let (_directory, config_directory) = common::build_example_config(Some("missing-host-id"));
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::MISSING_HOST_ID_VARIANT));
     let config = config_directory.to_str().expect("config path");
-    let hosts_path = config_directory.join("hosts.yaml");
-    let (success, stdout, stderr) = run_cli(&["validate", "--config", config], None);
+    let hosts_path = config_directory.join(otti_infra::constant::HOSTS_FILE);
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::VALIDATE_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+        ],
+        None,
+    );
     assert!(!success);
     assert!(stdout.is_empty());
     assert_eq!(
         stderr.trim(),
         format!(
-            "ERROR: {}: $.hosts[0]: 'id' is a required property",
+            "{} {}: $.hosts[0]: 'id' is a required property",
+            otti_infra::constant::ERROR_PREFIX,
             hosts_path.display()
         )
     );
@@ -206,7 +230,7 @@ fn reports_missing_host_id_like_the_python_engine() {
 fn resolves_changed_file_with_relative_config() {
     let instance_root = tempfile::tempdir().expect("tempdir");
     let root_path = instance_root.path().canonicalize().expect("canonical root");
-    let config_directory = root_path.join("config");
+    let config_directory = root_path.join(common::constant::CONFIG_DIRECTORY_NAME);
     std::fs::create_dir(&config_directory).expect("create config dir");
     common::copy_directory(
         &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
@@ -214,19 +238,93 @@ fn resolves_changed_file_with_relative_config() {
     );
     let changed_absolute = config_directory
         .join(otti_infra::constant::WORKLOADS_DIRECTORY)
-        .join("demo.yaml");
+        .join(common::constant::DEMO_WORKLOAD_FILE);
     let changed_text = changed_absolute.display().to_string();
     let (success, stdout, stderr) = run_cli_in(
         Some(&config_directory),
         &[
-            "list-targets",
-            "--config",
-            "../config",
-            "--changed-file",
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            common::constant::PARENT_CONFIG_ARGUMENT,
+            common::constant::CHANGED_FILE_ARGUMENT,
             &changed_text,
         ],
         None,
     );
     assert!(success, "{stderr}");
-    assert_eq!(target_names(&stdout), ["demo".to_string()]);
+    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
+}
+
+/// Keeps the last value of a repeated `--ingress` and `--scope`, as argparse does.
+#[test]
+fn retains_last_repeated_ingress_and_scope() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::INGRESS_ARGUMENT,
+            otti_infra::constant::INGRESS_GROUP_EDGE,
+            common::constant::INGRESS_ARGUMENT,
+            otti_infra::constant::INGRESS_GROUP_ROUTING,
+            common::constant::SCOPE_ARGUMENT,
+            otti_infra::constant::SCOPE_WORKLOADS,
+            common::constant::SCOPE_ARGUMENT,
+            otti_infra::constant::SCOPE_INGRESS,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(get_target_names(&stdout), ["traefik".to_string()]);
+}
+
+/// Splits changed paths read from stdin on a bare carriage return.
+#[test]
+fn reads_changed_paths_from_stdin_on_carriage_returns() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let stdin_text = format!("{}\r", common::constant::CHANGED_DEMO_PATH);
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::CHANGED_FILES_FROM_STDIN_ARGUMENT,
+        ],
+        Some(&stdin_text),
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
+}
+
+/// Resolves an absolute changed path when `--config` names a bare relative directory.
+#[test]
+fn resolves_changed_file_with_bare_relative_config() {
+    let instance_root = tempfile::tempdir().expect("tempdir");
+    let root_path = instance_root.path().canonicalize().expect("canonical root");
+    let config_directory = root_path.join(common::constant::CONFIG_DIRECTORY_NAME);
+    std::fs::create_dir(&config_directory).expect("create config dir");
+    common::copy_directory(
+        &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
+        &config_directory,
+    );
+    let changed_absolute = config_directory
+        .join(otti_infra::constant::WORKLOADS_DIRECTORY)
+        .join(common::constant::DEMO_WORKLOAD_FILE);
+    let changed_text = changed_absolute.display().to_string();
+    let (success, stdout, stderr) = run_cli_in(
+        Some(&root_path),
+        &[
+            otti_infra::constant::LIST_TARGETS_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            common::constant::CONFIG_DIRECTORY_NAME,
+            common::constant::CHANGED_FILE_ARGUMENT,
+            &changed_text,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
 }
