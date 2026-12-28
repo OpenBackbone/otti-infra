@@ -1,0 +1,13 @@
+# Rendered from config/; do not edit.
+http:
+  routers:
+    app.example.com:
+      rule: Host(`app.example.com`)
+      entryPoints:
+      - ingress
+      service: app.example.com
+  services:
+    app.example.com:
+      loadBalancer:
+        servers:
+        - url: http://198.51.100.10:8080

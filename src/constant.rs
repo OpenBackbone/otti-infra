@@ -671,3 +671,25 @@ pub const PLAIN_YAML_SCALAR_PATTERN: &str = r"^[A-Za-z0-9._~:/@?&=%+-]+$";
 pub(crate) static PLAIN_YAML_SCALAR_CACHE: OnceLock<regex::Regex> = OnceLock::new();
 /// Column width PyYAML folds long YAML scalars at.
 pub const YAML_WRAP_WIDTH: usize = 80;
+/// Group assumed when a route or client names no allow groups.
+pub const ADMIN_GROUP: &str = "admin";
+/// Prefix of one Authelia group subject criterion.
+pub const GROUP_SUBJECT_PREFIX: &str = "group:";
+/// Authelia policy requiring two-factor authentication.
+pub const POLICY_TWO_FACTOR: &str = "two_factor";
+/// Authelia deny policy.
+pub const POLICY_DENY: &str = "deny";
+/// Key of the optional SMTP notifier settings in `instance.yaml`.
+pub const NOTIFIER_SMTP_KEY: &str = "notifier_smtp";
+/// The `username` key of the SMTP notifier settings.
+pub const USERNAME_KEY: &str = "username";
+/// The `sender` key of the SMTP notifier settings.
+pub const SENDER_KEY: &str = "sender";
+/// The `password` key of the rendered Authelia SMTP notifier.
+pub const PASSWORD_KEY: &str = "password";
+/// The `require_pkce` key of one OIDC client document.
+pub const REQUIRE_PKCE_KEY: &str = "require_pkce";
+/// The `secret_hash` key of one OIDC client document.
+pub const SECRET_HASH_KEY: &str = "secret_hash";
+/// The `redirect_path` key of one OIDC client document.
+pub const REDIRECT_PATH_KEY: &str = "redirect_path";

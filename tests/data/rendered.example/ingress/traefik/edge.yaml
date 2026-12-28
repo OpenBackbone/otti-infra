@@ -1,0 +1,7 @@
+# Rendered from config/; do not edit.
+http:
+  middlewares:
+    public-edge:
+      ipAllowList:
+        sourceRange:
+        - 198.51.100.1/32

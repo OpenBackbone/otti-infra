@@ -1904,7 +1904,7 @@ pub fn write_outputs(
 }
 
 /// Returns a required field's string value, empty when absent or not text.
-fn get_string_field(value: &Value, key: &str) -> String {
+pub(crate) fn get_string_field(value: &Value, key: &str) -> String {
     value
         .get(key)
         .and_then(Value::as_str)
@@ -1913,7 +1913,7 @@ fn get_string_field(value: &Value, key: &str) -> String {
 }
 
 /// Returns an optional field's string value.
-fn get_optional_string_field_value(value: &Value, key: &str) -> Option<String> {
+pub(crate) fn get_optional_string_field_value(value: &Value, key: &str) -> Option<String> {
     let object = value.as_object()?;
     get_optional_string_field(object, key)
 }
@@ -1924,12 +1924,12 @@ fn get_object_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
 }
 
 /// Returns a field's non-null object value, when present.
-fn get_optional_object_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+pub(crate) fn get_optional_object_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|field| !field.is_null())
 }
 
 /// Returns a cloned field value, null when absent.
-fn get_field_value(value: &Value, key: &str) -> Value {
+pub(crate) fn get_field_value(value: &Value, key: &str) -> Value {
     value.get(key).cloned().unwrap_or(Value::Null)
 }
 
@@ -1951,7 +1951,7 @@ fn get_object_clone_field(value: &Value, key: &str) -> Map<String, Value> {
 }
 
 /// Returns the host id assigned to one instance role.
-fn get_role_host_id(config: &Config, role_key: &str) -> String {
+pub(crate) fn get_role_host_id(config: &Config, role_key: &str) -> String {
     match config.instance.get(keys::ROLES_KEY) {
         Some(roles) => get_string_field(roles, role_key),
         None => String::new(),
@@ -1959,7 +1959,7 @@ fn get_role_host_id(config: &Config, role_key: &str) -> String {
 }
 
 /// Returns the host document assigned to one instance role.
-fn get_role_host<'a>(config: &'a Config, role_key: &str) -> &'a Value {
+pub(crate) fn get_role_host<'a>(config: &'a Config, role_key: &str) -> &'a Value {
     static EMPTY_HOST: OnceLock<Value> = OnceLock::new();
     let host_id = get_role_host_id(config, role_key);
     match config.hosts_by_id.get(&host_id) {
@@ -1991,12 +1991,12 @@ fn insert_optional_value(source: &Value, target: &mut Map<String, Value>, key: &
 }
 
 /// Serializes one JSON document with two-space indent and a final newline.
-fn format_json_document(document: &Value) -> String {
+pub(crate) fn format_json_document(document: &Value) -> String {
     let text = serde_json::to_string_pretty(document).unwrap_or_default();
     format!("{text}{}", keys::LINE_ENDING)
 }
 
 /// Joins lines with the rendered line ending and terminates the last line.
-fn join_lines(lines: &[String]) -> String {
+pub(crate) fn join_lines(lines: &[String]) -> String {
     format!("{}{}", lines.join(keys::LINE_ENDING), keys::LINE_ENDING)
 }

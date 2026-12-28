@@ -1,0 +1,57 @@
+# Rendered from config/; do not edit.
+{
+    metrics {
+        per_host
+    }
+}
+
+example.com {
+    header Strict-Transport-Security "max-age=31536000"
+    respond "Not found" 404
+    log {
+        output file /var/log/caddy/example.com.log
+    }
+}
+
+app.example.com {
+    header Strict-Transport-Security "max-age=31536000"
+    @mfa_bypass path /static/*
+    handle @mfa_bypass {
+        request_header Cookie "(^|;[ \t]*)homelab_ingress_session=[^;]*" ""
+        reverse_proxy 198.51.100.10:18080 {
+            stream_close_delay 5m
+        }
+    }
+    handle {
+        forward_auth 127.0.0.1:19091 {
+            uri /api/authz/forward-auth
+        }
+        request_header Cookie "(^|;[ \t]*)homelab_ingress_session=[^;]*" ""
+        reverse_proxy 198.51.100.10:18080 {
+            stream_close_delay 5m
+        }
+    }
+}
+
+demo.example.com {
+    header Strict-Transport-Security "max-age=31536000"
+    forward_auth 127.0.0.1:19091 {
+        uri /api/authz/forward-auth
+    }
+    request_header Cookie "(^|;[ \t]*)homelab_ingress_session=[^;]*" ""
+    reverse_proxy 198.51.100.10:18080 {
+        stream_close_delay 5m
+    }
+}
+
+direct.example.com {
+    header Strict-Transport-Security "max-age=31536000"
+    request_header Cookie "(^|;[ \t]*)homelab_ingress_session=[^;]*" ""
+    reverse_proxy 198.51.100.20:9000 {
+        stream_close_delay 5m
+    }
+}
+
+login.example.com {
+    reverse_proxy 127.0.0.1:19091
+}
