@@ -1168,7 +1168,7 @@ fn get_string_field(
 }
 
 /// Returns one optional field as text.
-fn get_optional_string_field(object: &Map<String, Value>, key: &str) -> Option<String> {
+pub(crate) fn get_optional_string_field(object: &Map<String, Value>, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
@@ -2776,7 +2776,7 @@ fn get_protected_route_matches<'a>(
         .iter()
         .filter(|route| {
             route.get(keys::NAME_KEY).and_then(Value::as_str) == Some(entry_route)
-                || get_route_compose_project(route) == Some(entry_route)
+                || get_route_project(route, keys::COMPOSE_KEY) == Some(entry_route)
         })
         .collect();
     if references.is_empty() {
@@ -3277,18 +3277,21 @@ fn local_probe_target(host: Option<&Value>, probe: &Value) -> Result<String, Con
 }
 
 /// Returns the route documents of a routes document, or an empty slice.
-fn get_route_documents(routes: &Value) -> &[Value] {
+pub(crate) fn get_route_documents(routes: &Value) -> &[Value] {
     routes
         .as_object()
         .map(|object| get_optional_array_field(object, keys::ROUTES_KEY))
         .unwrap_or(&[])
 }
 
-/// Returns the compose project named by a route, when it has one.
-pub(crate) fn get_route_compose_project(route: &Value) -> Option<&str> {
+/// Returns the project named under one route section, when it has one.
+///
+/// The section is the route's `compose` or `workload` mapping, each of
+/// which names its project under the same `project` key.
+pub(crate) fn get_route_project<'a>(route: &'a Value, key: &str) -> Option<&'a str> {
     route
-        .get(keys::COMPOSE_KEY)
-        .and_then(|compose| compose.get(keys::PROJECT_KEY))
+        .get(key)
+        .and_then(|section| section.get(keys::PROJECT_KEY))
         .and_then(Value::as_str)
 }
 
@@ -3318,7 +3321,7 @@ fn build_route_probe_lookup(routes: Option<&Value>) -> BTreeMap<String, Value> {
 /// Adds route definitions by compose project to a route lookup.
 fn insert_route_compose_projects(lookup: &mut BTreeMap<String, Value>, routes: &[Value]) {
     for route in routes {
-        if let Some(project) = get_route_compose_project(route) {
+        if let Some(project) = get_route_project(route, keys::COMPOSE_KEY) {
             lookup
                 .entry(project.to_string())
                 .or_insert_with(|| route.clone());
@@ -3335,7 +3338,7 @@ fn route_probe_host_port(
         .get(keys::COMPOSE_KEY)
         .filter(|value| !value.is_null())
     {
-        let project = get_route_compose_project(route)
+        let project = get_route_project(route, keys::COMPOSE_KEY)
             .unwrap_or_default()
             .to_string();
         let host = workloads

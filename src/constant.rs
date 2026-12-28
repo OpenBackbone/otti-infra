@@ -129,6 +129,37 @@ pub const CHANGED_CADDY_PREFIX: &str = "platform/ingress/caddy/";
 pub const CHANGED_AUTHELIA_PREFIX: &str = "platform/ingress/authelia/";
 /// File suffix of workload documents in changed paths.
 pub const YAML_SUFFIX: &str = ".yaml";
+/// Ingress groups with the instance role naming each group's host.
+pub const INGRESS_GROUP_ROLES: [(&str, &str); 2] = [
+    (INGRESS_GROUP_ROUTING, ROLE_INGRESS_ROUTING),
+    (INGRESS_GROUP_EDGE, ROLE_INGRESS_EDGE),
+];
+/// Windows path separator normalized out of changed paths.
+pub const WINDOWS_PATH_SEPARATOR: char = '\\';
+/// Prefix of a path relative to the current directory.
+pub const CURRENT_DIRECTORY_PREFIX: &str = "./";
+/// Placeholder replaced with a name in one-message templates.
+pub const MESSAGE_PLACEHOLDER: &str = "{}";
+/// Message rejecting an unknown host reference.
+pub const UNKNOWN_HOST_MESSAGE: &str = "unknown host `{}`";
+/// Message rejecting an unknown workload project.
+pub const UNKNOWN_WORKLOAD_MESSAGE: &str = "unknown workload `{}`";
+/// Message rejecting an unknown ingress group.
+pub const UNKNOWN_INGRESS_GROUP_MESSAGE: &str = "unknown ingress group `{}`";
+/// Message rejecting an unknown target scope.
+pub const UNKNOWN_SCOPE_MESSAGE: &str = "unknown scope `{}`";
+/// Message rejecting application of a scaffold workload.
+pub const SCAFFOLD_WORKLOAD_MESSAGE: &str = "workload `{}` has mode scaffold and cannot be applied";
+/// Message rejecting application of a manual workload without the flag.
+pub const MANUAL_WORKLOAD_MESSAGE: &str =
+    "workload `{}` has mode manual; pass --include-manual to deploy it";
+/// Message rejecting an ingress selection without configured ingress.
+pub const INGRESS_NOT_CONFIGURED_MESSAGE: &str =
+    "ingress is not configured (add config/routes.yaml and ingress roles to deploy ingress)";
+/// Message rejecting a selection that names no targets.
+pub const NO_TARGETS_SELECTED_MESSAGE: &str =
+    "no targets selected; pass --project, --all-workloads, --ingress, --host or --changed-file";
+
 /// Project that runs `otti-server`.
 pub const OTTI_SERVER_PROJECT: &str = "otti-server";
 /// The `host` document key.
