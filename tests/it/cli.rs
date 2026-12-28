@@ -7,7 +7,20 @@ use crate::common;
 
 /// Runs the binary with arguments and optional stdin text.
 fn run_cli(arguments: &[&str], stdin_text: Option<&str>) -> (bool, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_otti-infra"))
+    run_cli_in(None, arguments, stdin_text)
+}
+
+/// Runs the binary in one working directory with arguments and stdin text.
+fn run_cli_in(
+    directory: Option<&std::path::Path>,
+    arguments: &[&str],
+    stdin_text: Option<&str>,
+) -> (bool, String, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_otti-infra"));
+    if let Some(directory) = directory {
+        command.current_dir(directory);
+    }
+    let mut child = command
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -186,4 +199,32 @@ fn reports_missing_host_id_like_the_python_engine() {
             hosts_path.display()
         )
     );
+}
+
+/// Resolves an absolute changed path when `--config` is relative.
+#[test]
+fn resolves_changed_file_with_relative_config() {
+    let instance_root = tempfile::tempdir().expect("tempdir");
+    let root_path = instance_root.path().canonicalize().expect("canonical root");
+    let config_directory = root_path.join("config");
+    std::fs::create_dir(&config_directory).expect("create config dir");
+    common::copy_directory(
+        &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
+        &config_directory,
+    );
+    let changed_absolute = config_directory.join("workloads").join("demo.yaml");
+    let changed_text = changed_absolute.display().to_string();
+    let (success, stdout, stderr) = run_cli_in(
+        Some(&config_directory),
+        &[
+            "list-targets",
+            "--config",
+            "../config",
+            "--changed-file",
+            &changed_text,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(target_names(&stdout), ["demo".to_string()]);
 }

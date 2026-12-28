@@ -1,7 +1,7 @@
 //! Target resolution through the public API.
 
 use otti_infra::config::load_config;
-use otti_infra::topology::{TargetSelection, resolve_targets};
+use otti_infra::topology::{TargetSelection, normalize_changed_path, resolve_targets};
 
 use crate::common;
 
@@ -164,4 +164,19 @@ fn changed_probes_file_selects_nothing_here() {
         ..TargetSelection::default()
     });
     assert!(names.is_empty());
+}
+
+/// Normalizes an absolute changed path against a relative repository root.
+#[test]
+fn normalizes_absolute_path_with_relative_root() {
+    let relative_root = std::path::PathBuf::from("tests")
+        .join("data")
+        .join(common::constant::EXAMPLE_CONFIG_NAME);
+    let canonical_root = relative_root.canonicalize().expect("fixture root");
+    let absolute = canonical_root
+        .join("config")
+        .join("workloads")
+        .join("demo.yaml");
+    let normalized = normalize_changed_path(&absolute.display().to_string(), Some(&relative_root));
+    assert_eq!(normalized, "config/workloads/demo.yaml");
 }

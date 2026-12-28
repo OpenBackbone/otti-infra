@@ -250,6 +250,55 @@ fn format_json_path(parts: &[Value]) -> String {
     rendered
 }
 
+/// Converts Rust-crate quoted values in one schema message to Python repr style.
+///
+/// The Rust crate double-quotes values (escaping inner double quotes);
+/// Python's jsonschema uses repr(), which single-quotes and escapes single
+/// quotes and backslashes instead. A blind quote swap corrupts values that
+/// contain a double quote, so quoted spans are re-quoted properly.
+fn convert_schema_message(message: &str) -> String {
+    let mut converted = String::with_capacity(message.len());
+    let mut characters = message.chars();
+    while let Some(character) = characters.next() {
+        if character != '"' {
+            converted.push(character);
+            continue;
+        }
+        let mut content = String::new();
+        while let Some(escaped) = characters.next() {
+            match escaped {
+                '"' => break,
+                '\\' => match characters.next() {
+                    Some('"') => content.push('"'),
+                    Some('\\') => content.push('\\'),
+                    Some(other) => {
+                        content.push('\\');
+                        content.push(other);
+                    }
+                    None => content.push('\\'),
+                },
+                other => content.push(other),
+            }
+        }
+        // Python repr() picks double quotes when the value has a single
+        // quote and no double quote; otherwise it single-quotes.
+        let quote = if content.contains('\'') && !content.contains('"') {
+            '"'
+        } else {
+            '\''
+        };
+        converted.push(quote);
+        for content_character in content.chars() {
+            if content_character == '\\' || content_character == quote {
+                converted.push('\\');
+            }
+            converted.push(content_character);
+        }
+        converted.push(quote);
+    }
+    converted
+}
+
 /// Converts one JSON pointer (`/hosts/0/id`) to Python's `$` path format.
 fn format_json_pointer(pointer: &str) -> String {
     let mut rendered = "$".to_string();
@@ -336,9 +385,7 @@ fn load_checked_document(path: &Path, schema_name: &str) -> Result<Value, Config
         .map(|error| {
             (
                 format_json_pointer(error.instance_path.as_str()),
-                // Python's jsonschema quotes values with single quotes;
-                // the Rust crate uses double quotes for the same words.
-                error.to_string().replace('"', "'"),
+                convert_schema_message(&error.to_string()),
             )
         })
         .collect();

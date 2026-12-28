@@ -269,7 +269,10 @@ pub fn normalize_changed_path(value: &str, repository_root: Option<&Path>) -> St
         path = stripped.to_string();
     }
     if let Some(root) = repository_root {
-        let prefix = format!("{}{}", root.display(), keys::PATH_SEPARATOR);
+        // Resolve first: a relative root (from `--config ../config`) must
+        // still prefix-match an absolute changed path, as in Python.
+        let resolved_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let prefix = format!("{}{}", resolved_root.display(), keys::PATH_SEPARATOR);
         if let Some(stripped) = path.strip_prefix(&prefix) {
             path = stripped.to_string();
         }

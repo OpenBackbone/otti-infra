@@ -113,3 +113,39 @@ fn rejects_missing_host_id() {
         )
     );
 }
+
+/// Keeps a double quote inside an invalid IPv4 value in the schema message.
+#[test]
+fn rejects_ipv4_value_containing_double_quote() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some("invalid-ipv4-double-quote"));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid IPv4 lan is rejected");
+    let hosts_path = config_directory.join("hosts.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: 'bad\"ip' is not a 'ipv4'",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Double-quotes an IPv4 value containing a single quote, like Python's repr.
+#[test]
+fn rejects_ipv4_value_containing_single_quote() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some("invalid-ipv4-single-quote"));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid IPv4 lan is rejected");
+    let hosts_path = config_directory.join("hosts.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: \"bad'ip\" is not a 'ipv4'",
+            hosts_path.display()
+        )
+    );
+}
