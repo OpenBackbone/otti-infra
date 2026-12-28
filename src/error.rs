@@ -16,3 +16,15 @@ impl ConfigError {
 pub fn fail(message: impl Into<String>) -> ConfigError {
     ConfigError::new(message)
 }
+
+/// One unsafe-or-unusable render output error, like Python `OutputError`.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct OutputError(pub String);
+
+impl OutputError {
+    /// Builds one output error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}

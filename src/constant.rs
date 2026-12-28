@@ -500,3 +500,141 @@ pub const JOB_KEY: &str = "job";
 pub const SESSION_COOKIE_KEY: &str = "session_cookie";
 /// The `traefik_label` document key.
 pub const TRAEFIK_LABEL_KEY: &str = "traefik_label";
+/// Subcommand rendering one instance config into output artifacts.
+pub const RENDER_COMMAND: &str = "render";
+/// CLI flag naming the directory rendered artifacts are written into.
+pub const OUT_FLAG: &str = "out";
+/// CLI flag validating the config without writing files.
+pub const VALIDATE_FLAG: &str = "validate";
+/// Line ending every rendered artifact uses.
+pub const LINE_ENDING: &str = "\n";
+/// Text encoding every rendered artifact is written in.
+pub const UTF8_ENCODING: &str = "utf-8";
+/// Indent of rendered JSON documents.
+pub const JSON_INDENT: usize = 2;
+/// Separator joining `via` chain labels in one string.
+pub const COMMA_SEPARATOR: &str = ", ";
+/// Separator joining TSV fields.
+pub const TSV_SEPARATOR: &str = "\t";
+/// Separator joining `via` chain entries in TSV output.
+pub const VIA_SEPARATOR: &str = ",";
+/// Rendered outputs that are an empty YAML list.
+pub const EMPTY_YAML_LIST: &str = "[]";
+/// First line of every rendered artifact.
+pub const RENDERED_COMMENT: &str = "# Rendered from config/; do not edit.";
+/// Comment lines heading the rendered SSH config include.
+pub const SSH_INCLUDE_COMMENT: [&str; 2] = [
+    "# Use from ~/.ssh/config, above every Host block:",
+    "#   Include <path-to-rendered-config>/ssh/config",
+];
+/// Prefix of one SSH `Host` directive line.
+pub const HOST_DIRECTIVE_PREFIX: &str = "Host ";
+/// Prefix of one SSH `HostName` directive line.
+pub const HOSTNAME_DIRECTIVE_PREFIX: &str = "  HostName ";
+/// Prefix of one SSH `User` directive line.
+pub const USER_DIRECTIVE_PREFIX: &str = "  User ";
+/// Prefix of one SSH `IdentityFile` directive line.
+pub const IDENTITY_FILE_DIRECTIVE_PREFIX: &str = "  IdentityFile ";
+/// The SSH `IdentitiesOnly yes` directive line.
+pub const IDENTITIES_ONLY_DIRECTIVE: &str = "  IdentitiesOnly yes";
+/// Python-style label format for one route alias part (`{alias}`, `{part}`).
+pub const ROUTE_LABEL_ALIAS_FORMAT: &str = "io.otti.route.{alias}.{part}";
+/// Route label part naming the route hostname.
+pub const ROUTE_LABEL_HOST: &str = "host";
+/// Route label part naming the route `via` chain.
+pub const ROUTE_LABEL_VIA: &str = "via";
+/// Route label part naming the route note.
+pub const ROUTE_LABEL_NOTE: &str = "note";
+/// Prefix of the rendered note of a native-access route.
+pub const ROUTE_NOTE_PREFIX: &str = "native access; ";
+/// Node name of the Caddy ingress component.
+pub const CADDY_NODE: &str = "caddy/caddy";
+/// Node name of the Authelia ingress component.
+pub const AUTHELIA_NODE: &str = "homelab-ingress-auth/authelia";
+/// Node name of the Traefik ingress component.
+pub const TRAEFIK_NODE: &str = "homelab-ingress-routing/traefik";
+/// Python-style service node format (`{host}`, `{node}`).
+pub const SERVICE_NODE_FORMAT: &str = "svc:{host}/{node}";
+/// Line opening one probe entry in `targets.yml`.
+pub const TARGETS_ENTRY_LINE: &str = "- targets:";
+/// Prefix of one probe target item line.
+pub const TARGET_ITEM_PREFIX: &str = "  - ";
+/// Line opening the labels of one probe entry.
+pub const LABELS_LINE: &str = "  labels:";
+/// Python-style probe label line format (`{key}`, `{value}`).
+pub const LABEL_LINE_FORMAT: &str = "    {key}: {value}";
+/// Output path of the rendered SSH config.
+pub const OUTPUT_SSH_CONFIG: &str = "ssh/config";
+/// Output path of the deploy hosts JSON.
+pub const OUTPUT_HOSTS_JSON: &str = "deploy/hosts.json";
+/// Output path of the deploy sync hosts TSV.
+pub const OUTPUT_SYNC_HOSTS_TSV: &str = "deploy/sync-hosts.tsv";
+/// Output path of the routes JSON.
+pub const OUTPUT_ROUTES_JSON: &str = "ingress/routes.json";
+/// Output path of the ingress hosts TSV.
+pub const OUTPUT_INGRESS_HOSTS_TSV: &str = "ingress/hosts.tsv";
+/// Output path of the Prometheus targets YAML.
+pub const OUTPUT_TARGETS_YML: &str = "prometheus/targets.yml";
+/// Output directory of the per-host Otti agent documents.
+pub const OUTPUT_OTTI_HOST_DIRECTORY: &str = "otti-agent/hosts";
+/// Output path of the Otti inventory document.
+pub const OUTPUT_OTTI_INVENTORY: &str = "otti-agent/inventory.yaml";
+/// Output path of the rendered Caddyfile.
+pub const OUTPUT_INGRESS_CADDYFILE: &str = "ingress/caddy/Caddyfile";
+/// Output path of the fixed Traefik edge configuration.
+pub const OUTPUT_TRAEFIK_EDGE: &str = "ingress/traefik/edge.yaml";
+/// Output path of the fixed Traefik dashboard route.
+pub const OUTPUT_TRAEFIK_DASHBOARD: &str = "ingress/traefik/dashboard.yaml";
+/// Output path of the Traefik env file.
+pub const OUTPUT_TRAEFIK_ENV: &str = "ingress/traefik/.env";
+/// Output path of the Traefik Compose override.
+pub const OUTPUT_TRAEFIK_COMPOSE_OVERRIDE: &str = "ingress/traefik/compose.override.yaml";
+/// Output path of the Authelia configuration.
+pub const OUTPUT_AUTHELIA_CONFIG: &str = "ingress/authelia/configuration.yml";
+/// Output prefix of the per-route Traefik files.
+pub const OUTPUT_TRAEFIK_ROUTE_PREFIX: &str = "ingress/traefik/";
+/// Output prefix of the per-project ingress Compose overrides.
+pub const OUTPUT_COMPOSE_OVERRIDE_PREFIX: &str = "ingress/compose/";
+/// Output prefix of the per-workload rendered files.
+pub const OUTPUT_WORKLOAD_PREFIX: &str = "workloads/";
+/// Output prefix of the per-agent rendered files.
+pub const OUTPUT_AGENT_PREFIX: &str = "agents/";
+/// File name of one workload's rendered env file.
+pub const OUTPUT_WORKLOAD_ENV_FILENAME: &str = ".env";
+/// File name of one workload's rendered Compose override.
+pub const OUTPUT_WORKLOAD_OVERRIDE_FILENAME: &str = "compose.override.yaml";
+/// Output path of the rendered Prometheus configuration.
+pub const OUTPUT_OBSERVABILITY_PROMETHEUS: &str =
+    "workloads/observability/prometheus/prometheus.yml";
+/// Output path of the edge public Alloy scrape config.
+pub const OUTPUT_AGENT_PUBLIC_ALLOY: &str = "agents/observability-agent/hosts/public.alloy";
+/// The Caddy HSTS header directive.
+pub const HSTS_HEADER: &str = "header Strict-Transport-Security \"max-age=31536000\"";
+/// The Caddy wildcard TLS certificate line.
+pub const WILDCARD_TLS_LINE: &str =
+    "tls /etc/caddy/homelab-wildcard/fullchain.pem /etc/caddy/homelab-wildcard/privkey.pem";
+/// Name of the fixed Traefik management router.
+pub const TRAEFIK_MANAGEMENT_ROUTER: &str = "admin-dashboard";
+/// Placeholder replaced with the OIDC signing key in Authelia output.
+pub const OIDC_JWK_PLACEHOLDER: &str = "OIDC_JWK_PLACEHOLDER";
+/// Placeholder replaced with the SMTP password in Authelia output.
+pub const SMTP_PASSWORD_PLACEHOLDER: &str = "SMTP_PASSWORD_PLACEHOLDER";
+/// Claim names requested from every Authelia OIDC client.
+pub const OIDC_CLAIM_NAMES: [&str; 4] = ["email", "name", "groups", "preferred_username"];
+/// Note of the fixed Traefik management route.
+pub const TRAEFIK_ROUTE_NOTE: &str = "browser-mfa route to the fixed Traefik management listener";
+/// Python-style Alloy target format (`{host}`).
+pub const ALLOY_TARGET_FORMAT: &str = "svc:{host}/observability-agent/alloy";
+/// Python-style Alloy dependency label format (`{host}`, `{part}`).
+pub const ALLOY_DEPENDENCY_KEY_FORMAT: &str = "io.otti.depends_on.alloy-{host}.{part}";
+/// Repository-relative directory of the generic blueprint overlays.
+pub const PLATFORM_BLUEPRINTS_PATH: &str = "platform/blueprints";
+/// Repository-relative path of the observability public Alloy template.
+pub const OBSERVABILITY_TEMPLATE_PATH: &str =
+    "platform/agents/observability-agent/hosts/public.alloy.tmpl";
+/// File name of the managed-files manifest in a live bundle directory.
+pub const MANAGED_MANIFEST_FILENAME: &str = ".managed-files";
+/// File name of the host-secrets env file excluded from diffs.
+pub const ENV_FILENAME: &str = ".env";
+/// Prefix of staged upload files excluded from diffs.
+pub const STAGE_PREFIX: &str = ".stage.";
