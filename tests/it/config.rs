@@ -1,6 +1,7 @@
 //! Config loading and validation through the public API.
 
 use otti_infra::config::load_config;
+use otti_infra::constant::{HOSTS_FILE, WORKLOADS_DIRECTORY};
 
 use crate::common;
 
@@ -31,29 +32,461 @@ fn loads_minimal_config() {
 #[test]
 fn rejects_unknown_workload_host() {
     let (_directory, config_directory) =
-        common::build_example_config(Some("unknown-workload-host"));
+        common::build_example_config(Some(common::constant::UNKNOWN_WORKLOAD_HOST_VARIANT));
     let error = load_config(&config_directory)
         .err()
         .expect("unknown workload host is rejected");
-    assert!(error.0.contains("references unknown host"), "{}", error.0);
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::DEMO_WORKLOAD_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.host: workload `demo`.host references unknown host `missing-01`",
+            workload_path.display()
+        )
+    );
 }
 
 /// Rejects a workload image using the unpinned `latest` tag.
 #[test]
 fn rejects_latest_image_tag() {
-    let (_directory, config_directory) = common::build_example_config(Some("latest-image-tag"));
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::LATEST_IMAGE_TAG_VARIANT));
     let error = load_config(&config_directory)
         .err()
         .expect("latest image tag is rejected");
-    assert!(error.0.contains("`:latest`"), "{}", error.0);
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::DEMO_WORKLOAD_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.image: workload `demo` image `demo:latest` must not use \
+             the `:latest` tag; pin a registry image tag",
+            workload_path.display()
+        )
+    );
 }
 
 /// Rejects duplicate host ids.
 #[test]
 fn rejects_duplicate_host_id() {
-    let (_directory, config_directory) = common::build_example_config(Some("duplicate-host-id"));
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_HOST_ID_VARIANT));
     let error = load_config(&config_directory)
         .err()
         .expect("duplicate host id is rejected");
-    assert!(error.0.contains("duplicate host id"), "{}", error.0);
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[6].id: duplicate host id `edge-01`",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a host whose `lan` is not an IPv4 address, with the schema message.
+#[test]
+fn rejects_invalid_ipv4_lan() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_IPV4_LAN_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid IPv4 lan is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: '999.1.1.1' is not a 'ipv4'",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a host without an `id`, with the schema required-property message.
+#[test]
+fn rejects_missing_host_id() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::MISSING_HOST_ID_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("missing host id is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[0]: 'id' is a required property",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Keeps a double quote inside an invalid IPv4 value in the schema message.
+#[test]
+fn rejects_ipv4_value_containing_double_quote() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_IPV4_DOUBLE_QUOTE_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid IPv4 lan is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: 'bad\"ip' is not a 'ipv4'",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Double-quotes an IPv4 value containing a single quote, like Python's repr.
+#[test]
+fn rejects_ipv4_value_containing_single_quote() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_IPV4_SINGLE_QUOTE_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid IPv4 lan is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: \"bad'ip\" is not a 'ipv4'",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a float instance format with the Python strict-integer message.
+#[test]
+fn rejects_float_instance_format() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::FLOAT_FORMAT_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("float format is rejected");
+    let instance_path = config_directory.join(otti_infra::constant::INSTANCE_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.format: 1.0 is not of type 'integer'",
+            instance_path.display()
+        )
+    );
+}
+
+/// Rejects a boolean instance format with Python's `True` repr.
+#[test]
+fn rejects_boolean_instance_format() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::BOOLEAN_FORMAT_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("boolean format is rejected");
+    let instance_path = config_directory.join(otti_infra::constant::INSTANCE_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.format: 1 was expected\n{}: $.format: True is not of type 'integer'",
+            instance_path.display(),
+            instance_path.display()
+        )
+    );
+}
+
+/// Reports a duplicate YAML key with PyYAML's marked diagnostic.
+#[test]
+fn rejects_duplicate_yaml_key() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_KEY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("duplicate key is rejected");
+    let instance_path = config_directory.join(otti_infra::constant::INSTANCE_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 2, column 1:\n    format: 1\n    ^\nduplicate key 'format'\n  in \"<unicode string>\", line 3, column 1:\n    format: 1\n    ^",
+            instance_path.display()
+        )
+    );
+}
+
+/// Returns the normalized lan network of one config variant.
+fn get_variant_lan(variant: &str) -> String {
+    let (_directory, config_directory) = common::build_example_config(Some(variant));
+    let config = load_config(&config_directory).expect("variant config loads");
+    config
+        .instance
+        .get(otti_infra::constant::NETWORKS_KEY)
+        .and_then(serde_json::Value::as_object)
+        .and_then(|networks| networks.get(otti_infra::constant::LAN_KEY))
+        .and_then(serde_json::Value::as_str)
+        .expect("normalized lan network")
+        .to_string()
+}
+
+/// Accepts a dotted netmask lan network and normalizes it to a prefix.
+#[test]
+fn accepts_dotted_netmask_lan() {
+    assert_eq!(
+        get_variant_lan(common::constant::NETMASK_LAN_VARIANT),
+        "192.0.2.0/24"
+    );
+}
+
+/// Accepts a dotted hostmask lan network and normalizes it to a prefix.
+#[test]
+fn accepts_dotted_hostmask_lan() {
+    assert_eq!(
+        get_variant_lan(common::constant::HOSTMASK_LAN_VARIANT),
+        "192.0.2.0/24"
+    );
+}
+
+/// Rejects host addresses outside a bare-address lan network (`/32`).
+#[test]
+fn rejects_host_outside_bare_lan_network() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::BARE_LAN_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("host outside the bare lan network is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: `192.0.2.10` is outside networks.lan `192.0.2.0/32`",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a signed CIDR prefix length like Python's `IPv4Network`.
+#[test]
+fn rejects_signed_cidr_prefix() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::SIGNED_PREFIX_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("signed prefix is rejected");
+    let instance_path = config_directory.join(otti_infra::constant::INSTANCE_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.networks.lan: invalid IPv4 CIDR `192.0.2.0/+24`",
+            instance_path.display()
+        )
+    );
+}
+
+/// Attempts a directory named like a workload file, like Python's glob.
+#[test]
+fn rejects_workload_directory_entry() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::WORKLOAD_DIRECTORY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("workload directory entry is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::BAD_WORKLOAD_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: [Errno 21] Is a directory: '{}'",
+            workload_path.display(),
+            workload_path.display()
+        )
+    );
+}
+
+/// Reports a missing hosts file with Python's `OSError` diagnostic.
+#[test]
+fn reports_missing_hosts_file_like_python() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    std::fs::remove_file(&hosts_path).expect("remove hosts file");
+    let error = load_config(&config_directory)
+        .err()
+        .expect("missing hosts file is rejected");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: [Errno 2] No such file or directory: '{}'",
+            hosts_path.display(),
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports a duplicate key that is not the mapping's first key at its
+/// second occurrence, like PyYAML.
+#[test]
+fn rejects_duplicate_key_not_first_key() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_ZONE_KEY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("duplicate zone key is rejected");
+    let instance_path = config_directory.join(otti_infra::constant::INSTANCE_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 2, column 1:\n    format: 1\n    ^\nduplicate key 'zone'\n  in \"<unicode string>\", line 4, column 1:\n    zone: other.example.com\n    ^",
+            instance_path.display()
+        )
+    );
+}
+
+/// Rejects an array workload reason with Python's multi-type message.
+#[test]
+fn rejects_array_workload_reason() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_REASON_ARRAY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("array reason is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::WORKER_AGENT_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{path}: $.reason: [1, 2] is not of type 'string'\n{path}: $.reason: [1, 2] is not of type 'string', 'null'",
+            path = workload_path.display()
+        )
+    );
+}
+
+/// Rejects an object workload reason with Python repr spacing.
+#[test]
+fn rejects_object_workload_reason() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_REASON_OBJECT_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("object reason is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::WORKER_AGENT_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{path}: $.reason: {{'a': 1}} is not of type 'string'\n{path}: $.reason: {{'a': 1}} is not of type 'string', 'null'",
+            path = workload_path.display()
+        )
+    );
+}
+
+/// Reports invalid UTF-8 with Python's `UnicodeDecodeError` diagnostic.
+#[test]
+fn rejects_invalid_utf8_hosts_file() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_UTF8_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid UTF-8 is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: 'utf-8' codec can't decode byte 0xff in position 10: invalid start byte",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a quoted-`true` workload reason without rewriting its repr.
+#[test]
+fn rejects_quoted_true_workload_reason() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_REASON_QUOTED_TRUE_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("quoted true reason is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::WORKER_AGENT_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{path}: $.reason: ['a true b'] is not of type 'string'\n{path}: $.reason: ['a true b'] is not of type 'string', 'null'",
+            path = workload_path.display()
+        )
+    );
+}
+
+/// Reports a duplicate host `id` key after a sequence marker like PyYAML.
+#[test]
+fn rejects_duplicate_host_id_key() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_HOST_ID_KEY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("duplicate host id key is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 4, column 5:\n      - id: edge-01\n        ^\nduplicate key 'id'\n  in \"<unicode string>\", line 5, column 5:\n        id: edge-again\n        ^",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports an input ending inside a UTF-8 sequence like Python.
+#[test]
+fn rejects_incomplete_utf8_hosts_file() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_UTF8_INCOMPLETE_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("incomplete UTF-8 is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: 'utf-8' codec can't decode byte 0xc2 in position 10: unexpected end of data",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports a broken UTF-8 sequence with Python's plural byte range.
+#[test]
+fn rejects_broken_utf8_sequence() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_UTF8_CONTINUATION_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("broken UTF-8 sequence is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: 'utf-8' codec can't decode bytes in position 10-11: invalid continuation byte",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports a duplicate host `id` key after a wide sequence marker like PyYAML.
+#[test]
+fn rejects_duplicate_host_id_key_spaced() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_HOST_ID_KEY_SPACED_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("spaced duplicate host id key is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 3, column 7:\n      -   id: edge-01\n          ^\nduplicate key 'id'\n  in \"<unicode string>\", line 4, column 7:\n          id: edge-again\n          ^",
+            hosts_path.display()
+        )
+    );
 }

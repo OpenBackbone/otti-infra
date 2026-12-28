@@ -1,0 +1,5 @@
+format: 1
+hosts:
+  -   id: edge-01
+      id: edge-again
+      alias: edge

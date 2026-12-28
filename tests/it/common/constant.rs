@@ -21,3 +21,58 @@ pub fn fixture_directory(name: &str) -> PathBuf {
 pub fn variant_directory(name: &str) -> PathBuf {
     fixture_directory(VARIANTS_DIRECTORY_NAME).join(name)
 }
+
+/// File name of the example config's `demo` workload document.
+pub const DEMO_WORKLOAD_FILE: &str = "demo.yaml";
+/// Variant referencing a workload host that does not exist.
+pub const UNKNOWN_WORKLOAD_HOST_VARIANT: &str = "unknown-workload-host";
+/// Variant tagging a workload image with the unpinned `latest` tag.
+pub const LATEST_IMAGE_TAG_VARIANT: &str = "latest-image-tag";
+/// Variant duplicating a host id.
+pub const DUPLICATE_HOST_ID_VARIANT: &str = "duplicate-host-id";
+/// Variant with an invalid IPv4 `lan` address.
+pub const INVALID_IPV4_LAN_VARIANT: &str = "invalid-ipv4-lan";
+/// Variant removing the `id` from the first host.
+pub const MISSING_HOST_ID_VARIANT: &str = "missing-host-id";
+/// Variant with a double quote inside an invalid IPv4 value.
+pub const INVALID_IPV4_DOUBLE_QUOTE_VARIANT: &str = "invalid-ipv4-double-quote";
+/// Variant with a single quote inside an invalid IPv4 value.
+pub const INVALID_IPV4_SINGLE_QUOTE_VARIANT: &str = "invalid-ipv4-single-quote";
+/// Variant setting the instance format to a float.
+pub const FLOAT_FORMAT_VARIANT: &str = "float-format";
+/// Variant setting the instance format to a boolean.
+pub const BOOLEAN_FORMAT_VARIANT: &str = "boolean-format";
+/// Variant duplicating the instance format key.
+pub const DUPLICATE_KEY_VARIANT: &str = "duplicate-key";
+/// Variant writing the instance lan network as a dotted netmask.
+pub const NETMASK_LAN_VARIANT: &str = "netmask-lan";
+/// Variant writing the instance lan network as a bare address.
+pub const BARE_LAN_VARIANT: &str = "bare-lan";
+/// Variant writing the instance lan prefix with a plus sign.
+pub const SIGNED_PREFIX_VARIANT: &str = "signed-prefix";
+/// Variant adding a directory named like a workload file.
+pub const WORKLOAD_DIRECTORY_VARIANT: &str = "workload-directory";
+/// Variant writing the instance lan network as a dotted hostmask.
+pub const HOSTMASK_LAN_VARIANT: &str = "hostmask-lan";
+/// Variant duplicating the instance zone key, not its first key.
+pub const DUPLICATE_ZONE_KEY_VARIANT: &str = "duplicate-zone-key";
+/// Variant setting the worker-agent reason to an array.
+pub const INVALID_REASON_ARRAY_VARIANT: &str = "invalid-reason-array";
+/// Variant setting the worker-agent reason to an object.
+pub const INVALID_REASON_OBJECT_VARIANT: &str = "invalid-reason-object";
+/// Variant corrupting the hosts document with invalid UTF-8.
+pub const INVALID_UTF8_VARIANT: &str = "invalid-utf8";
+/// File name of the workload-directory variant's directory entry.
+pub const BAD_WORKLOAD_FILE: &str = "bad.yaml";
+/// File name of the example config's `worker-agent` workload document.
+pub const WORKER_AGENT_FILE: &str = "worker-agent.yaml";
+/// Variant setting the worker-agent reason to a quoted-`true` array.
+pub const INVALID_REASON_QUOTED_TRUE_VARIANT: &str = "invalid-reason-quoted-true";
+/// Variant duplicating the first host `id` key after its sequence marker.
+pub const DUPLICATE_HOST_ID_KEY_VARIANT: &str = "duplicate-host-id-key";
+/// Variant duplicating the first host `id` key after a wide `-   ` marker.
+pub const DUPLICATE_HOST_ID_KEY_SPACED_VARIANT: &str = "duplicate-host-id-key-spaced";
+/// Variant ending the hosts document inside a two-byte UTF-8 sequence.
+pub const INVALID_UTF8_INCOMPLETE_VARIANT: &str = "invalid-utf8-incomplete";
+/// Variant breaking a three-byte UTF-8 sequence with an ASCII byte.
+pub const INVALID_UTF8_CONTINUATION_VARIANT: &str = "invalid-utf8-continuation";
