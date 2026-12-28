@@ -174,3 +174,7 @@ pub const MISPLACED_PADDING_ENV_KEY_BLUEPRINT: &str = "misplaced-padding-env-key
 pub const INNER_PADDING_ENV_KEY_BLUEPRINT: &str = "inner-padding-env-key";
 /// Blueprint fixture whose binary env key decodes to quote bytes.
 pub const QUOTE_BYTES_ENV_KEY_BLUEPRINT: &str = "quote-bytes-env-key";
+/// Blueprint fixture whose binary env key pads before more data.
+pub const PENDING_PAD_ENV_KEY_BLUEPRINT: &str = "pending-pad-env-key";
+/// Blueprint fixture whose binary env key pads before two data characters.
+pub const PENDING_PAD_MORE_ENV_KEY_BLUEPRINT: &str = "pending-pad-more-env-key";

@@ -733,6 +733,10 @@ fn get_base64_value(character: char) -> Option<u32> {
 }
 
 /// Decodes one `!!binary` scalar the way Python's base64 decoder does.
+///
+/// Python's decoder arms a pending pad on the first `=` after two data
+/// characters: a following `=` completes the short quad, while following
+/// data characters still count toward it before a later `=` ends it.
 fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
     let cleaned: Vec<char> = text
         .chars()
@@ -741,26 +745,23 @@ fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
     let mut decoded = Vec::new();
     let mut quad: Vec<u32> = Vec::new();
     let mut data_count = 0;
-    let mut index = 0;
-    while index < cleaned.len() {
-        let character = cleaned[index];
-        index += 1;
+    let mut pad_pending = false;
+    for &character in &cleaned {
         if character == '=' {
-            match quad.len() {
-                2 => {
-                    if cleaned.get(index) != Some(&'=') {
-                        return Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string());
-                    }
+            match (quad.len(), pad_pending) {
+                (2, true) => {
                     decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
                     return Ok(decoded);
                 }
-                3 => {
+                (2, false) => pad_pending = true,
+                (3, _) => {
                     decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
                     decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
                     return Ok(decoded);
                 }
-                _ => continue,
+                _ => {}
             }
+            continue;
         }
         data_count += 1;
         quad.push(
@@ -772,7 +773,11 @@ fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
             decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
             decoded.push((quad[2] << 6 | quad[3]) as u8);
             quad.clear();
+            pad_pending = false;
         }
+    }
+    if pad_pending {
+        return Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string());
     }
     match quad.len() {
         0 => Ok(decoded),

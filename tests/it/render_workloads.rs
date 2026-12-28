@@ -245,6 +245,38 @@ fn escapes_quote_bytes_in_binary_env_key() {
     );
 }
 
+/// Decodes data after a pending pad in a `!!binary` env key like Python.
+#[test]
+fn decodes_binary_env_key_after_pending_pad() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::PENDING_PAD_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("pending-pad binary env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `b'a\\x00'`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
+/// Decodes two data characters after a pending pad in a `!!binary` env key.
+#[test]
+fn decodes_binary_env_key_after_pending_pad_more() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::PENDING_PAD_MORE_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("pending-pad-more binary env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `b'a\\x00B'`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
 /// Fails with the Python message on a `!!binary` blueprint env value.
 #[test]
 fn rejects_binary_blueprint_env_value() {
