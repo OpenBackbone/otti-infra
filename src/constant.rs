@@ -504,8 +504,6 @@ pub const TRAEFIK_LABEL_KEY: &str = "traefik_label";
 pub const RENDER_COMMAND: &str = "render";
 /// CLI flag naming the directory rendered artifacts are written into.
 pub const OUT_FLAG: &str = "out";
-/// CLI flag validating the config without writing files.
-pub const VALIDATE_FLAG: &str = "validate";
 /// Line ending every rendered artifact uses.
 pub const LINE_ENDING: &str = "\n";
 /// Text encoding every rendered artifact is written in.
@@ -539,12 +537,6 @@ pub const IDENTITY_FILE_DIRECTIVE_PREFIX: &str = "  IdentityFile ";
 pub const IDENTITIES_ONLY_DIRECTIVE: &str = "  IdentitiesOnly yes";
 /// Python-style label format for one route alias part (`{alias}`, `{part}`).
 pub const ROUTE_LABEL_ALIAS_FORMAT: &str = "io.otti.route.{alias}.{part}";
-/// Route label part naming the route hostname.
-pub const ROUTE_LABEL_HOST: &str = "host";
-/// Route label part naming the route `via` chain.
-pub const ROUTE_LABEL_VIA: &str = "via";
-/// Route label part naming the route note.
-pub const ROUTE_LABEL_NOTE: &str = "note";
 /// Prefix of the rendered note of a native-access route.
 pub const ROUTE_NOTE_PREFIX: &str = "native access; ";
 /// Node name of the Caddy ingress component.
@@ -634,7 +626,5 @@ pub const OBSERVABILITY_TEMPLATE_PATH: &str =
     "platform/agents/observability-agent/hosts/public.alloy.tmpl";
 /// File name of the managed-files manifest in a live bundle directory.
 pub const MANAGED_MANIFEST_FILENAME: &str = ".managed-files";
-/// File name of the host-secrets env file excluded from diffs.
-pub const ENV_FILENAME: &str = ".env";
 /// Prefix of staged upload files excluded from diffs.
 pub const STAGE_PREFIX: &str = ".stage.";

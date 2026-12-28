@@ -4,7 +4,7 @@
 //! (Apache-2.0): same artifacts, same bytes, same errors.
 
 use crate::config::Config;
-use crate::error::{ConfigError, OutputError};
+use crate::error::{ConfigError, OutputError, RenderError};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -152,7 +152,7 @@ pub fn add_outputs(
 pub fn render_all(
     _config: &Config,
     _repository_root: &Path,
-) -> Result<RenderedOutputs, ConfigError> {
+) -> Result<RenderedOutputs, RenderError> {
     todo!()
 }
 

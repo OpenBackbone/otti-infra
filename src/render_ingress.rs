@@ -4,7 +4,7 @@
 //! (Apache-2.0): same artifacts, same bytes, same errors.
 
 use crate::config::Config;
-use crate::error::{ConfigError, OutputError};
+use crate::error::{ConfigError, OutputError, RenderError};
 use crate::render_emitters::RenderedOutputs;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -137,6 +137,6 @@ pub fn add_ingress_output(
 }
 
 /// Renders every ingress artifact keyed by its relative path.
-pub fn render_ingress_outputs(_config: &Config) -> Result<RenderedOutputs, ConfigError> {
+pub fn render_ingress_outputs(_config: &Config) -> Result<RenderedOutputs, RenderError> {
     todo!()
 }
