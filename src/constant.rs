@@ -223,6 +223,8 @@ pub const PROBES_DOCUMENT_LABEL: &str = "probes document";
 pub const INSTANCE_NETWORKS_LABEL: &str = "instance networks";
 /// Context word of a duplicate-key mapping in YAML diagnostics.
 pub const YAML_MAPPING_CONTEXT: &str = "mapping";
+/// YAML block sequence entry marker preceding a mapping key.
+pub const SEQUENCE_ENTRY_MARKER: &str = "- ";
 /// Source name shown in YAML diagnostic locations.
 pub const YAML_SOURCE_NAME: &str = "<unicode string>";
 /// Indent of a line in a YAML diagnostic snippet.

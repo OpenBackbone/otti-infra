@@ -472,3 +472,21 @@ fn rejects_broken_utf8_sequence() {
         )
     );
 }
+
+/// Reports a duplicate host `id` key after a wide sequence marker like PyYAML.
+#[test]
+fn rejects_duplicate_host_id_key_spaced() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_HOST_ID_KEY_SPACED_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("spaced duplicate host id key is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 3, column 7:\n      -   id: edge-01\n          ^\nduplicate key 'id'\n  in \"<unicode string>\", line 4, column 7:\n          id: edge-again\n          ^",
+            hosts_path.display()
+        )
+    );
+}

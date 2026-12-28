@@ -70,6 +70,8 @@ pub const WORKER_AGENT_FILE: &str = "worker-agent.yaml";
 pub const INVALID_REASON_QUOTED_TRUE_VARIANT: &str = "invalid-reason-quoted-true";
 /// Variant duplicating the first host `id` key after its sequence marker.
 pub const DUPLICATE_HOST_ID_KEY_VARIANT: &str = "duplicate-host-id-key";
+/// Variant duplicating the first host `id` key after a wide `-   ` marker.
+pub const DUPLICATE_HOST_ID_KEY_SPACED_VARIANT: &str = "duplicate-host-id-key-spaced";
 /// Variant ending the hosts document inside a two-byte UTF-8 sequence.
 pub const INVALID_UTF8_INCOMPLETE_VARIANT: &str = "invalid-utf8-incomplete";
 /// Variant breaking a three-byte UTF-8 sequence with an ASCII byte.

@@ -947,15 +947,30 @@ fn get_mapping_indent(lines: &[&str], tokens: &[String], mapping_mark: (usize, u
 
 /// Returns the key offset of a `- ` sequence item line, when present.
 fn get_sequence_key_offset(line: &str, tokens: &[String]) -> Option<usize> {
-    let spaces = line.len() - line.trim_start_matches(' ').len();
-    let content = line[spaces..].strip_prefix("- ")?;
-    let offset = spaces + 2;
-    match tokens
-        .iter()
-        .any(|token| is_key_token_at(content, 0, token))
+    let (content, offset, has_marker) = get_key_content(line);
+    match has_marker
+        && tokens
+            .iter()
+            .any(|token| is_key_token_at(content, 0, token))
     {
         true => Some(offset),
         false => None,
+    }
+}
+
+/// Splits one line into its key content, its byte offset and marker presence.
+///
+/// Indentation and one optional `- ` sequence marker (plus any extra
+/// spaces after it) are skipped, so wide markers keep their written column.
+fn get_key_content(line: &str) -> (&str, usize, bool) {
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    let after_spaces = &line[spaces..];
+    match after_spaces.strip_prefix(keys::SEQUENCE_ENTRY_MARKER) {
+        Some(rest) => {
+            let content = rest.trim_start_matches(' ');
+            (content, line.len() - content.len(), true)
+        }
+        None => (after_spaces, spaces, false),
     }
 }
 
@@ -972,13 +987,8 @@ fn is_dedented_line(line: &str, indent: usize) -> bool {
 /// A leading `- ` sequence marker counts toward the key offset, so the
 /// first key of a sequence item mapping is found at its written column.
 fn get_indented_key_column(line: &str, tokens: &[String], indent: usize) -> Option<usize> {
-    let spaces = line.len() - line.trim_start_matches(' ').len();
-    let after_spaces = &line[spaces..];
-    let (content, content_offset) = match after_spaces.strip_prefix("- ") {
-        Some(rest) => (rest, spaces + 2),
-        None => (after_spaces, spaces),
-    };
-    match content_offset == indent
+    let (content, offset, _has_marker) = get_key_content(line);
+    match offset == indent
         && tokens
             .iter()
             .any(|token| is_key_token_at(content, 0, token))
