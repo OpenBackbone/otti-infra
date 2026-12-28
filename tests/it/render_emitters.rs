@@ -73,6 +73,62 @@ fn renders_targets_yaml() {
     assert_eq!(rendered, read_expected_output(keys::OUTPUT_TARGETS_YML));
 }
 
+/// Renders YAML 1.1-ambiguous strings single-quoted, like PyYAML.
+#[test]
+fn renders_yaml_ambiguous_scalars_like_python() {
+    let document = serde_json::json!({
+        "plain_yes": "yes",
+        "on_word": "on",
+        "numeric": "123",
+        "underscored": "1_000",
+        "date": "2024-01-02",
+        "colon": "x: y",
+        "bool_key": "no",
+        "items": ["no", "off", "1:30"],
+        "yes": "value",
+    });
+    let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
+    assert_eq!(
+        rendered,
+        "# Rendered from config/; do not edit.\nplain_yes: 'yes'\non_word: 'on'\nnumeric: '123'\nunderscored: '1_000'\ndate: '2024-01-02'\ncolon: 'x: y'\nbool_key: 'no'\nitems:\n- 'no'\n- 'off'\n- '1:30'\n'yes': value\n"
+    );
+}
+
+/// Renders near-miss numeric strings plain, exactly where PyYAML does.
+#[test]
+fn renders_yaml_near_miss_scalars_like_python() {
+    let document = serde_json::json!({
+        "mac": "02:00:00:00:00:31",
+        "octal_plain": "08",
+        "octal": "07",
+        "sexagesimal": "1:30",
+        "leading_zero_sex": "0:30",
+        "datetime": "2024-01-02 10:00",
+        "datetime_full": "2024-01-02T10:00:00",
+        "float_plain_exp": "1.0e3",
+        "float_exp": "1.0e+3",
+    });
+    let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
+    assert_eq!(
+        rendered,
+        "# Rendered from config/; do not edit.\nmac: 02:00:00:00:00:31\noctal_plain: 08\noctal: '07'\nsexagesimal: '1:30'\nleading_zero_sex: 0:30\ndatetime: 2024-01-02 10:00\ndatetime_full: '2024-01-02T10:00:00'\nfloat_plain_exp: 1.0e3\nfloat_exp: '1.0e+3'\n"
+    );
+}
+
+/// Renders multiline strings single-quoted folded, like PyYAML.
+#[test]
+fn renders_yaml_multiline_scalars_like_python() {
+    let document = serde_json::json!({
+        "k": "a\nb",
+        "nested": {"list": ["a\n\nb", "trailing\n", "x\ny\n\n"]},
+    });
+    let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
+    assert_eq!(
+        rendered,
+        "# Rendered from config/; do not edit.\nk: 'a\n\n  b'\nnested:\n  list:\n  - 'a\n\n\n    b'\n  - 'trailing\n\n    '\n  - 'x\n\n    y\n\n\n    '\n"
+    );
+}
+
 /// Renders the Otti agent outputs byte-identically to the Python engine.
 #[test]
 fn renders_otti_agent_outputs() {

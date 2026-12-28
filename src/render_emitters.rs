@@ -764,7 +764,10 @@ pub fn yaml_document_text(document: &Value) -> Result<String, ConfigError> {
     let yaml_value = convert_to_yaml_value(document);
     let body = serde_yaml::to_string(&yaml_value).map_err(|error| fail(error.to_string()))?;
     let body = body.strip_prefix("---\n").unwrap_or(&body);
-    let body = wrap_yaml_lines(body);
+    let body = quote_yaml_11_plain_scalars(&unquote_yaml_plain_scalars(
+        &restyle_yaml_block_scalars(body),
+    ));
+    let body = wrap_yaml_lines(&body);
     Ok(format!(
         "{}{}{body}",
         keys::RENDERED_COMMENT,
@@ -861,37 +864,51 @@ fn count_yaml_sequence_groups(characters: &[char], start: usize) -> (usize, usiz
 
 /// Finds the mapping separator colon of one YAML line fragment.
 fn find_yaml_mapping_separator(fragment: &[char]) -> Option<usize> {
-    let mut single_quoted = false;
-    let mut double_quoted = false;
+    let mut quote_state = YamlQuoteState::None;
     let mut index = 0;
     while index < fragment.len() {
         let character = fragment[index];
-        if single_quoted {
-            if character == '\'' && fragment.get(index + 1) == Some(&'\'') {
-                index += 2;
-                continue;
+        match quote_state {
+            YamlQuoteState::SingleQuoted => {
+                if character == '\'' && fragment.get(index + 1) == Some(&'\'') {
+                    index += 2;
+                    continue;
+                }
+                if character == '\'' {
+                    quote_state = YamlQuoteState::None;
+                }
             }
-            if character == '\'' {
-                single_quoted = false;
+            YamlQuoteState::DoubleQuoted => {
+                if character == '\\' {
+                    index += 2;
+                    continue;
+                }
+                if character == '"' {
+                    quote_state = YamlQuoteState::None;
+                }
             }
-        } else if double_quoted {
-            if character == '\\' {
-                index += 2;
-                continue;
-            }
-            if character == '"' {
-                double_quoted = false;
-            }
-        } else if character == '\'' {
-            single_quoted = true;
-        } else if character == '"' {
-            double_quoted = true;
-        } else if character == ':' && (index + 1 == fragment.len() || fragment[index + 1] == ' ') {
-            return Some(index);
+            YamlQuoteState::None => match character {
+                '\'' => quote_state = YamlQuoteState::SingleQuoted,
+                '"' => quote_state = YamlQuoteState::DoubleQuoted,
+                ':' if index + 1 == fragment.len() || fragment[index + 1] == ' ' => {
+                    return Some(index);
+                }
+                _ => {}
+            },
         }
         index += 1;
     }
     None
+}
+
+/// Quote state while scanning one YAML line fragment for its separator.
+enum YamlQuoteState {
+    /// Outside any quoted scalar.
+    None,
+    /// Inside a single-quoted scalar.
+    SingleQuoted,
+    /// Inside a double-quoted scalar.
+    DoubleQuoted,
 }
 
 /// Builds the scalar info of a mapping-value YAML line.
@@ -1024,6 +1041,755 @@ fn fold_yaml_space(
         column += 1;
     }
     column
+}
+
+/// Trailing-line-break handling of one YAML block scalar.
+enum YamlChomping {
+    /// Drop all trailing line breaks.
+    Strip,
+    /// Keep exactly one trailing line break.
+    Clip,
+    /// Keep every trailing line break.
+    Keep,
+}
+
+/// Rewrites serde_yaml's block scalars the way PyYAML spells multiline
+/// strings: single-quoted, folded across lines with blank-line breaks.
+fn restyle_yaml_block_scalars(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut output: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < lines.len() {
+        match parse_yaml_scalar_line(lines[index]) {
+            Some(info) if info.scalar.starts_with('|') || info.scalar.starts_with('>') => {
+                let (value, next) = collect_yaml_block_scalar(&lines, index, &info);
+                let rendered = render_multiline_yaml_scalar(&value, info.continuation_indent);
+                output.push(format!("{}{rendered}", info.prefix));
+                index = next;
+            }
+            _ => {
+                output.push(lines[index].to_string());
+                index += 1;
+            }
+        }
+    }
+    join_yaml_body_lines(&output, body)
+}
+
+/// Collects one block scalar's value and the next line index after it.
+fn collect_yaml_block_scalar(
+    lines: &[&str],
+    header: usize,
+    info: &YamlScalarLine,
+) -> (String, usize) {
+    let (chomping, explicit) = parse_yaml_block_header(&info.scalar);
+    let mut block_indent = explicit.map(|digit| info.block_threshold + digit);
+    let mut content: Vec<String> = Vec::new();
+    let mut index = header + 1;
+    while index < lines.len() {
+        let line = lines[index];
+        if line.trim().is_empty() {
+            content.push(String::new());
+            index += 1;
+            continue;
+        }
+        let leading = line
+            .chars()
+            .take_while(|character| *character == ' ')
+            .count();
+        match block_indent {
+            None => block_indent = Some(leading),
+            Some(indent) if leading < indent => break,
+            _ => {}
+        }
+        let indent = block_indent.unwrap_or(0);
+        content.push(line.chars().skip(indent).collect());
+        index += 1;
+    }
+    let value = if info.scalar.starts_with('>') {
+        unfold_yaml_folded_lines(&content)
+    } else {
+        content
+            .iter()
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    };
+    (apply_yaml_chomping(value, chomping), index)
+}
+
+/// Parses one block scalar header into chomping and explicit indent.
+fn parse_yaml_block_header(scalar: &str) -> (YamlChomping, Option<usize>) {
+    let mut chomping = YamlChomping::Clip;
+    let mut digit = None;
+    for character in scalar.chars().skip(1) {
+        match character {
+            '-' => chomping = YamlChomping::Strip,
+            '+' => chomping = YamlChomping::Keep,
+            '0'..='9' => digit = character.to_digit(10).map(|value| value as usize),
+            _ => {}
+        }
+    }
+    (chomping, digit)
+}
+
+/// Applies block-scalar chomping to the reconstructed value.
+fn apply_yaml_chomping(value: String, chomping: YamlChomping) -> String {
+    match chomping {
+        YamlChomping::Strip => value.trim_end_matches('\n').to_string(),
+        YamlChomping::Keep => value,
+        YamlChomping::Clip => format!("{}\n", value.trim_end_matches('\n')),
+    }
+}
+
+/// Unfolds folded block scalar lines back to the plain value.
+fn unfold_yaml_folded_lines(content: &[String]) -> String {
+    let mut text = String::new();
+    for (index, line) in content.iter().enumerate() {
+        if index == 0 {
+            text.push_str(line);
+            continue;
+        }
+        let previous = &content[index - 1];
+        let spaced = line.starts_with(' ') || previous.starts_with(' ');
+        match (line.is_empty(), previous.is_empty(), spaced) {
+            (true, _, _) => text.push('\n'),
+            (_, true, _) => text.push_str(line),
+            (_, _, true) => {
+                text.push('\n');
+                text.push_str(line);
+            }
+            _ => {
+                text.push(' ');
+                text.push_str(line);
+            }
+        }
+    }
+    text
+}
+
+/// Renders one multiline value the way PyYAML's emitter does.
+fn render_multiline_yaml_scalar(value: &str, continuation_indent: usize) -> String {
+    match can_single_quote_multiline_yaml(value) {
+        true => build_single_quoted_multiline(value, continuation_indent),
+        false => serde_json::to_string(value).unwrap_or_default(),
+    }
+}
+
+/// Returns whether a multiline value may use single-quoted style.
+fn can_single_quote_multiline_yaml(value: &str) -> bool {
+    !value.starts_with('\n')
+        && value
+            .chars()
+            .all(|character| character == '\n' || !character.is_control())
+        && value
+            .split('\n')
+            .all(|line| !line.starts_with(' ') && !line.ends_with(' '))
+}
+
+/// Builds the single-quoted multiline spelling of one value.
+fn build_single_quoted_multiline(value: &str, continuation_indent: usize) -> String {
+    let mut rendered = String::from("'");
+    let mut after_break = false;
+    for character in value.chars() {
+        if character == '\n' {
+            rendered.push('\n');
+            if !after_break {
+                rendered.push('\n');
+            }
+            after_break = true;
+            continue;
+        }
+        if after_break {
+            rendered.push_str(&" ".repeat(continuation_indent));
+        }
+        match character {
+            '\'' => rendered.push_str("''"),
+            _ => rendered.push(character),
+        }
+        after_break = false;
+    }
+    if after_break {
+        rendered.push_str(&" ".repeat(continuation_indent));
+    }
+    rendered.push('\'');
+    rendered
+}
+
+/// Unquotes plain-safe scalars serde_yaml quoted but PyYAML leaves plain.
+///
+/// serde_yaml (YAML 1.2) quotes values like `08` and `1.0e3` that PyYAML's
+/// YAML 1.1 resolver reads as strings; dropping those quotes restores the
+/// Python engine's bytes. Only conservative plain-safe contents qualify.
+fn unquote_yaml_plain_scalars(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut output: Vec<String> = Vec::new();
+    let mut in_single_quoted = false;
+    for line in &lines {
+        if in_single_quoted {
+            output.push(line.to_string());
+            if line.ends_with('\'') {
+                in_single_quoted = false;
+            }
+            continue;
+        }
+        let rebuilt = unquote_yaml_plain_line(line);
+        in_single_quoted = starts_multiline_single_quote(&rebuilt);
+        output.push(rebuilt);
+    }
+    join_yaml_body_lines(&output, body)
+}
+
+/// Unquotes the plain-safe key and value of one YAML line, when eligible.
+fn unquote_yaml_plain_line(line: &str) -> String {
+    unquote_yaml_plain_value(&unquote_yaml_plain_key(line))
+}
+
+/// Unquotes one single-quoted mapping key PyYAML would leave plain.
+fn unquote_yaml_plain_key(line: &str) -> String {
+    let characters: Vec<char> = line.chars().collect();
+    let indent = characters
+        .iter()
+        .position(|character| *character != ' ')
+        .unwrap_or(characters.len());
+    let (_, rest) = count_yaml_sequence_groups(&characters, indent);
+    let Some(separator) = find_yaml_mapping_separator(&characters[rest..]) else {
+        return line.to_string();
+    };
+    let key_text: String = characters[rest..rest + separator].iter().collect();
+    let Some(content) = unquote_single_quoted_scalar(&key_text) else {
+        return line.to_string();
+    };
+    if !can_unquote_yaml_plain(&content) {
+        return line.to_string();
+    }
+    let mut rebuilt: String = characters[..rest].iter().collect();
+    rebuilt.push_str(&content);
+    rebuilt.push_str(&characters[rest + separator..].iter().collect::<String>());
+    rebuilt
+}
+
+/// Unquotes one single-quoted scalar value PyYAML would leave plain.
+fn unquote_yaml_plain_value(line: &str) -> String {
+    let Some(info) = parse_yaml_scalar_line(line) else {
+        return line.to_string();
+    };
+    let Some(content) = unquote_single_quoted_scalar(&info.scalar) else {
+        return line.to_string();
+    };
+    match can_unquote_yaml_plain(&content) {
+        true => format!("{}{content}", info.prefix),
+        false => line.to_string(),
+    }
+}
+
+/// Returns the content of a one-line single-quoted scalar, when well-formed.
+fn unquote_single_quoted_scalar(scalar: &str) -> Option<String> {
+    let inner = scalar.strip_prefix('\'')?;
+    let inner = inner.strip_suffix('\'')?;
+    Some(inner.replace("''", "'"))
+}
+
+/// Returns whether a quoted scalar may safely lose its quotes.
+fn can_unquote_yaml_plain(content: &str) -> bool {
+    !content.is_empty()
+        && !content.ends_with(':')
+        && !yaml_11_resolves_non_string(content)
+        && is_plain_safe_unquote_content(content)
+}
+
+/// Returns whether content uses only conservative plain-safe characters.
+fn is_plain_safe_unquote_content(content: &str) -> bool {
+    match content.chars().next() {
+        Some(first) => {
+            (first.is_ascii_alphanumeric() || matches!(first, '.' | '_'))
+                && content.chars().all(|character| {
+                    character.is_ascii_alphanumeric()
+                        || matches!(character, '.' | '_' | '-' | '+' | '/' | ':')
+                })
+        }
+        None => false,
+    }
+}
+
+/// Quotes plain scalars PyYAML's YAML 1.1 resolver would read as non-strings.
+///
+/// serde_yaml resolves words like `yes` and `on` as strings and leaves them
+/// plain; PyYAML reads them back as booleans and single-quotes them instead.
+fn quote_yaml_11_plain_scalars(body: &str) -> String {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut output: Vec<String> = Vec::new();
+    let mut in_single_quoted = false;
+    for line in &lines {
+        if in_single_quoted {
+            output.push(line.to_string());
+            if line.ends_with('\'') {
+                in_single_quoted = false;
+            }
+            continue;
+        }
+        let rebuilt = quote_yaml_plain_line(line);
+        in_single_quoted = starts_multiline_single_quote(&rebuilt);
+        output.push(rebuilt);
+    }
+    join_yaml_body_lines(&output, body)
+}
+
+/// Returns whether a rebuilt line opens a multiline single-quoted scalar.
+fn starts_multiline_single_quote(line: &str) -> bool {
+    match parse_yaml_scalar_line(line) {
+        Some(info) => {
+            info.scalar.starts_with('\'') && info.scalar.len() > 1 && !info.scalar.ends_with('\'')
+        }
+        None => false,
+    }
+}
+
+/// Quotes the plain key and plain value of one YAML line, when ambiguous.
+fn quote_yaml_plain_line(line: &str) -> String {
+    quote_yaml_plain_scalar_value(&quote_yaml_plain_key(line))
+}
+
+/// Single-quotes one plain mapping key PyYAML would resolve as a non-string.
+fn quote_yaml_plain_key(line: &str) -> String {
+    let characters: Vec<char> = line.chars().collect();
+    let indent = characters
+        .iter()
+        .position(|character| *character != ' ')
+        .unwrap_or(characters.len());
+    let (_, rest) = count_yaml_sequence_groups(&characters, indent);
+    let Some(separator) = find_yaml_mapping_separator(&characters[rest..]) else {
+        return line.to_string();
+    };
+    let key_text: String = characters[rest..rest + separator].iter().collect();
+    if key_text.starts_with('\'')
+        || key_text.starts_with('"')
+        || !yaml_11_plain_string_needs_quotes(&key_text)
+    {
+        return line.to_string();
+    }
+    let mut quoted: String = characters[..rest].iter().collect();
+    quoted.push_str(&single_quote_yaml_scalar(&key_text));
+    quoted.push_str(&characters[rest + separator..].iter().collect::<String>());
+    quoted
+}
+
+/// Single-quotes one plain scalar value PyYAML would resolve as a non-string.
+fn quote_yaml_plain_scalar_value(line: &str) -> String {
+    let Some(info) = parse_yaml_scalar_line(line) else {
+        return line.to_string();
+    };
+    if info.scalar.starts_with('\'')
+        || info.scalar.starts_with('"')
+        || info.scalar.starts_with('|')
+        || info.scalar.starts_with('>')
+        || info.scalar.starts_with('{')
+        || info.scalar.starts_with('[')
+        || !yaml_11_plain_string_needs_quotes(&info.scalar)
+    {
+        return line.to_string();
+    }
+    format!("{}{}", info.prefix, single_quote_yaml_scalar(&info.scalar))
+}
+
+/// Returns the single-quoted spelling of one plain scalar.
+fn single_quote_yaml_scalar(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Returns whether PyYAML's YAML 1.1 resolver reads a plain scalar as a
+/// boolean, number, timestamp or other non-string tag.
+fn yaml_11_resolves_non_string(value: &str) -> bool {
+    matches!(
+        value,
+        "~" | "null"
+            | "Null"
+            | "NULL"
+            | "="
+            | "true"
+            | "True"
+            | "TRUE"
+            | "false"
+            | "False"
+            | "FALSE"
+            | "yes"
+            | "Yes"
+            | "YES"
+            | "no"
+            | "No"
+            | "NO"
+            | "on"
+            | "On"
+            | "ON"
+            | "off"
+            | "Off"
+            | "OFF"
+    ) || is_yaml_11_numeric(value)
+        || is_yaml_11_timestamp(value)
+}
+
+/// Returns whether a plain emitted scalar was a string PyYAML would quote.
+///
+/// Canonical number spellings stay plain: they are emitted numbers, and
+/// serde_yaml already single-quotes the corresponding strings itself.
+fn yaml_11_plain_string_needs_quotes(value: &str) -> bool {
+    yaml_11_resolves_non_string(value) && !is_canonical_number_spelling(value)
+}
+
+/// Returns whether a scalar is spelled exactly as its numeric value emits.
+fn is_canonical_number_spelling(value: &str) -> bool {
+    if let Ok(integer) = value.parse::<i64>() {
+        return integer.to_string() == value;
+    }
+    if let Ok(integer) = value.parse::<u64>() {
+        return integer.to_string() == value;
+    }
+    match value.parse::<f64>() {
+        Ok(float) if value.contains('.') => {
+            let display = format!("{float}");
+            display == value || format!("{display}.0") == value
+        }
+        _ => false,
+    }
+}
+
+/// Returns whether a plain scalar resolves to a YAML 1.1 number.
+///
+/// Mirrors PyYAML's int and float resolver patterns exactly: octal is
+/// `0[0-7_]+`, sexagesimal groups are `[0-5]?[0-9]`, and a float exponent
+/// must carry a sign.
+fn is_yaml_11_numeric(value: &str) -> bool {
+    let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
+    if unsigned.is_empty() {
+        return false;
+    }
+    if matches!(unsigned, ".inf" | ".Inf" | ".INF") {
+        return true;
+    }
+    if matches!(value, ".nan" | ".NaN" | ".NAN") {
+        return true;
+    }
+    is_yaml_11_int(unsigned) || is_yaml_11_float(unsigned)
+}
+
+/// Returns whether a scalar resolves to a YAML 1.1 integer.
+fn is_yaml_11_int(unsigned: &str) -> bool {
+    if let Some(rest) = unsigned.strip_prefix("0b") {
+        return is_yaml_11_digit_run(rest, 2);
+    }
+    if let Some(rest) = unsigned.strip_prefix("0x") {
+        return is_yaml_11_digit_run(rest, 16);
+    }
+    is_yaml_11_octal(unsigned)
+        || unsigned == "0"
+        || is_nonzero_digit_run(unsigned)
+        || is_yaml_11_sexagesimal_int(unsigned)
+}
+
+/// Returns whether a scalar is a YAML 1.1 octal integer (`0` then octal digits).
+fn is_yaml_11_octal(text: &str) -> bool {
+    match text.strip_prefix('0') {
+        Some(rest) => {
+            !rest.is_empty()
+                && rest
+                    .chars()
+                    .all(|character| matches!(character, '0'..='7' | '_'))
+        }
+        None => false,
+    }
+}
+
+/// Returns whether a scalar is a YAML 1.1 float.
+fn is_yaml_11_float(unsigned: &str) -> bool {
+    is_yaml_11_decimal_float(unsigned)
+        || is_yaml_11_leading_dot_float(unsigned)
+        || is_yaml_11_sexagesimal_float(unsigned)
+}
+
+/// Returns whether a scalar is a YAML 1.1 decimal float with a point.
+fn is_yaml_11_decimal_float(text: &str) -> bool {
+    match text.split_once('.') {
+        Some((head, tail)) => is_digit_underscore_run(head) && is_yaml_11_fraction_tail(tail),
+        None => false,
+    }
+}
+
+/// Returns whether a float fraction tail is digits plus an optional exponent.
+fn is_yaml_11_fraction_tail(tail: &str) -> bool {
+    let digits = tail
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '_')
+        .count();
+    let rest = &tail[digits..];
+    rest.is_empty() || is_yaml_11_float_exponent(rest)
+}
+
+/// Returns whether a scalar is a YAML 1.1 float spelled `.digits`.
+fn is_yaml_11_leading_dot_float(text: &str) -> bool {
+    match text.strip_prefix('.') {
+        Some(rest) => {
+            let digits = rest
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '_')
+                .count();
+            let head = &rest[..digits];
+            let tail = &rest[digits..];
+            is_digit_underscore_run(head) && (tail.is_empty() || is_yaml_11_float_exponent(tail))
+        }
+        None => false,
+    }
+}
+
+/// Returns whether text is a signed YAML 1.1 float exponent (`e+3`).
+fn is_yaml_11_float_exponent(text: &str) -> bool {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some('e' | 'E'), Some('+' | '-')) => {
+            let digits = chars.as_str();
+            !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    }
+}
+
+/// Returns whether a scalar is a YAML 1.1 sexagesimal integer.
+fn is_yaml_11_sexagesimal_int(text: &str) -> bool {
+    let parts: Vec<&str> = text.split(':').collect();
+    parts.len() >= 2
+        && is_nonzero_digit_run(parts[0])
+        && parts[1..].iter().all(|part| is_sexagesimal_group(part))
+}
+
+/// Returns whether a scalar is a YAML 1.1 sexagesimal float.
+fn is_yaml_11_sexagesimal_float(text: &str) -> bool {
+    match text.split_once('.') {
+        Some((head, tail)) => {
+            let parts: Vec<&str> = head.split(':').collect();
+            parts.len() >= 2
+                && is_digit_underscore_run(parts[0])
+                && parts[1..].iter().all(|part| is_sexagesimal_group(part))
+                && is_digit_underscore_run_or_empty(tail)
+        }
+        None => false,
+    }
+}
+
+/// Returns whether one sexagesimal group is `[0-5]?[0-9]`.
+fn is_sexagesimal_group(text: &str) -> bool {
+    match text.len() {
+        1 => text.chars().all(|c| c.is_ascii_digit()),
+        2 => {
+            let mut chars = text.chars();
+            matches!(chars.next(), Some('0'..='5'))
+                && matches!(chars.next(), Some('0'..='9'))
+                && chars.next().is_none()
+        }
+        _ => false,
+    }
+}
+
+/// Returns whether every character is a digit of the radix or an underscore.
+fn is_yaml_11_digit_run(text: &str, radix: u32) -> bool {
+    !text.is_empty()
+        && text.chars().all(|character| {
+            character == '_'
+                || match radix {
+                    16 => character.is_ascii_hexdigit(),
+                    10 => character.is_ascii_digit(),
+                    8 => matches!(character, '0'..='7'),
+                    2 => matches!(character, '0' | '1'),
+                    _ => false,
+                }
+        })
+}
+
+/// Returns whether text is `[1-9][0-9_]*`.
+fn is_nonzero_digit_run(text: &str) -> bool {
+    match text.chars().next() {
+        Some(first) => {
+            matches!(first, '1'..='9') && text.chars().all(|c| c.is_ascii_digit() || c == '_')
+        }
+        None => false,
+    }
+}
+
+/// Returns whether text is `[0-9][0-9_]*`.
+fn is_digit_underscore_run(text: &str) -> bool {
+    match text.chars().next() {
+        Some(first) => {
+            first.is_ascii_digit() && text.chars().all(|c| c.is_ascii_digit() || c == '_')
+        }
+        None => false,
+    }
+}
+
+/// Returns whether text is `[0-9_]*` (possibly empty).
+fn is_digit_underscore_run_or_empty(text: &str) -> bool {
+    text.chars().all(|c| c.is_ascii_digit() || c == '_')
+}
+
+/// Returns whether a scalar resolves to a YAML 1.1 timestamp.
+///
+/// PyYAML accepts a plain `YYYY-MM-DD` date, or a datetime with a `T` or
+/// whitespace separator and `HH:MM:SS` with optional fraction and zone.
+fn is_yaml_11_timestamp(value: &str) -> bool {
+    is_yaml_11_date(value) || is_yaml_11_datetime(value)
+}
+
+/// Returns whether a scalar is a plain `YYYY-MM-DD` date.
+fn is_yaml_11_date(value: &str) -> bool {
+    let parts: Vec<&str> = value.split('-').collect();
+    parts.len() == 3
+        && matches!(
+            parts.iter().map(|part| part.len()).collect::<Vec<_>>()[..],
+            [4, 2, 2]
+        )
+        && parts
+            .iter()
+            .all(|part| part.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// Returns whether a scalar is a YAML 1.1 datetime.
+fn is_yaml_11_datetime(value: &str) -> bool {
+    let characters: Vec<char> = value.chars().collect();
+    let mut position = 0;
+    take_yaml_digits(&characters, &mut position, 4)
+        && take_yaml_char(&characters, &mut position, '-')
+        && take_yaml_digits_range(&characters, &mut position, 1, 2)
+        && take_yaml_char(&characters, &mut position, '-')
+        && take_yaml_digits_range(&characters, &mut position, 1, 2)
+        && take_yaml_datetime_separator(&characters, &mut position)
+        && take_yaml_time(&characters, &mut position)
+        && take_yaml_fraction(&characters, &mut position)
+        && take_yaml_zone(&characters, &mut position)
+}
+
+/// Consumes exactly `count` ASCII digits, when present.
+fn take_yaml_digits(chars: &[char], position: &mut usize, count: usize) -> bool {
+    let mut taken = 0;
+    while taken < count {
+        match chars.get(*position) {
+            Some(character) if character.is_ascii_digit() => {
+                *position += 1;
+                taken += 1;
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Consumes between `minimum` and `maximum` ASCII digits, when present.
+fn take_yaml_digits_range(
+    chars: &[char],
+    position: &mut usize,
+    minimum: usize,
+    maximum: usize,
+) -> bool {
+    let mut taken = 0;
+    while taken < maximum {
+        match chars.get(*position) {
+            Some(character) if character.is_ascii_digit() => {
+                *position += 1;
+                taken += 1;
+            }
+            _ => break,
+        }
+    }
+    taken >= minimum
+}
+
+/// Consumes one expected character, when present.
+fn take_yaml_char(chars: &[char], position: &mut usize, expected: char) -> bool {
+    match chars.get(*position) {
+        Some(character) if *character == expected => {
+            *position += 1;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Consumes a `T`/`t` or whitespace datetime separator, when present.
+fn take_yaml_datetime_separator(chars: &[char], position: &mut usize) -> bool {
+    match chars.get(*position) {
+        Some('T' | 't') => {
+            *position += 1;
+            true
+        }
+        Some(' ' | '\t') => {
+            while matches!(chars.get(*position), Some(' ' | '\t')) {
+                *position += 1;
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Consumes an `HH:MM:SS` time, when present.
+fn take_yaml_time(chars: &[char], position: &mut usize) -> bool {
+    take_yaml_digits_range(chars, position, 1, 2)
+        && take_yaml_char(chars, position, ':')
+        && take_yaml_digits(chars, position, 2)
+        && take_yaml_char(chars, position, ':')
+        && take_yaml_digits(chars, position, 2)
+}
+
+/// Consumes an optional `.digits` fraction.
+fn take_yaml_fraction(chars: &[char], position: &mut usize) -> bool {
+    match chars.get(*position) {
+        Some('.') => {
+            *position += 1;
+            while matches!(chars.get(*position), Some(c) if c.is_ascii_digit()) {
+                *position += 1;
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Consumes an optional timezone and requires the end of the scalar.
+fn take_yaml_zone(chars: &[char], position: &mut usize) -> bool {
+    while matches!(chars.get(*position), Some(' ' | '\t')) {
+        *position += 1;
+    }
+    match chars.get(*position) {
+        None => true,
+        Some('Z') => {
+            *position += 1;
+            *position == chars.len()
+        }
+        Some('+' | '-') => {
+            *position += 1;
+            take_yaml_zone_offset(chars, position)
+        }
+        _ => false,
+    }
+}
+
+/// Consumes a numeric timezone offset and requires the end of the scalar.
+fn take_yaml_zone_offset(chars: &[char], position: &mut usize) -> bool {
+    if !take_yaml_digits_range(chars, position, 1, 2) {
+        return false;
+    }
+    match chars.get(*position) {
+        None => true,
+        Some(':') => {
+            *position += 1;
+            take_yaml_digits(chars, position, 2) && *position == chars.len()
+        }
+        _ => false,
+    }
+}
+
+/// Joins processed YAML lines, keeping the body's final newline.
+fn join_yaml_body_lines(lines: &[String], original: &str) -> String {
+    let mut joined = lines.join("\n");
+    if original.ends_with('\n') {
+        joined.push('\n');
+    }
+    joined
 }
 
 /// Converts one JSON value to the YAML value tree the emitter walks.
