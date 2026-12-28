@@ -35,7 +35,14 @@ fn rejects_unknown_workload_host() {
     let error = load_config(&config_directory)
         .err()
         .expect("unknown workload host is rejected");
-    assert!(error.0.contains("references unknown host"), "{}", error.0);
+    let workload_path = config_directory.join("workloads").join("demo.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.host: workload `demo`.host references unknown host `missing-01`",
+            workload_path.display()
+        )
+    );
 }
 
 /// Rejects a workload image using the unpinned `latest` tag.
@@ -45,7 +52,15 @@ fn rejects_latest_image_tag() {
     let error = load_config(&config_directory)
         .err()
         .expect("latest image tag is rejected");
-    assert!(error.0.contains("`:latest`"), "{}", error.0);
+    let workload_path = config_directory.join("workloads").join("demo.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.image: workload `demo` image `demo:latest` must not use \
+             the `:latest` tag; pin a registry image tag",
+            workload_path.display()
+        )
+    );
 }
 
 /// Rejects duplicate host ids.
@@ -55,5 +70,46 @@ fn rejects_duplicate_host_id() {
     let error = load_config(&config_directory)
         .err()
         .expect("duplicate host id is rejected");
-    assert!(error.0.contains("duplicate host id"), "{}", error.0);
+    let hosts_path = config_directory.join("hosts.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[6].id: duplicate host id `edge-01`",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a host whose `lan` is not an IPv4 address, with the schema message.
+#[test]
+fn rejects_invalid_ipv4_lan() {
+    let (_directory, config_directory) = common::build_example_config(Some("invalid-ipv4-lan"));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid IPv4 lan is rejected");
+    let hosts_path = config_directory.join("hosts.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[1].lan: '999.1.1.1' is not a 'ipv4'",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Rejects a host without an `id`, with the schema required-property message.
+#[test]
+fn rejects_missing_host_id() {
+    let (_directory, config_directory) = common::build_example_config(Some("missing-host-id"));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("missing host id is rejected");
+    let hosts_path = config_directory.join("hosts.yaml");
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: $.hosts[0]: 'id' is a required property",
+            hosts_path.display()
+        )
+    );
 }

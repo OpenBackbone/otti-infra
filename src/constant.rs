@@ -94,5 +94,35 @@ pub const INGRESS_GROUP_ROUTING: &str = "routing";
 pub const INGRESS_GROUP_EDGE: &str = "edge";
 /// Workload project that renders the observability stack.
 pub const OBSERVABILITY_PROJECT: &str = "observability";
+/// Ingress selection covering every group.
+pub const INGRESS_GROUP_ALL: &str = "all";
+/// Scope limiting targets to workloads.
+pub const SCOPE_WORKLOADS: &str = "workloads";
+/// Scope limiting targets to ingress components.
+pub const SCOPE_INGRESS: &str = "ingress";
+/// Changed-path prefix of one workload document per project.
+pub const CHANGED_WORKLOADS_PREFIX: &str = "config/workloads/";
+/// Changed-path prefix of platform blueprint overlays.
+pub const CHANGED_BLUEPRINTS_PREFIX: &str = "platform/blueprints/";
+/// Changed path of the probes document.
+pub const CHANGED_PROBES_PATH: &str = "config/probes.yaml";
+/// Changed path of the routes document.
+pub const CHANGED_ROUTES_PATH: &str = "config/routes.yaml";
+/// Changed path of the hosts document.
+pub const CHANGED_HOSTS_PATH: &str = "config/hosts.yaml";
+/// Changed path of the instance document.
+pub const CHANGED_INSTANCE_PATH: &str = "config/instance.yaml";
+/// Changed path of the render engine directory itself.
+pub const CHANGED_RENDER_DIRECTORY: &str = "platform/render";
+/// Changed-path prefix under the render engine directory.
+pub const CHANGED_RENDER_PREFIX: &str = "platform/render/";
+/// Changed-path prefix of the Traefik ingress component.
+pub const CHANGED_TRAEFIK_PREFIX: &str = "platform/ingress/traefik/";
+/// Changed-path prefix of the Caddy ingress component.
+pub const CHANGED_CADDY_PREFIX: &str = "platform/ingress/caddy/";
+/// Changed-path prefix of the Authelia ingress component.
+pub const CHANGED_AUTHELIA_PREFIX: &str = "platform/ingress/authelia/";
+/// File suffix of workload documents in changed paths.
+pub const YAML_SUFFIX: &str = ".yaml";
 /// Project that runs `otti-server`.
 pub const OTTI_SERVER_PROJECT: &str = "otti-server";

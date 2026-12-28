@@ -206,7 +206,11 @@ fn build_validator(schema_name: &str) -> Result<jsonschema::Validator, ConfigErr
     };
     let document: Value = serde_json::from_str(text)
         .map_err(|error| fail(format!("embedded schema {schema_name}: {error}")))?;
-    jsonschema::validator_for(&document)
+    // Format checks stay on, matching the Python engine's FormatChecker
+    // (schemas use `format: ipv4`, which the semantic pass must not see).
+    jsonschema::draft202012::options()
+        .should_validate_formats(true)
+        .build(&document)
         .map_err(|error| fail(format!("embedded schema {schema_name}: {error}")))
 }
 
@@ -332,7 +336,9 @@ fn load_checked_document(path: &Path, schema_name: &str) -> Result<Value, Config
         .map(|error| {
             (
                 format_json_pointer(error.instance_path.as_str()),
-                error.to_string(),
+                // Python's jsonschema quotes values with single quotes;
+                // the Rust crate uses double quotes for the same words.
+                error.to_string().replace('"', "'"),
             )
         })
         .collect();
