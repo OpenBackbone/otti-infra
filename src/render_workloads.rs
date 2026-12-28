@@ -732,35 +732,6 @@ fn get_base64_value(character: char) -> Option<u32> {
     }
 }
 
-/// Finishes a padded base64 stream, stopping at the padding like Python.
-fn finish_base64_padding(
-    cleaned: &[char],
-    index: usize,
-    quad: &[u32],
-    data_count: usize,
-    decoded: &mut Vec<u8>,
-) -> Result<(), String> {
-    match quad.len() {
-        0 => Ok(()),
-        2 => {
-            if cleaned.get(index) != Some(&'=') {
-                return Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string());
-            }
-            decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
-            Ok(())
-        }
-        3 => {
-            decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
-            decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
-            Ok(())
-        }
-        _ => Err(build_templated_text(
-            keys::BASE64_INVALID_LENGTH_MESSAGE,
-            &[("{count}", &data_count.to_string())],
-        )),
-    }
-}
-
 /// Decodes one `!!binary` scalar the way Python's base64 decoder does.
 fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
     let cleaned: Vec<char> = text
@@ -775,8 +746,21 @@ fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
         let character = cleaned[index];
         index += 1;
         if character == '=' {
-            finish_base64_padding(&cleaned, index, &quad, data_count, &mut decoded)?;
-            return Ok(decoded);
+            match quad.len() {
+                2 => {
+                    if cleaned.get(index) != Some(&'=') {
+                        return Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string());
+                    }
+                    decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
+                    return Ok(decoded);
+                }
+                3 => {
+                    decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
+                    decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
+                    return Ok(decoded);
+                }
+                _ => continue,
+            }
         }
         data_count += 1;
         quad.push(
@@ -991,7 +975,7 @@ fn get_python_bytes_repr(data: &[u8]) -> String {
             b'\t' => text.push_str(keys::BYTE_ESCAPE_TAB),
             b'\\' => text.push_str(keys::BYTE_ESCAPE_BACKSLASH),
             b if b == quote_byte => {
-                text.push_str(keys::BYTE_ESCAPE_BACKSLASH);
+                text.push_str(keys::SINGLE_BACKSLASH);
                 text.push_str(quote);
             }
             0x20..=0x7e => text.push(char::from(byte)),

@@ -197,6 +197,54 @@ fn accepts_quoted_blueprint_env_value() {
     );
 }
 
+/// Decodes a `!!binary` env key padded before its data like Python.
+#[test]
+fn decodes_binary_env_key_with_leading_padding() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::MISPLACED_PADDING_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("leading-padding binary env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `b'a'`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
+/// Decodes a `!!binary` env key padded inside its data like Python.
+#[test]
+fn decodes_binary_env_key_with_inner_padding() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::INNER_PADDING_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("inner-padding binary env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `b'a'`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
+/// Escapes quote bytes with one backslash in a `!!binary` env key.
+#[test]
+fn escapes_quote_bytes_in_binary_env_key() {
+    let (_directory, config) = load_example_config();
+    let project = common::constant::QUOTE_BYTES_ENV_KEY_BLUEPRINT;
+    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
+        .expect_err("quote-bytes binary env key fails");
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: invalid env key `b'\\'\"'`",
+            blueprint_manifest_path(project)
+        )
+    );
+}
+
 /// Fails with the Python message on a `!!binary` blueprint env value.
 #[test]
 fn rejects_binary_blueprint_env_value() {

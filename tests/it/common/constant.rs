@@ -168,3 +168,9 @@ pub const BINARY_ENV_VALUE_BLUEPRINT: &str = "binary-env-value";
 pub const BINARY_ENV_KEY_BLUEPRINT: &str = "binary-env-key";
 /// Blueprint fixture whose binary env value is missing its padding.
 pub const MALFORMED_BINARY_ENV_VALUE_BLUEPRINT: &str = "malformed-binary-env-value";
+/// Blueprint fixture whose binary env key pads before its data.
+pub const MISPLACED_PADDING_ENV_KEY_BLUEPRINT: &str = "misplaced-padding-env-key";
+/// Blueprint fixture whose binary env key pads inside its data.
+pub const INNER_PADDING_ENV_KEY_BLUEPRINT: &str = "inner-padding-env-key";
+/// Blueprint fixture whose binary env key decodes to quote bytes.
+pub const QUOTE_BYTES_ENV_KEY_BLUEPRINT: &str = "quote-bytes-env-key";

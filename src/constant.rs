@@ -1123,3 +1123,5 @@ pub const BASE64_DECODE_ERROR_MESSAGE: &str = "failed to decode base64 data: {er
 pub const BASE64_INCORRECT_PADDING_MESSAGE: &str = "Incorrect padding";
 /// Template of a Base64 failure for a lone trailing data character (`{count}`).
 pub const BASE64_INVALID_LENGTH_MESSAGE: &str = "Invalid base64-encoded string: number of data characters ({count}) cannot be 1 more than a multiple of 4";
+/// One backslash character escaping a quote byte.
+pub const SINGLE_BACKSLASH: &str = "\\";
