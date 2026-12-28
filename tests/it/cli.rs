@@ -52,7 +52,7 @@ fn target_names(stdout: &str) -> Vec<String> {
         .iter()
         .map(|target| {
             target
-                .get("name")
+                .get(otti_infra::constant::NAME_KEY)
                 .and_then(serde_json::Value::as_str)
                 .expect("target name")
                 .to_string()
@@ -212,7 +212,9 @@ fn resolves_changed_file_with_relative_config() {
         &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
         &config_directory,
     );
-    let changed_absolute = config_directory.join("workloads").join("demo.yaml");
+    let changed_absolute = config_directory
+        .join(otti_infra::constant::WORKLOADS_DIRECTORY)
+        .join("demo.yaml");
     let changed_text = changed_absolute.display().to_string();
     let (success, stdout, stderr) = run_cli_in(
         Some(&config_directory),

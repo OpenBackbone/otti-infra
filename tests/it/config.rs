@@ -1,6 +1,7 @@
 //! Config loading and validation through the public API.
 
 use otti_infra::config::load_config;
+use otti_infra::constant::WORKLOADS_DIRECTORY;
 
 use crate::common;
 
@@ -35,7 +36,7 @@ fn rejects_unknown_workload_host() {
     let error = load_config(&config_directory)
         .err()
         .expect("unknown workload host is rejected");
-    let workload_path = config_directory.join("workloads").join("demo.yaml");
+    let workload_path = config_directory.join(WORKLOADS_DIRECTORY).join("demo.yaml");
     assert_eq!(
         error.0,
         format!(
@@ -52,7 +53,7 @@ fn rejects_latest_image_tag() {
     let error = load_config(&config_directory)
         .err()
         .expect("latest image tag is rejected");
-    let workload_path = config_directory.join("workloads").join("demo.yaml");
+    let workload_path = config_directory.join(WORKLOADS_DIRECTORY).join("demo.yaml");
     assert_eq!(
         error.0,
         format!(

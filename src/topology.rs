@@ -4,7 +4,7 @@
 //! and friends, Apache-2.0): same selections, same errors, same ordering,
 //! including changed-file mapping (`changed_file_targets`).
 
-use crate::config::Config;
+use crate::config::{Config, get_route_compose_project, get_route_workload_project};
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
 use serde_json::{Map, Value};
@@ -96,7 +96,8 @@ fn get_pipeline_workload_names(config: &Config) -> Vec<String> {
         .workloads
         .iter()
         .filter(|(_, workload)| {
-            workload.get("mode").and_then(Value::as_str) == Some(keys::WORKLOAD_MODE_PIPELINE)
+            workload.get(keys::MODE_KEY).and_then(Value::as_str)
+                == Some(keys::WORKLOAD_MODE_PIPELINE)
         })
         .map(|(project, _)| project.clone())
         .collect()
@@ -194,7 +195,7 @@ fn build_workload_target(config: &Config, project: &str) -> Target {
 /// Returns the mode of one workload, defaulting to `pipeline`.
 fn get_workload_mode(config: &Config, project: &str) -> String {
     config.workloads[project]
-        .get("mode")
+        .get(keys::MODE_KEY)
         .and_then(Value::as_str)
         .unwrap_or(keys::WORKLOAD_MODE_PIPELINE)
         .to_string()
@@ -450,18 +451,10 @@ fn add_targets_for_changed_routes(
         .and_then(Value::as_array)
     {
         for route in routes {
-            if let Some(project) = route
-                .get(keys::COMPOSE_KEY)
-                .and_then(|compose| compose.get(keys::PROJECT_KEY))
-                .and_then(Value::as_str)
-            {
+            if let Some(project) = get_route_compose_project(route) {
                 add_changed_workload(selected, pipeline, project);
             }
-            if let Some(project) = route
-                .get(keys::WORKLOAD_KEY)
-                .and_then(|workload| workload.get(keys::PROJECT_KEY))
-                .and_then(Value::as_str)
-            {
+            if let Some(project) = get_route_workload_project(route) {
                 add_changed_workload(selected, pipeline, project);
             }
         }

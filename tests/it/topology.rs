@@ -1,6 +1,7 @@
 //! Target resolution through the public API.
 
 use otti_infra::config::load_config;
+use otti_infra::constant::{INGRESS_COMPONENTS, INGRESS_GROUP_ALL, WORKLOADS_DIRECTORY};
 use otti_infra::topology::{TargetSelection, resolve_targets};
 
 use crate::common;
@@ -27,12 +28,12 @@ fn resolves_all_ingress_components() {
     let (_directory, config_directory) = common::build_example_config(None);
     let config = load_config(&config_directory).expect("example config loads");
     let selection = TargetSelection {
-        ingress: Some("all".to_string()),
+        ingress: Some(INGRESS_GROUP_ALL.to_string()),
         ..TargetSelection::default()
     };
     let targets = resolve_targets(&config, &selection).expect("targets resolve");
     let names: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
-    assert_eq!(names, ["traefik", "caddy", "authelia"]);
+    assert_eq!(names, INGRESS_COMPONENTS.to_vec());
 }
 
 /// Rejects a selection naming a workload that does not exist.
@@ -175,7 +176,7 @@ fn resolves_absolute_changed_path_with_relative_root() {
     let canonical_root = relative_root.canonicalize().expect("fixture root");
     let absolute = canonical_root
         .join("config")
-        .join("workloads")
+        .join(WORKLOADS_DIRECTORY)
         .join("demo.yaml");
     let (_directory, config_directory) = common::build_example_config(None);
     let config = load_config(&config_directory).expect("example config loads");
