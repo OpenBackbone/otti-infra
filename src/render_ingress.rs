@@ -7,8 +7,9 @@ use crate::config::{Config, get_route_documents};
 use crate::constant as keys;
 use crate::error::{ConfigError, OutputError, RenderError, fail};
 use crate::render_emitters::{
-    RenderedOutputs, address_value, format_json_document, get_field_value, get_role_host,
-    get_role_host_id, get_string_field, route_target_url, route_upstream, yaml_document_text,
+    RenderedOutputs, address_value, build_templated_text, format_json_document, get_field_value,
+    get_role_host, get_role_host_id, get_string_field, route_target_url, route_upstream,
+    yaml_document_text,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -16,18 +17,24 @@ use std::collections::BTreeMap;
 /// Returns the Caddy directive that strips the gateway session cookie.
 pub fn cookie_filter(session_cookie: &str, indent: &str) -> String {
     let escaped = regex::escape(session_cookie);
-    format!(
-        "{}request_header Cookie \"(^|;[ \\t]*){}=[^;]*\" \"\"",
-        indent, escaped
+    build_templated_text(
+        keys::COOKIE_FILTER_FORMAT,
+        &[("{indent}", indent), ("{escaped}", &escaped)],
     )
 }
 
 /// Returns the Caddy `reverse_proxy` block lines for one upstream.
 pub fn proxy_block(upstream: &str, indent: &str) -> Vec<String> {
     vec![
-        format!("{}reverse_proxy {} {{", indent, upstream),
-        format!("{}    stream_close_delay 5m", indent),
-        format!("{}}}", indent),
+        build_templated_text(
+            keys::CADDY_PROXY_OPEN_FORMAT,
+            &[("{indent}", indent), ("{upstream}", upstream)],
+        ),
+        build_templated_text(
+            keys::CADDY_STREAM_CLOSE_DELAY_FORMAT,
+            &[("{indent}", indent)],
+        ),
+        build_templated_text(keys::CADDY_BLOCK_CLOSE_FORMAT, &[("{indent}", indent)]),
     ]
 }
 
@@ -38,11 +45,15 @@ pub fn caddy_site(config: &Config, route: &Value, upstream: &str) -> Vec<String>
     let wildcard = get_bool_field(&routes, keys::WILDCARD_CERT_KEY);
     let hostname = get_string_field(route, keys::HOSTNAME_KEY);
     let mut lines = vec![
-        format!("{} {{", hostname),
-        format!("    {}", keys::HSTS_HEADER),
+        build_templated_text(keys::CADDY_SITE_OPEN_FORMAT, &[("{hostname}", &hostname)]),
+        format!("{}{}", keys::YAML_SNIPPET_INDENT, keys::HSTS_HEADER),
     ];
     if wildcard {
-        lines.push(format!("    {}", keys::WILDCARD_TLS_LINE));
+        lines.push(format!(
+            "{}{}",
+            keys::YAML_SNIPPET_INDENT,
+            keys::WILDCARD_TLS_LINE
+        ));
     }
     append_caddy_site_body(&mut lines, config, route, upstream, &session_cookie);
     lines.push("}".to_string());
@@ -83,7 +94,7 @@ fn append_caddy_mfa_bypass_body(
 ) {
     let joined = paths.join(" ");
     lines.extend([
-        format!("    @mfa_bypass path {}", joined),
+        build_templated_text(keys::CADDY_MFA_BYPASS_FORMAT, &[("{paths}", &joined)]),
         "    handle @mfa_bypass {".to_string(),
         cookie_filter(session_cookie, "        "),
     ]);
@@ -102,14 +113,21 @@ fn append_caddy_mfa_bypass_body(
 
 /// Builds one Caddy zone block, with or without the wildcard TLS line.
 pub fn caddy_zone_block(zone: &str, wildcard: bool) -> Vec<String> {
-    let mut lines = vec![format!("{} {{", zone), format!("    {}", keys::HSTS_HEADER)];
+    let mut lines = vec![
+        build_templated_text(keys::CADDY_ZONE_OPEN_FORMAT, &[("{zone}", zone)]),
+        format!("{}{}", keys::YAML_SNIPPET_INDENT, keys::HSTS_HEADER),
+    ];
     if wildcard {
-        lines.push(format!("    {}", keys::WILDCARD_TLS_LINE));
+        lines.push(format!(
+            "{}{}",
+            keys::YAML_SNIPPET_INDENT,
+            keys::WILDCARD_TLS_LINE
+        ));
     }
     lines.extend([
         "    respond \"Not found\" 404".to_string(),
         "    log {".to_string(),
-        format!("        output file /var/log/caddy/{}.log", zone),
+        build_templated_text(keys::CADDY_ZONE_LOG_FORMAT, &[("{zone}", zone)]),
         "    }".to_string(),
         "}".to_string(),
     ]);
@@ -118,9 +136,16 @@ pub fn caddy_zone_block(zone: &str, wildcard: bool) -> Vec<String> {
 
 /// Builds the Caddy portal block for one zone.
 pub fn caddy_portal_block(zone: &str, wildcard: bool) -> Vec<String> {
-    let mut lines = vec![format!("login.{} {{", zone)];
+    let mut lines = vec![build_templated_text(
+        keys::CADDY_PORTAL_OPEN_FORMAT,
+        &[("{zone}", zone)],
+    )];
     if wildcard {
-        lines.push(format!("    {}", keys::WILDCARD_TLS_LINE));
+        lines.push(format!(
+            "{}{}",
+            keys::YAML_SNIPPET_INDENT,
+            keys::WILDCARD_TLS_LINE
+        ));
     }
     lines.extend([
         "    reverse_proxy 127.0.0.1:19091".to_string(),
@@ -194,7 +219,10 @@ pub fn render_traefik_edge(config: &Config) -> Result<String, ConfigError> {
                     "ipAllowList",
                     build_object(vec![(
                         "sourceRange",
-                        Value::Array(vec![Value::String(format!("{}/32", edge_ip))]),
+                        Value::Array(vec![Value::String(build_templated_text(
+                            keys::TRAEFIK_EDGE_SOURCE_RANGE_FORMAT,
+                            &[("{edge_ip}", &edge_ip)],
+                        ))]),
                     )]),
                 )]),
             )]),
@@ -209,10 +237,7 @@ pub fn render_traefik_dashboard(config: &Config) -> Result<Option<String>, Confi
         return Ok(None);
     };
     let host = get_string_field(&route, keys::HOSTNAME_KEY);
-    let rule = format!(
-        "Host(`{}`) && (Path(`/dashboard`) || PathPrefix(`/dashboard/`) || PathPrefix(`/api/`)) && (Method(`GET`) || Method(`HEAD`))",
-        host
-    );
+    let rule = build_templated_text(keys::TRAEFIK_DASHBOARD_RULE_FORMAT, &[("{host}", &host)]);
     let document = build_object(vec![(
         "http",
         build_object(vec![(
@@ -239,12 +264,13 @@ pub fn render_traefik_compose_override(config: &Config) -> Result<Option<String>
         return Ok(None);
     };
     let edge_host = get_role_host_id(config, keys::ROLE_INGRESS_EDGE);
-    let via = format!(
-        "svc:{}/{},svc:{}/{}",
-        edge_host,
-        keys::CADDY_NODE,
-        edge_host,
-        keys::AUTHELIA_NODE
+    let via = build_templated_text(
+        keys::TRAEFIK_VIA_FORMAT,
+        &[
+            ("{edge_host}", &edge_host),
+            ("{caddy}", keys::CADDY_NODE),
+            ("{authelia}", keys::AUTHELIA_NODE),
+        ],
     );
     let document = build_object(vec![(
         "services",
@@ -293,7 +319,13 @@ pub fn render_traefik_route(config: &Config, route: &Value) -> Result<String, Co
                 build_object(vec![(
                     &host,
                     build_object(vec![
-                        ("rule", Value::String(format!("Host(`{}`)", host))),
+                        (
+                            "rule",
+                            Value::String(build_templated_text(
+                                keys::TRAEFIK_HOST_RULE_FORMAT,
+                                &[("{host}", &host)],
+                            )),
+                        ),
                         (
                             "entryPoints",
                             Value::Array(vec![Value::String("ingress".to_string())]),
@@ -328,19 +360,28 @@ pub fn render_traefik_env(config: &Config) -> Result<String, ConfigError> {
     let edge_ip = edge_mesh_ip(config)?;
     let mut lines = vec![
         keys::RENDERED_COMMENT.to_string(),
-        format!("INGRESS_BIND_IP={}", routing_ip),
-        format!("INGRESS_EDGE_IP={}", edge_ip),
-        format!("INGRESS_EDGE_HOST={}", edge_host_id),
+        build_templated_text(
+            keys::INGRESS_BIND_IP_FORMAT,
+            &[("{routing_ip}", &routing_ip)],
+        ),
+        build_templated_text(keys::INGRESS_EDGE_IP_FORMAT, &[("{edge_ip}", &edge_ip)]),
+        build_templated_text(
+            keys::INGRESS_EDGE_HOST_FORMAT,
+            &[("{edge_host_id}", &edge_host_id)],
+        ),
     ];
     if let Some(management) = traefik_management_route(config) {
-        lines.push(format!(
-            "TRAEFIK_HOST={}",
-            get_string_field(&management, keys::HOSTNAME_KEY)
+        lines.push(build_templated_text(
+            keys::TRAEFIK_HOST_ENV_FORMAT,
+            &[("{host}", &get_string_field(&management, keys::HOSTNAME_KEY))],
         ));
     }
-    lines.push(format!(
-        "INGRESS_MANAGED_LABEL={}",
-        get_string_field(&routes, keys::TRAEFIK_LABEL_KEY)
+    lines.push(build_templated_text(
+        keys::INGRESS_MANAGED_LABEL_FORMAT,
+        &[(
+            "{label}",
+            &get_string_field(&routes, keys::TRAEFIK_LABEL_KEY),
+        )],
     ));
     Ok(join_yaml_lines(&lines))
 }
@@ -355,7 +396,10 @@ pub fn group_subjects(groups: &[String]) -> Vec<Vec<String>> {
 
 /// Names the group-scoped Authelia authorization policy for a client.
 pub fn oidc_authorization_policy_name(client: &Value) -> String {
-    format!("{}-groups", get_string_field(client, keys::ID_KEY))
+    build_templated_text(
+        keys::OIDC_POLICY_NAME_FORMAT,
+        &[("{client_id}", &get_string_field(client, keys::ID_KEY))],
+    )
 }
 
 /// Builds deny-by-default OIDC policies restricted to each client's groups.
@@ -415,9 +459,12 @@ pub fn build_oidc_client(
     route_by_name: &BTreeMap<String, Value>,
 ) -> Result<Value, ConfigError> {
     let route_name = get_string_field(client, keys::ROUTE_KEY);
-    let route = route_by_name
-        .get(route_name.as_str())
-        .ok_or_else(|| fail(format!("missing route `{}`", route_name)))?;
+    let route = route_by_name.get(route_name.as_str()).ok_or_else(|| {
+        fail(build_templated_text(
+            keys::MISSING_ROUTE_MESSAGE,
+            &[("{}", &route_name)],
+        ))
+    })?;
     let host = get_string_field(route, keys::HOSTNAME_KEY);
     let client_id = get_string_field(client, keys::ID_KEY);
     let require_pkce = get_bool_field(client, keys::REQUIRE_PKCE_KEY);
@@ -474,9 +521,9 @@ fn append_oidc_client_tail(
     let tail = [
         (
             "redirect_uris",
-            Value::Array(vec![Value::String(format!(
-                "https://{}{}",
-                host, redirect_path
+            Value::Array(vec![Value::String(build_templated_text(
+                keys::OIDC_REDIRECT_URI_FORMAT,
+                &[("{host}", host), ("{redirect_path}", &redirect_path)],
             ))]),
         ),
         (
@@ -635,7 +682,10 @@ fn build_authelia_session(routes: &Value, zone: &str) -> Value {
                 ("domain", Value::String(zone.to_string())),
                 (
                     "authelia_url",
-                    Value::String(format!("https://login.{}", zone)),
+                    Value::String(build_templated_text(
+                        keys::AUTHELIA_URL_FORMAT,
+                        &[("{zone}", zone)],
+                    )),
                 ),
                 ("same_site", Value::String("lax".to_string())),
                 ("expiration", Value::String("24h".to_string())),
@@ -684,7 +734,13 @@ fn build_authelia_rules(config: &Config) -> Value {
         let owner = get_string_field(&config.instance, keys::OWNER_KEY);
         rules.push(build_object(vec![
             ("domain", Value::String(host.clone())),
-            ("subject", Value::String(format!("user:{}", owner))),
+            (
+                "subject",
+                Value::String(build_templated_text(
+                    keys::USER_SUBJECT_FORMAT,
+                    &[("{owner}", &owner)],
+                )),
+            ),
             ("policy", Value::String(keys::POLICY_TWO_FACTOR.to_string())),
         ]));
         rules.push(build_object(vec![
@@ -697,7 +753,13 @@ fn build_authelia_rules(config: &Config) -> Value {
     }
     let zone = get_string_field(&config.instance, keys::ZONE_KEY);
     rules.push(build_object(vec![
-        ("domain", Value::String(format!("*.{}", zone))),
+        (
+            "domain",
+            Value::String(build_templated_text(
+                keys::ZONE_WILDCARD_FORMAT,
+                &[("{zone}", &zone)],
+            )),
+        ),
         (
             "subject",
             Value::String(format!(
@@ -928,15 +990,27 @@ fn build_compose_override_service_value(route: &Value, compose: &Value, label_ke
             (label_key, Value::String("true".to_string())),
             ("traefik.enable", Value::String("true".to_string())),
             (
-                &format!("traefik.http.routers.{}.rule", router),
-                Value::String(format!("Host(`{}`)", host)),
+                &build_templated_text(
+                    keys::TRAEFIK_ROUTER_RULE_LABEL_FORMAT,
+                    &[("{router}", &router)],
+                ),
+                Value::String(build_templated_text(
+                    keys::TRAEFIK_HOST_RULE_FORMAT,
+                    &[("{host}", &host)],
+                )),
             ),
             (
-                &format!("traefik.http.routers.{}.entrypoints", router),
+                &build_templated_text(
+                    keys::TRAEFIK_ROUTER_ENTRYPOINTS_LABEL_FORMAT,
+                    &[("{router}", &router)],
+                ),
                 Value::String("ingress".to_string()),
             ),
             (
-                &format!("traefik.http.services.{}.loadbalancer.server.port", router),
+                &build_templated_text(
+                    keys::TRAEFIK_SERVICE_PORT_LABEL_FORMAT,
+                    &[("{router}", &router)],
+                ),
                 Value::String(port.to_string()),
             ),
         ]),
@@ -950,9 +1024,9 @@ pub fn add_ingress_output(
     text: &str,
 ) -> Result<(), OutputError> {
     if outputs.contains_key(relative_path) {
-        return Err(OutputError::new(format!(
-            "duplicate output path `{}` produced by ingress emitters",
-            relative_path
+        return Err(OutputError::new(build_templated_text(
+            keys::DUPLICATE_INGRESS_OUTPUT_MESSAGE,
+            &[("{}", relative_path)],
         )));
     }
     outputs.insert(relative_path.to_string(), text.to_string());
@@ -1009,7 +1083,13 @@ fn append_route_ingress_outputs(
 ) -> Result<(), RenderError> {
     for route in fixed_traefik_routes(config) {
         let name = get_string_field(&route, keys::NAME_KEY);
-        let relative_path = format!("{}{}.yaml", keys::OUTPUT_TRAEFIK_ROUTE_PREFIX, name);
+        let relative_path = build_templated_text(
+            keys::TRAEFIK_ROUTE_PATH_FORMAT,
+            &[
+                ("{prefix}", keys::OUTPUT_TRAEFIK_ROUTE_PREFIX),
+                ("{name}", &name),
+            ],
+        );
         let text = render_traefik_route(config, &route)?;
         add_ingress_output(outputs, &relative_path, &text)?;
     }
@@ -1024,7 +1104,13 @@ fn append_compose_ingress_outputs(
     for project in compose_projects(config) {
         let document = build_compose_override(config, &project)?;
         let text = format_json_document(&document);
-        let relative_path = format!("{}{}.json", keys::OUTPUT_COMPOSE_OVERRIDE_PREFIX, project);
+        let relative_path = build_templated_text(
+            keys::COMPOSE_OVERRIDE_PATH_FORMAT,
+            &[
+                ("{prefix}", keys::OUTPUT_COMPOSE_OVERRIDE_PREFIX),
+                ("{project}", &project),
+            ],
+        );
         add_ingress_output(outputs, &relative_path, &text)?;
     }
     Ok(())

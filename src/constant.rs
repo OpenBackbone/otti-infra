@@ -653,6 +653,70 @@ pub const OIDC_JWK_USE_FIELD_KEY: &str = "use";
 pub const OIDC_JWK_USE: &str = "sig";
 /// The `key` field key of one OIDC JWKS entry.
 pub const OIDC_JWK_MATERIAL_FIELD_KEY: &str = "key";
+/// Template of the Caddy session-cookie filter line (`{indent}`, `{escaped}`).
+pub const COOKIE_FILTER_FORMAT: &str =
+    "{indent}request_header Cookie \"(^|;[ \\t]*){escaped}=[^;]*\" \"\"";
+/// Template opening a Caddy reverse-proxy block (`{indent}`, `{upstream}`).
+pub const CADDY_PROXY_OPEN_FORMAT: &str = "{indent}reverse_proxy {upstream} {";
+/// Template of the Caddy stream-close-delay line (`{indent}`).
+pub const CADDY_STREAM_CLOSE_DELAY_FORMAT: &str = "{indent}    stream_close_delay 5m";
+/// Template closing one indented Caddy block (`{indent}`).
+pub const CADDY_BLOCK_CLOSE_FORMAT: &str = "{indent}}";
+/// Template opening one Caddy site block (`{hostname}`).
+pub const CADDY_SITE_OPEN_FORMAT: &str = "{hostname} {";
+/// Template of the Caddy MFA-bypass path matcher (`{paths}`).
+pub const CADDY_MFA_BYPASS_FORMAT: &str = "    @mfa_bypass path {paths}";
+/// Template opening a Caddy zone block (`{zone}`).
+pub const CADDY_ZONE_OPEN_FORMAT: &str = "{zone} {";
+/// Template of the Caddy zone access-log line (`{zone}`).
+pub const CADDY_ZONE_LOG_FORMAT: &str = "        output file /var/log/caddy/{zone}.log";
+/// Template opening the Caddy portal block (`{zone}`).
+pub const CADDY_PORTAL_OPEN_FORMAT: &str = "login.{zone} {";
+/// Template of the Traefik edge source-range entry (`{edge_ip}`).
+pub const TRAEFIK_EDGE_SOURCE_RANGE_FORMAT: &str = "{edge_ip}/32";
+/// Template of the Traefik dashboard router rule (`{host}`).
+pub const TRAEFIK_DASHBOARD_RULE_FORMAT: &str = "Host(`{host}`) && (Path(`/dashboard`) || PathPrefix(`/dashboard/`) || PathPrefix(`/api/`)) && (Method(`GET`) || Method(`HEAD`))";
+/// Template of the Traefik management route `via` chain (`{edge_host}`, `{caddy}`, `{authelia}`).
+pub const TRAEFIK_VIA_FORMAT: &str = "svc:{edge_host}/{caddy},svc:{edge_host}/{authelia}";
+/// Template of a Traefik host router rule (`{host}`).
+pub const TRAEFIK_HOST_RULE_FORMAT: &str = "Host(`{host}`)";
+/// Template of the Traefik env ingress bind line (`{routing_ip}`).
+pub const INGRESS_BIND_IP_FORMAT: &str = "INGRESS_BIND_IP={routing_ip}";
+/// Template of the Traefik env ingress edge line (`{edge_ip}`).
+pub const INGRESS_EDGE_IP_FORMAT: &str = "INGRESS_EDGE_IP={edge_ip}";
+/// Template of the Traefik env ingress edge host line (`{edge_host_id}`).
+pub const INGRESS_EDGE_HOST_FORMAT: &str = "INGRESS_EDGE_HOST={edge_host_id}";
+/// Template of the Traefik env management host line (`{host}`).
+pub const TRAEFIK_HOST_ENV_FORMAT: &str = "TRAEFIK_HOST={host}";
+/// Template of the Traefik env managed-label line (`{label}`).
+pub const INGRESS_MANAGED_LABEL_FORMAT: &str = "INGRESS_MANAGED_LABEL={label}";
+/// Template naming one client's group-scoped OIDC authorization policy (`{client_id}`).
+pub const OIDC_POLICY_NAME_FORMAT: &str = "{client_id}-groups";
+/// Message rejecting an OIDC client that names an unknown route.
+pub const MISSING_ROUTE_MESSAGE: &str = "missing route `{}`";
+/// Template of one OIDC client redirect URI (`{host}`, `{redirect_path}`).
+pub const OIDC_REDIRECT_URI_FORMAT: &str = "https://{host}{redirect_path}";
+/// Template of the Authelia portal URL (`{zone}`).
+pub const AUTHELIA_URL_FORMAT: &str = "https://login.{zone}";
+/// Template of the owner user subject criterion (`{owner}`).
+pub const USER_SUBJECT_FORMAT: &str = "user:{owner}";
+/// Template of the zone wildcard access-rule domain (`{zone}`).
+pub const ZONE_WILDCARD_FORMAT: &str = "*.{zone}";
+/// Template of a route's Traefik router rule label (`{router}`).
+pub const TRAEFIK_ROUTER_RULE_LABEL_FORMAT: &str = "traefik.http.routers.{router}.rule";
+/// Template of a route's Traefik router entrypoints label (`{router}`).
+pub const TRAEFIK_ROUTER_ENTRYPOINTS_LABEL_FORMAT: &str =
+    "traefik.http.routers.{router}.entrypoints";
+/// Template of a service's Traefik port label (`{router}`).
+pub const TRAEFIK_SERVICE_PORT_LABEL_FORMAT: &str =
+    "traefik.http.services.{router}.loadbalancer.server.port";
+/// Message rejecting a duplicate ingress output path.
+pub const DUPLICATE_INGRESS_OUTPUT_MESSAGE: &str =
+    "duplicate output path `{}` produced by ingress emitters";
+/// Template of one fixed Traefik route output path (`{prefix}`, `{name}`).
+pub const TRAEFIK_ROUTE_PATH_FORMAT: &str = "{prefix}{name}.yaml";
+/// Template of one Compose override output path (`{prefix}`, `{project}`).
+pub const COMPOSE_OVERRIDE_PATH_FORMAT: &str = "{prefix}{project}.json";
 /// Note of the fixed Traefik management route.
 pub const TRAEFIK_ROUTE_NOTE: &str = "browser-mfa route to the fixed Traefik management listener";
 /// Python-style Alloy target format (`{host}`).
