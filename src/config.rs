@@ -1033,6 +1033,18 @@ fn get_optional_bool_field(object: &Map<String, Value>, key: &str) -> bool {
     object.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// Inserts one optional field as a boolean, false when absent.
+fn insert_optional_bool_field(
+    normalized: &mut Map<String, Value>,
+    object: &Map<String, Value>,
+    key: &str,
+) {
+    normalized.insert(
+        key.to_string(),
+        Value::Bool(get_optional_bool_field(object, key)),
+    );
+}
+
 /// Returns one field as a list, empty when absent.
 fn get_optional_array_field<'a>(object: &'a Map<String, Value>, key: &str) -> &'a [Value] {
     object
@@ -2887,10 +2899,7 @@ fn build_routes_document(
 ) -> Result<Value, ConfigError> {
     let mut normalized = Map::new();
     normalized.insert(keys::PORTAL_KEY.to_string(), Value::Bool(portal));
-    normalized.insert(
-        keys::METRICS_KEY.to_string(),
-        Value::Bool(get_optional_bool_field(document_object, keys::METRICS_KEY)),
-    );
+    insert_optional_bool_field(&mut normalized, document_object, keys::METRICS_KEY);
     normalized.insert(
         keys::SESSION_COOKIE_KEY.to_string(),
         get_field(
@@ -2909,13 +2918,7 @@ fn build_routes_document(
         )?
         .clone(),
     );
-    normalized.insert(
-        keys::WILDCARD_CERT_KEY.to_string(),
-        Value::Bool(get_optional_bool_field(
-            document_object,
-            keys::WILDCARD_CERT_KEY,
-        )),
-    );
+    insert_optional_bool_field(&mut normalized, document_object, keys::WILDCARD_CERT_KEY);
     let mut reserved: Vec<String> = reserved_labels.into_iter().collect();
     reserved.sort();
     normalized.insert(
