@@ -398,3 +398,77 @@ fn rejects_invalid_utf8_hosts_file() {
         )
     );
 }
+
+/// Rejects a quoted-`true` workload reason without rewriting its repr.
+#[test]
+fn rejects_quoted_true_workload_reason() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_REASON_QUOTED_TRUE_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("quoted true reason is rejected");
+    let workload_path = config_directory
+        .join(WORKLOADS_DIRECTORY)
+        .join(common::constant::WORKER_AGENT_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{path}: $.reason: ['a true b'] is not of type 'string'\n{path}: $.reason: ['a true b'] is not of type 'string', 'null'",
+            path = workload_path.display()
+        )
+    );
+}
+
+/// Reports a duplicate host `id` key after a sequence marker like PyYAML.
+#[test]
+fn rejects_duplicate_host_id_key() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::DUPLICATE_HOST_ID_KEY_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("duplicate host id key is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: mapping\n  in \"<unicode string>\", line 4, column 5:\n      - id: edge-01\n        ^\nduplicate key 'id'\n  in \"<unicode string>\", line 5, column 5:\n        id: edge-again\n        ^",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports an input ending inside a UTF-8 sequence like Python.
+#[test]
+fn rejects_incomplete_utf8_hosts_file() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_UTF8_INCOMPLETE_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("incomplete UTF-8 is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: 'utf-8' codec can't decode byte 0xc2 in position 10: unexpected end of data",
+            hosts_path.display()
+        )
+    );
+}
+
+/// Reports a broken UTF-8 sequence with Python's plural byte range.
+#[test]
+fn rejects_broken_utf8_sequence() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(common::constant::INVALID_UTF8_CONTINUATION_VARIANT));
+    let error = load_config(&config_directory)
+        .err()
+        .expect("broken UTF-8 sequence is rejected");
+    let hosts_path = config_directory.join(HOSTS_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: 'utf-8' codec can't decode bytes in position 10-11: invalid continuation byte",
+            hosts_path.display()
+        )
+    );
+}

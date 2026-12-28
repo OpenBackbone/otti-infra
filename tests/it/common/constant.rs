@@ -66,3 +66,11 @@ pub const INVALID_UTF8_VARIANT: &str = "invalid-utf8";
 pub const BAD_WORKLOAD_FILE: &str = "bad.yaml";
 /// File name of the example config's `worker-agent` workload document.
 pub const WORKER_AGENT_FILE: &str = "worker-agent.yaml";
+/// Variant setting the worker-agent reason to a quoted-`true` array.
+pub const INVALID_REASON_QUOTED_TRUE_VARIANT: &str = "invalid-reason-quoted-true";
+/// Variant duplicating the first host `id` key after its sequence marker.
+pub const DUPLICATE_HOST_ID_KEY_VARIANT: &str = "duplicate-host-id-key";
+/// Variant ending the hosts document inside a two-byte UTF-8 sequence.
+pub const INVALID_UTF8_INCOMPLETE_VARIANT: &str = "invalid-utf8-incomplete";
+/// Variant breaking a three-byte UTF-8 sequence with an ASCII byte.
+pub const INVALID_UTF8_CONTINUATION_VARIANT: &str = "invalid-utf8-continuation";

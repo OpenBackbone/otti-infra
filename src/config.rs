@@ -428,7 +428,11 @@ fn get_escaped_text(characters: &[char], backslash: usize) -> (String, usize) {
 /// final form; scanning inside them would corrupt quoted contents.
 fn copy_single_quoted_span(characters: &[char], start: usize) -> (String, usize) {
     let mut span = String::new();
-    let mut index = start;
+    match characters.get(start) {
+        Some(opening) => span.push(*opening),
+        None => return (span, start),
+    }
+    let mut index = start + 1;
     while index < characters.len() {
         match characters[index] {
             '\\' => {
@@ -912,7 +916,7 @@ fn find_duplicate_key_line(
     tokens: &[String],
     mapping_mark: (usize, usize),
 ) -> Option<(usize, usize)> {
-    let indent = mapping_mark.1.saturating_sub(1);
+    let indent = get_mapping_indent(lines, tokens, mapping_mark);
     let mut occurrences = 0;
     for (index, line) in lines
         .iter()
@@ -932,6 +936,29 @@ fn find_duplicate_key_line(
     None
 }
 
+/// Returns the indent of one mapping, past any `- ` sequence marker.
+fn get_mapping_indent(lines: &[&str], tokens: &[String], mapping_mark: (usize, usize)) -> usize {
+    let first_line = lines.get(mapping_mark.0.saturating_sub(1));
+    match first_line.and_then(|line| get_sequence_key_offset(line, tokens)) {
+        Some(offset) => offset,
+        None => mapping_mark.1.saturating_sub(1),
+    }
+}
+
+/// Returns the key offset of a `- ` sequence item line, when present.
+fn get_sequence_key_offset(line: &str, tokens: &[String]) -> Option<usize> {
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    let content = line[spaces..].strip_prefix("- ")?;
+    let offset = spaces + 2;
+    match tokens
+        .iter()
+        .any(|token| is_key_token_at(content, 0, token))
+    {
+        true => Some(offset),
+        false => None,
+    }
+}
+
 /// Returns true when a non-empty line leaves the mapping indent.
 fn is_dedented_line(line: &str, indent: usize) -> bool {
     match line.trim().is_empty() {
@@ -941,12 +968,20 @@ fn is_dedented_line(line: &str, indent: usize) -> bool {
 }
 
 /// Returns the 1-based column of a key token at one indent, if present.
+///
+/// A leading `- ` sequence marker counts toward the key offset, so the
+/// first key of a sequence item mapping is found at its written column.
 fn get_indented_key_column(line: &str, tokens: &[String], indent: usize) -> Option<usize> {
-    let trimmed = line.trim_start_matches(' ');
-    match line.len() - trimmed.len() == indent
+    let spaces = line.len() - line.trim_start_matches(' ').len();
+    let after_spaces = &line[spaces..];
+    let (content, content_offset) = match after_spaces.strip_prefix("- ") {
+        Some(rest) => (rest, spaces + 2),
+        None => (after_spaces, spaces),
+    };
+    match content_offset == indent
         && tokens
             .iter()
-            .any(|token| is_key_token_at(trimmed, 0, token))
+            .any(|token| is_key_token_at(content, 0, token))
     {
         true => Some(indent + 1),
         false => None,
@@ -978,27 +1013,44 @@ fn read_document_text(path: &Path) -> Result<String, ConfigError> {
 }
 
 /// Formats one UTF-8 decoding error the way Python's `UnicodeDecodeError` does.
+///
+/// Python uses the singular form when exactly one byte is affected and
+/// the plural range form otherwise, counting an incomplete trailing
+/// sequence up to the end of the input.
 fn format_utf8_error(path: &Path, error: &std::string::FromUtf8Error) -> String {
     let bytes = error.as_bytes();
     let utf8_error = error.utf8_error();
     let position = utf8_error.valid_up_to();
-    match utf8_error.error_len() {
-        Some(_) => format!(
+    let span_len = match utf8_error.error_len() {
+        Some(length) => length,
+        None => bytes.len() - position,
+    };
+    let reason = get_utf8_decode_reason(&utf8_error, bytes[position]);
+    match span_len {
+        1 => format!(
             "{}: {} byte 0x{:02x} in position {}: {}",
             path.display(),
             keys::UTF8_CODEC_LABEL,
             bytes[position],
             position,
-            get_utf8_error_reason(bytes[position])
+            reason
         ),
-        None => format!(
+        _ => format!(
             "{}: {} bytes in position {}-{}: {}",
             path.display(),
             keys::UTF8_CODEC_LABEL,
             position,
-            bytes.len() - 1,
-            keys::UNEXPECTED_END_OF_DATA_REASON
+            position + span_len - 1,
+            reason
         ),
+    }
+}
+
+/// Returns Python's decode reason for one UTF-8 error.
+fn get_utf8_decode_reason(error: &std::str::Utf8Error, byte: u8) -> &'static str {
+    match error.error_len() {
+        None => keys::UNEXPECTED_END_OF_DATA_REASON,
+        Some(_) => get_utf8_error_reason(byte),
     }
 }
 
