@@ -438,15 +438,19 @@ pub fn format_yaml_scalar(value: &str) -> String {
 /// PyYAML resolves YAML 1.1 scalars, so words like `on` and numbers like
 /// `1:30` must be quoted even though serde_yaml reads them as strings.
 fn parses_back_to_same_string(value: &str) -> bool {
-    !yaml_11_resolves_non_string(value) && !is_yaml_document_token(value)
+    !yaml_11_resolves_non_string(value) && !is_yaml_structural_token(value)
 }
 
-/// Returns whether a scalar is a bare YAML structural token.
+/// Returns whether a scalar only parses as YAML structure, not a string.
 ///
-/// PyYAML loads `-`, `?` and `:` as structure, and `---`/`...` as document
-/// markers, so the Python engine quotes them instead of leaving them plain.
-fn is_yaml_document_token(value: &str) -> bool {
-    matches!(value, "-" | "?" | ":" | "---" | "...")
+/// PyYAML loads `-` and `?` as structure and `---`/`...` as document
+/// markers, rejects leading `@`, `%` and `&`, and reads a trailing `:` as
+/// a mapping, so the Python engine quotes all of these instead of leaving
+/// them plain.
+fn is_yaml_structural_token(value: &str) -> bool {
+    matches!(value, "-" | "?" | "---" | "...")
+        || matches!(value.chars().next(), Some('@' | '%' | '&'))
+        || value.ends_with(':')
 }
 
 /// Returns the compiled plain YAML scalar pattern.

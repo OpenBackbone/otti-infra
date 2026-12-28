@@ -158,6 +158,13 @@ fn formats_yaml_scalars_like_python() {
         ("...", "\"...\""),
         ("..", ".."),
         ("-foo", "-foo"),
+        ("@foo", "\"@foo\""),
+        ("%foo", "\"%foo\""),
+        ("&foo", "\"&foo\""),
+        ("foo:", "\"foo:\""),
+        ("a@b", "a@b"),
+        ("a&b", "a&b"),
+        ("a:b", "a:b"),
     ];
     for (value, expected) in cases {
         assert_eq!(
