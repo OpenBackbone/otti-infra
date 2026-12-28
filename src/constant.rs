@@ -613,6 +613,46 @@ pub const OIDC_JWK_PLACEHOLDER: &str = "OIDC_JWK_PLACEHOLDER";
 pub const SMTP_PASSWORD_PLACEHOLDER: &str = "SMTP_PASSWORD_PLACEHOLDER";
 /// Claim names requested from every Authelia OIDC client.
 pub const OIDC_CLAIM_NAMES: [&str; 4] = ["email", "name", "groups", "preferred_username"];
+/// Scopes requested from every Authelia OIDC client.
+pub const OIDC_SCOPES: [&str; 4] = ["openid", "profile", "email", "groups"];
+/// The `lifespans` key of the Authelia OIDC provider document.
+pub const OIDC_LIFESPANS_KEY: &str = "lifespans";
+/// The `access_token` lifespan key of the OIDC provider document.
+pub const OIDC_LIFESPAN_ACCESS_TOKEN_KEY: &str = "access_token";
+/// The `authorize_code` lifespan key of the OIDC provider document.
+pub const OIDC_LIFESPAN_AUTHORIZE_CODE_KEY: &str = "authorize_code";
+/// The `id_token` lifespan key of the OIDC provider document.
+pub const OIDC_LIFESPAN_ID_TOKEN_KEY: &str = "id_token";
+/// The `refresh_token` lifespan key of the OIDC provider document.
+pub const OIDC_LIFESPAN_REFRESH_TOKEN_KEY: &str = "refresh_token";
+/// Lifespan of access and ID tokens in the OIDC provider document.
+pub const OIDC_TOKEN_LIFESPAN: &str = "1h";
+/// Lifespan of authorization codes in the OIDC provider document.
+pub const OIDC_AUTHORIZE_CODE_LIFESPAN: &str = "1m";
+/// Lifespan of refresh tokens in the OIDC provider document.
+pub const OIDC_REFRESH_TOKEN_LIFESPAN: &str = "90m";
+/// The `enable_client_debug_messages` key of the OIDC provider document.
+pub const OIDC_DEBUG_MESSAGES_KEY: &str = "enable_client_debug_messages";
+/// The `enforce_pkce` key of the OIDC provider document.
+pub const OIDC_ENFORCE_PKCE_KEY: &str = "enforce_pkce";
+/// PKCE enforcement mode of the OIDC provider document.
+pub const OIDC_ENFORCE_PKCE_MODE: &str = "public_clients_only";
+/// The `jwks` key of the OIDC provider document.
+pub const OIDC_JWKS_KEY: &str = "jwks";
+/// The `key_id` field key of one OIDC JWKS entry.
+pub const OIDC_JWK_KEY_ID_FIELD_KEY: &str = "key_id";
+/// Key ID of the OIDC JWKS entry.
+pub const OIDC_JWK_KEY_ID: &str = "homelab";
+/// The `algorithm` field key of one OIDC JWKS entry.
+pub const OIDC_JWK_ALGORITHM_FIELD_KEY: &str = "algorithm";
+/// Signing algorithm of the OIDC JWKS entry.
+pub const OIDC_JWK_ALGORITHM: &str = "RS256";
+/// The `use` field key of one OIDC JWKS entry.
+pub const OIDC_JWK_USE_FIELD_KEY: &str = "use";
+/// Intended use of the OIDC JWKS entry.
+pub const OIDC_JWK_USE: &str = "sig";
+/// The `key` field key of one OIDC JWKS entry.
+pub const OIDC_JWK_MATERIAL_FIELD_KEY: &str = "key";
 /// Note of the fixed Traefik management route.
 pub const TRAEFIK_ROUTE_NOTE: &str = "browser-mfa route to the fixed Traefik management listener";
 /// Python-style Alloy target format (`{host}`).

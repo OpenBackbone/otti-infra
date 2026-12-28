@@ -5,7 +5,7 @@
 
 use crate::config::{Config, get_route_documents};
 use crate::constant as keys;
-use crate::error::{ConfigError, OutputError, RenderError};
+use crate::error::{ConfigError, OutputError, RenderError, fail};
 use crate::render_emitters::{
     RenderedOutputs, address_value, format_json_document, get_field_value, get_role_host,
     get_role_host_id, get_string_field, route_target_url, route_upstream, yaml_document_text,
@@ -16,15 +16,18 @@ use std::collections::BTreeMap;
 /// Returns the Caddy directive that strips the gateway session cookie.
 pub fn cookie_filter(session_cookie: &str, indent: &str) -> String {
     let escaped = regex::escape(session_cookie);
-    format!("{indent}request_header Cookie \"(^|;[ \\t]*){escaped}=[^;]*\" \"\"")
+    format!(
+        "{}request_header Cookie \"(^|;[ \\t]*){}=[^;]*\" \"\"",
+        indent, escaped
+    )
 }
 
 /// Returns the Caddy `reverse_proxy` block lines for one upstream.
 pub fn proxy_block(upstream: &str, indent: &str) -> Vec<String> {
     vec![
-        format!("{indent}reverse_proxy {upstream} {{"),
-        format!("{indent}    stream_close_delay 5m"),
-        format!("{indent}}}"),
+        format!("{}reverse_proxy {} {{", indent, upstream),
+        format!("{}    stream_close_delay 5m", indent),
+        format!("{}}}", indent),
     ]
 }
 
@@ -35,7 +38,7 @@ pub fn caddy_site(config: &Config, route: &Value, upstream: &str) -> Vec<String>
     let wildcard = get_bool_field(&routes, keys::WILDCARD_CERT_KEY);
     let hostname = get_string_field(route, keys::HOSTNAME_KEY);
     let mut lines = vec![
-        format!("{hostname} {{"),
+        format!("{} {{", hostname),
         format!("    {}", keys::HSTS_HEADER),
     ];
     if wildcard {
@@ -80,7 +83,7 @@ fn append_caddy_mfa_bypass_body(
 ) {
     let joined = paths.join(" ");
     lines.extend([
-        format!("    @mfa_bypass path {joined}"),
+        format!("    @mfa_bypass path {}", joined),
         "    handle @mfa_bypass {".to_string(),
         cookie_filter(session_cookie, "        "),
     ]);
@@ -99,14 +102,14 @@ fn append_caddy_mfa_bypass_body(
 
 /// Builds one Caddy zone block, with or without the wildcard TLS line.
 pub fn caddy_zone_block(zone: &str, wildcard: bool) -> Vec<String> {
-    let mut lines = vec![format!("{zone} {{"), format!("    {}", keys::HSTS_HEADER)];
+    let mut lines = vec![format!("{} {{", zone), format!("    {}", keys::HSTS_HEADER)];
     if wildcard {
         lines.push(format!("    {}", keys::WILDCARD_TLS_LINE));
     }
     lines.extend([
         "    respond \"Not found\" 404".to_string(),
         "    log {".to_string(),
-        format!("        output file /var/log/caddy/{zone}.log"),
+        format!("        output file /var/log/caddy/{}.log", zone),
         "    }".to_string(),
         "}".to_string(),
     ]);
@@ -115,7 +118,7 @@ pub fn caddy_zone_block(zone: &str, wildcard: bool) -> Vec<String> {
 
 /// Builds the Caddy portal block for one zone.
 pub fn caddy_portal_block(zone: &str, wildcard: bool) -> Vec<String> {
-    let mut lines = vec![format!("login.{zone} {{")];
+    let mut lines = vec![format!("login.{} {{", zone)];
     if wildcard {
         lines.push(format!("    {}", keys::WILDCARD_TLS_LINE));
     }
@@ -191,7 +194,7 @@ pub fn render_traefik_edge(config: &Config) -> Result<String, ConfigError> {
                     "ipAllowList",
                     build_object(vec![(
                         "sourceRange",
-                        Value::Array(vec![Value::String(format!("{edge_ip}/32"))]),
+                        Value::Array(vec![Value::String(format!("{}/32", edge_ip))]),
                     )]),
                 )]),
             )]),
@@ -207,7 +210,8 @@ pub fn render_traefik_dashboard(config: &Config) -> Result<Option<String>, Confi
     };
     let host = get_string_field(&route, keys::HOSTNAME_KEY);
     let rule = format!(
-        "Host(`{host}`) && (Path(`/dashboard`) || PathPrefix(`/dashboard/`) || PathPrefix(`/api/`)) && (Method(`GET`) || Method(`HEAD`))"
+        "Host(`{}`) && (Path(`/dashboard`) || PathPrefix(`/dashboard/`) || PathPrefix(`/api/`)) && (Method(`GET`) || Method(`HEAD`))",
+        host
     );
     let document = build_object(vec![(
         "http",
@@ -236,8 +240,10 @@ pub fn render_traefik_compose_override(config: &Config) -> Result<Option<String>
     };
     let edge_host = get_role_host_id(config, keys::ROLE_INGRESS_EDGE);
     let via = format!(
-        "svc:{edge_host}/{},svc:{edge_host}/{}",
+        "svc:{}/{},svc:{}/{}",
+        edge_host,
         keys::CADDY_NODE,
+        edge_host,
         keys::AUTHELIA_NODE
     );
     let document = build_object(vec![(
@@ -287,7 +293,7 @@ pub fn render_traefik_route(config: &Config, route: &Value) -> Result<String, Co
                 build_object(vec![(
                     &host,
                     build_object(vec![
-                        ("rule", Value::String(format!("Host(`{host}`)"))),
+                        ("rule", Value::String(format!("Host(`{}`)", host))),
                         (
                             "entryPoints",
                             Value::Array(vec![Value::String("ingress".to_string())]),
@@ -322,9 +328,9 @@ pub fn render_traefik_env(config: &Config) -> Result<String, ConfigError> {
     let edge_ip = edge_mesh_ip(config)?;
     let mut lines = vec![
         keys::RENDERED_COMMENT.to_string(),
-        format!("INGRESS_BIND_IP={routing_ip}"),
-        format!("INGRESS_EDGE_IP={edge_ip}"),
-        format!("INGRESS_EDGE_HOST={edge_host_id}"),
+        format!("INGRESS_BIND_IP={}", routing_ip),
+        format!("INGRESS_EDGE_IP={}", edge_ip),
+        format!("INGRESS_EDGE_HOST={}", edge_host_id),
     ];
     if let Some(management) = traefik_management_route(config) {
         lines.push(format!(
@@ -343,7 +349,7 @@ pub fn render_traefik_env(config: &Config) -> Result<String, ConfigError> {
 pub fn group_subjects(groups: &[String]) -> Vec<Vec<String>> {
     groups
         .iter()
-        .map(|group| vec![format!("{}{group}", keys::GROUP_SUBJECT_PREFIX)])
+        .map(|group| vec![format!("{}{}", keys::GROUP_SUBJECT_PREFIX, group)])
         .collect()
 }
 
@@ -409,7 +415,9 @@ pub fn build_oidc_client(
     route_by_name: &BTreeMap<String, Value>,
 ) -> Result<Value, ConfigError> {
     let route_name = get_string_field(client, keys::ROUTE_KEY);
-    let route = &route_by_name[route_name.as_str()];
+    let route = route_by_name
+        .get(route_name.as_str())
+        .ok_or_else(|| fail(format!("missing route `{}`", route_name)))?;
     let host = get_string_field(route, keys::HOSTNAME_KEY);
     let client_id = get_string_field(client, keys::ID_KEY);
     let require_pkce = get_bool_field(client, keys::REQUIRE_PKCE_KEY);
@@ -440,9 +448,12 @@ fn build_oidc_client_head(
     entry.insert("public".to_string(), Value::Bool(false));
     entry.insert(
         "authorization_policy".to_string(),
-        Value::String(format!("{client_id}-groups")),
+        Value::String(oidc_authorization_policy_name(client)),
     );
-    entry.insert("require_pkce".to_string(), Value::Bool(require_pkce));
+    entry.insert(
+        keys::REQUIRE_PKCE_KEY.to_string(),
+        Value::Bool(require_pkce),
+    );
     if require_pkce {
         entry.insert(
             "pkce_challenge_method".to_string(),
@@ -464,13 +475,14 @@ fn append_oidc_client_tail(
         (
             "redirect_uris",
             Value::Array(vec![Value::String(format!(
-                "https://{host}{redirect_path}"
+                "https://{}{}",
+                host, redirect_path
             ))]),
         ),
         (
             "scopes",
             Value::Array(
-                ["openid", "profile", "email", "groups"]
+                keys::OIDC_SCOPES
                     .iter()
                     .map(|scope| Value::String(scope.to_string()))
                     .collect(),
@@ -623,7 +635,7 @@ fn build_authelia_session(routes: &Value, zone: &str) -> Value {
                 ("domain", Value::String(zone.to_string())),
                 (
                     "authelia_url",
-                    Value::String(format!("https://login.{zone}")),
+                    Value::String(format!("https://login.{}", zone)),
                 ),
                 ("same_site", Value::String("lax".to_string())),
                 ("expiration", Value::String("24h".to_string())),
@@ -672,7 +684,7 @@ fn build_authelia_rules(config: &Config) -> Value {
         let owner = get_string_field(&config.instance, keys::OWNER_KEY);
         rules.push(build_object(vec![
             ("domain", Value::String(host.clone())),
-            ("subject", Value::String(format!("user:{owner}"))),
+            ("subject", Value::String(format!("user:{}", owner))),
             ("policy", Value::String(keys::POLICY_TWO_FACTOR.to_string())),
         ]));
         rules.push(build_object(vec![
@@ -685,7 +697,7 @@ fn build_authelia_rules(config: &Config) -> Value {
     }
     let zone = get_string_field(&config.instance, keys::ZONE_KEY);
     rules.push(build_object(vec![
-        ("domain", Value::String(format!("*.{zone}"))),
+        ("domain", Value::String(format!("*.{}", zone))),
         (
             "subject",
             Value::String(format!(
@@ -764,29 +776,13 @@ fn build_oidc_provider_document(
         .map(|client| build_oidc_client(client, route_by_name))
         .collect::<Result<Vec<Value>, ConfigError>>()?;
     Ok(build_object(vec![
+        (keys::OIDC_LIFESPANS_KEY, build_oidc_lifespans()),
+        (keys::OIDC_DEBUG_MESSAGES_KEY, Value::Bool(false)),
         (
-            "lifespans",
-            build_object(vec![
-                ("access_token", Value::String("1h".to_string())),
-                ("authorize_code", Value::String("1m".to_string())),
-                ("id_token", Value::String("1h".to_string())),
-                ("refresh_token", Value::String("90m".to_string())),
-            ]),
+            keys::OIDC_ENFORCE_PKCE_KEY,
+            Value::String(keys::OIDC_ENFORCE_PKCE_MODE.to_string()),
         ),
-        ("enable_client_debug_messages", Value::Bool(false)),
-        (
-            "enforce_pkce",
-            Value::String("public_clients_only".to_string()),
-        ),
-        (
-            "jwks",
-            Value::Array(vec![build_object(vec![
-                ("key_id", Value::String("homelab".to_string())),
-                ("algorithm", Value::String("RS256".to_string())),
-                ("use", Value::String("sig".to_string())),
-                ("key", Value::String(keys::OIDC_JWK_PLACEHOLDER.to_string())),
-            ])]),
-        ),
+        (keys::OIDC_JWKS_KEY, build_oidc_jwks()),
         (
             "authorization_policies",
             build_oidc_authorization_policies(clients),
@@ -794,6 +790,50 @@ fn build_oidc_provider_document(
         ("clients", Value::Array(oidc_clients)),
         ("claims_policies", build_claims_policies(clients)),
     ]))
+}
+
+/// Builds the OIDC token lifespans.
+fn build_oidc_lifespans() -> Value {
+    build_object(vec![
+        (
+            keys::OIDC_LIFESPAN_ACCESS_TOKEN_KEY,
+            Value::String(keys::OIDC_TOKEN_LIFESPAN.to_string()),
+        ),
+        (
+            keys::OIDC_LIFESPAN_AUTHORIZE_CODE_KEY,
+            Value::String(keys::OIDC_AUTHORIZE_CODE_LIFESPAN.to_string()),
+        ),
+        (
+            keys::OIDC_LIFESPAN_ID_TOKEN_KEY,
+            Value::String(keys::OIDC_TOKEN_LIFESPAN.to_string()),
+        ),
+        (
+            keys::OIDC_LIFESPAN_REFRESH_TOKEN_KEY,
+            Value::String(keys::OIDC_REFRESH_TOKEN_LIFESPAN.to_string()),
+        ),
+    ])
+}
+
+/// Builds the OIDC JWKS entry list.
+fn build_oidc_jwks() -> Value {
+    Value::Array(vec![build_object(vec![
+        (
+            keys::OIDC_JWK_KEY_ID_FIELD_KEY,
+            Value::String(keys::OIDC_JWK_KEY_ID.to_string()),
+        ),
+        (
+            keys::OIDC_JWK_ALGORITHM_FIELD_KEY,
+            Value::String(keys::OIDC_JWK_ALGORITHM.to_string()),
+        ),
+        (
+            keys::OIDC_JWK_USE_FIELD_KEY,
+            Value::String(keys::OIDC_JWK_USE.to_string()),
+        ),
+        (
+            keys::OIDC_JWK_MATERIAL_FIELD_KEY,
+            Value::String(keys::OIDC_JWK_PLACEHOLDER.to_string()),
+        ),
+    ])])
 }
 
 /// Builds the OIDC claims policies of the configured clients.
@@ -888,15 +928,15 @@ fn build_compose_override_service_value(route: &Value, compose: &Value, label_ke
             (label_key, Value::String("true".to_string())),
             ("traefik.enable", Value::String("true".to_string())),
             (
-                &format!("traefik.http.routers.{router}.rule"),
-                Value::String(format!("Host(`{host}`)")),
+                &format!("traefik.http.routers.{}.rule", router),
+                Value::String(format!("Host(`{}`)", host)),
             ),
             (
-                &format!("traefik.http.routers.{router}.entrypoints"),
+                &format!("traefik.http.routers.{}.entrypoints", router),
                 Value::String("ingress".to_string()),
             ),
             (
-                &format!("traefik.http.services.{router}.loadbalancer.server.port"),
+                &format!("traefik.http.services.{}.loadbalancer.server.port", router),
                 Value::String(port.to_string()),
             ),
         ]),
@@ -911,7 +951,8 @@ pub fn add_ingress_output(
 ) -> Result<(), OutputError> {
     if outputs.contains_key(relative_path) {
         return Err(OutputError::new(format!(
-            "duplicate output path `{relative_path}` produced by ingress emitters"
+            "duplicate output path `{}` produced by ingress emitters",
+            relative_path
         )));
     }
     outputs.insert(relative_path.to_string(), text.to_string());
@@ -968,7 +1009,7 @@ fn append_route_ingress_outputs(
 ) -> Result<(), RenderError> {
     for route in fixed_traefik_routes(config) {
         let name = get_string_field(&route, keys::NAME_KEY);
-        let relative_path = format!("{}{name}.yaml", keys::OUTPUT_TRAEFIK_ROUTE_PREFIX);
+        let relative_path = format!("{}{}.yaml", keys::OUTPUT_TRAEFIK_ROUTE_PREFIX, name);
         let text = render_traefik_route(config, &route)?;
         add_ingress_output(outputs, &relative_path, &text)?;
     }
@@ -983,7 +1024,7 @@ fn append_compose_ingress_outputs(
     for project in compose_projects(config) {
         let document = build_compose_override(config, &project)?;
         let text = format_json_document(&document);
-        let relative_path = format!("{}{project}.json", keys::OUTPUT_COMPOSE_OVERRIDE_PREFIX);
+        let relative_path = format!("{}{}.json", keys::OUTPUT_COMPOSE_OVERRIDE_PREFIX, project);
         add_ingress_output(outputs, &relative_path, &text)?;
     }
     Ok(())

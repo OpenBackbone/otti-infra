@@ -3,6 +3,7 @@
 use otti_infra::config::{Config, load_config};
 use otti_infra::constant as keys;
 use otti_infra::render_ingress;
+use serde_json::Value;
 
 use crate::common;
 
@@ -77,4 +78,25 @@ fn renders_ingress_outputs() {
         );
     }
     assert_eq!(outputs.len(), 6, "six ingress artifacts render");
+}
+
+/// Fails with a config error when an OIDC client names an unknown route.
+#[test]
+fn rejects_oidc_client_with_unknown_route() {
+    let (_directory, mut config) = load_example_config();
+    let routes = config.routes.as_mut().expect("routes configured");
+    let clients = routes
+        .get_mut(keys::OIDC_CLIENTS_KEY)
+        .and_then(Value::as_array_mut)
+        .expect("oidc clients configured");
+    clients[0]
+        .as_object_mut()
+        .expect("oidc client mapping")
+        .insert(
+            keys::ROUTE_KEY.to_string(),
+            Value::String("missing".to_string()),
+        );
+    let error = render_ingress::render_authelia_configuration(&config)
+        .expect_err("unknown oidc route fails");
+    assert_eq!(error.to_string(), "missing route `missing`");
 }
