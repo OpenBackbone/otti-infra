@@ -60,6 +60,45 @@ fn get_target_names(stdout: &str) -> Vec<String> {
         .collect()
 }
 
+/// Returns the ingress component names, in deterministic order.
+fn get_ingress_component_names() -> Vec<String> {
+    otti_infra::constant::INGRESS_COMPONENTS
+        .iter()
+        .map(|component| component.to_string())
+        .collect()
+}
+
+/// Returns the demo target name plus the ingress component names.
+fn get_demo_and_ingress_names() -> Vec<String> {
+    let mut names = vec![common::constant::DEMO_PROJECT.to_string()];
+    names.extend(get_ingress_component_names());
+    names
+}
+
+/// Builds one example instance as `<root>/config` in a fresh temp directory.
+///
+/// Returns the guard directory, the canonical root and the config directory.
+fn build_instance_repo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let instance_root = tempfile::tempdir().expect("tempdir");
+    let root_path = instance_root.path().canonicalize().expect("canonical root");
+    let config_directory = root_path.join(common::constant::CONFIG_DIRECTORY_NAME);
+    std::fs::create_dir(&config_directory).expect("create config dir");
+    common::copy_directory(
+        &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
+        &config_directory,
+    );
+    (instance_root, root_path, config_directory)
+}
+
+/// Returns the absolute changed path of the example demo workload document.
+fn get_absolute_demo_workload_path(config_directory: &std::path::Path) -> String {
+    config_directory
+        .join(otti_infra::constant::WORKLOADS_DIRECTORY)
+        .join(common::constant::DEMO_WORKLOAD_FILE)
+        .display()
+        .to_string()
+}
+
 /// Rejects an unknown `--ingress` value instead of selecting targets.
 #[test]
 fn rejects_unknown_ingress_group() {
@@ -71,13 +110,16 @@ fn rejects_unknown_ingress_group() {
             common::constant::CONFIG_ARGUMENT,
             config,
             common::constant::INGRESS_ARGUMENT,
-            "typo",
+            common::constant::INVALID_SELECTION_VALUE,
         ],
         None,
     );
     assert!(!success);
     assert!(stdout.is_empty());
-    assert!(stderr.contains("typo"), "{stderr}");
+    assert!(
+        stderr.contains(common::constant::INVALID_SELECTION_VALUE),
+        "{stderr}"
+    );
 }
 
 /// Rejects an unknown `--scope` value instead of skipping the filter.
@@ -92,13 +134,16 @@ fn rejects_unknown_scope() {
             config,
             common::constant::ALL_WORKLOADS_ARGUMENT,
             common::constant::SCOPE_ARGUMENT,
-            "typo",
+            common::constant::INVALID_SELECTION_VALUE,
         ],
         None,
     );
     assert!(!success);
     assert!(stdout.is_empty());
-    assert!(stderr.contains("typo"), "{stderr}");
+    assert!(
+        stderr.contains(common::constant::INVALID_SELECTION_VALUE),
+        "{stderr}"
+    );
 }
 
 /// Accepts several project names after one `--project`.
@@ -112,8 +157,8 @@ fn accepts_multiple_project_values() {
             common::constant::CONFIG_ARGUMENT,
             config,
             common::constant::PROJECT_ARGUMENT,
-            "demo",
-            "worker-agent",
+            common::constant::DEMO_PROJECT,
+            common::constant::WORKER_AGENT_PROJECT,
             common::constant::INCLUDE_MANUAL_ARGUMENT,
         ],
         None,
@@ -121,7 +166,10 @@ fn accepts_multiple_project_values() {
     assert!(success, "{stderr}");
     assert_eq!(
         get_target_names(&stdout),
-        ["demo".to_string(), "worker-agent".to_string()]
+        [
+            common::constant::DEMO_PROJECT.to_string(),
+            common::constant::WORKER_AGENT_PROJECT.to_string()
+        ]
     );
 }
 
@@ -142,15 +190,7 @@ fn accepts_multiple_changed_file_values() {
         None,
     );
     assert!(success, "{stderr}");
-    assert_eq!(
-        get_target_names(&stdout),
-        [
-            "demo".to_string(),
-            "traefik".to_string(),
-            "caddy".to_string(),
-            "authelia".to_string()
-        ]
-    );
+    assert_eq!(get_target_names(&stdout), get_demo_and_ingress_names());
 }
 
 /// Reads changed paths from stdin with `--changed-files-from-stdin`.
@@ -168,7 +208,10 @@ fn reads_changed_files_from_stdin() {
         Some(&format!("{}\n\n", common::constant::CHANGED_DEMO_PATH)),
     );
     assert!(success, "{stderr}");
-    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
+    assert_eq!(
+        get_target_names(&stdout),
+        [common::constant::DEMO_PROJECT.to_string()]
+    );
 }
 
 /// Reports an invalid IPv4 `lan` with the Python schema message.
@@ -177,7 +220,6 @@ fn reports_invalid_ipv4_lan_like_the_python_engine() {
     let (_directory, config_directory) =
         common::build_example_config(Some(common::constant::INVALID_IPV4_LAN_VARIANT));
     let config = config_directory.to_str().expect("config path");
-    let hosts_path = config_directory.join(otti_infra::constant::HOSTS_FILE);
     let (success, stdout, stderr) = run_cli(
         &[
             otti_infra::constant::VALIDATE_COMMAND,
@@ -191,9 +233,12 @@ fn reports_invalid_ipv4_lan_like_the_python_engine() {
     assert_eq!(
         stderr.trim(),
         format!(
-            "{} {}: $.hosts[1].lan: '999.1.1.1' is not a 'ipv4'",
+            "{} {}",
             otti_infra::constant::ERROR_PREFIX,
-            hosts_path.display()
+            common::get_hosts_document_error(
+                &config_directory,
+                common::constant::INVALID_IPV4_LAN_MESSAGE
+            )
         )
     );
 }
@@ -204,7 +249,6 @@ fn reports_missing_host_id_like_the_python_engine() {
     let (_directory, config_directory) =
         common::build_example_config(Some(common::constant::MISSING_HOST_ID_VARIANT));
     let config = config_directory.to_str().expect("config path");
-    let hosts_path = config_directory.join(otti_infra::constant::HOSTS_FILE);
     let (success, stdout, stderr) = run_cli(
         &[
             otti_infra::constant::VALIDATE_COMMAND,
@@ -218,9 +262,12 @@ fn reports_missing_host_id_like_the_python_engine() {
     assert_eq!(
         stderr.trim(),
         format!(
-            "{} {}: $.hosts[0]: 'id' is a required property",
+            "{} {}",
             otti_infra::constant::ERROR_PREFIX,
-            hosts_path.display()
+            common::get_hosts_document_error(
+                &config_directory,
+                common::constant::MISSING_HOST_ID_MESSAGE
+            )
         )
     );
 }
@@ -228,18 +275,8 @@ fn reports_missing_host_id_like_the_python_engine() {
 /// Resolves an absolute changed path when `--config` is relative.
 #[test]
 fn resolves_changed_file_with_relative_config() {
-    let instance_root = tempfile::tempdir().expect("tempdir");
-    let root_path = instance_root.path().canonicalize().expect("canonical root");
-    let config_directory = root_path.join(common::constant::CONFIG_DIRECTORY_NAME);
-    std::fs::create_dir(&config_directory).expect("create config dir");
-    common::copy_directory(
-        &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
-        &config_directory,
-    );
-    let changed_absolute = config_directory
-        .join(otti_infra::constant::WORKLOADS_DIRECTORY)
-        .join(common::constant::DEMO_WORKLOAD_FILE);
-    let changed_text = changed_absolute.display().to_string();
+    let (_instance_root, _root_path, config_directory) = build_instance_repo();
+    let changed_text = get_absolute_demo_workload_path(&config_directory);
     let (success, stdout, stderr) = run_cli_in(
         Some(&config_directory),
         &[
@@ -252,7 +289,10 @@ fn resolves_changed_file_with_relative_config() {
         None,
     );
     assert!(success, "{stderr}");
-    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
+    assert_eq!(
+        get_target_names(&stdout),
+        [common::constant::DEMO_PROJECT.to_string()]
+    );
 }
 
 /// Keeps the last value of a repeated `--ingress` and `--scope`, as argparse does.
@@ -277,7 +317,10 @@ fn retains_last_repeated_ingress_and_scope() {
         None,
     );
     assert!(success, "{stderr}");
-    assert_eq!(get_target_names(&stdout), ["traefik".to_string()]);
+    assert_eq!(
+        get_target_names(&stdout),
+        [otti_infra::constant::INGRESS_COMPONENTS[0].to_string()]
+    );
 }
 
 /// Splits changed paths read from stdin on a bare carriage return.
@@ -285,7 +328,11 @@ fn retains_last_repeated_ingress_and_scope() {
 fn reads_changed_paths_from_stdin_on_carriage_returns() {
     let (_directory, config_directory) = common::build_example_config(None);
     let config = config_directory.to_str().expect("config path");
-    let stdin_text = format!("{}\r", common::constant::CHANGED_DEMO_PATH);
+    let stdin_text = format!(
+        "{}\r{}",
+        common::constant::CHANGED_DEMO_PATH,
+        otti_infra::constant::CHANGED_ROUTES_PATH
+    );
     let (success, stdout, stderr) = run_cli(
         &[
             otti_infra::constant::LIST_TARGETS_COMMAND,
@@ -296,24 +343,14 @@ fn reads_changed_paths_from_stdin_on_carriage_returns() {
         Some(&stdin_text),
     );
     assert!(success, "{stderr}");
-    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
+    assert_eq!(get_target_names(&stdout), get_demo_and_ingress_names());
 }
 
 /// Resolves an absolute changed path when `--config` names a bare relative directory.
 #[test]
 fn resolves_changed_file_with_bare_relative_config() {
-    let instance_root = tempfile::tempdir().expect("tempdir");
-    let root_path = instance_root.path().canonicalize().expect("canonical root");
-    let config_directory = root_path.join(common::constant::CONFIG_DIRECTORY_NAME);
-    std::fs::create_dir(&config_directory).expect("create config dir");
-    common::copy_directory(
-        &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
-        &config_directory,
-    );
-    let changed_absolute = config_directory
-        .join(otti_infra::constant::WORKLOADS_DIRECTORY)
-        .join(common::constant::DEMO_WORKLOAD_FILE);
-    let changed_text = changed_absolute.display().to_string();
+    let (_instance_root, root_path, config_directory) = build_instance_repo();
+    let changed_text = get_absolute_demo_workload_path(&config_directory);
     let (success, stdout, stderr) = run_cli_in(
         Some(&root_path),
         &[
@@ -326,5 +363,8 @@ fn resolves_changed_file_with_bare_relative_config() {
         None,
     );
     assert!(success, "{stderr}");
-    assert_eq!(get_target_names(&stdout), ["demo".to_string()]);
+    assert_eq!(
+        get_target_names(&stdout),
+        [common::constant::DEMO_PROJECT.to_string()]
+    );
 }

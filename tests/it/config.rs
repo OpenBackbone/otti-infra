@@ -95,12 +95,11 @@ fn rejects_invalid_ipv4_lan() {
     let error = load_config(&config_directory)
         .err()
         .expect("invalid IPv4 lan is rejected");
-    let hosts_path = config_directory.join(HOSTS_FILE);
     assert_eq!(
         error.0,
-        format!(
-            "{}: $.hosts[1].lan: '999.1.1.1' is not a 'ipv4'",
-            hosts_path.display()
+        common::get_hosts_document_error(
+            &config_directory,
+            common::constant::INVALID_IPV4_LAN_MESSAGE
         )
     );
 }
@@ -113,12 +112,11 @@ fn rejects_missing_host_id() {
     let error = load_config(&config_directory)
         .err()
         .expect("missing host id is rejected");
-    let hosts_path = config_directory.join(HOSTS_FILE);
     assert_eq!(
         error.0,
-        format!(
-            "{}: $.hosts[0]: 'id' is a required property",
-            hosts_path.display()
+        common::get_hosts_document_error(
+            &config_directory,
+            common::constant::MISSING_HOST_ID_MESSAGE
         )
     );
 }

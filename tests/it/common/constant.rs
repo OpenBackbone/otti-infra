@@ -128,3 +128,7 @@ pub const CONTROL_HOST_ALIAS: &str = "ctrl";
 pub const DEMO_PROJECT: &str = "demo";
 /// Relative path of the example config fixture from the crate root.
 pub const EXAMPLE_CONFIG_RELATIVE_DIRECTORY: &str = "tests/data/config.example";
+/// Schema message of the invalid-IPv4-lan variant's hosts document.
+pub const INVALID_IPV4_LAN_MESSAGE: &str = "$.hosts[1].lan: '999.1.1.1' is not a 'ipv4'";
+/// Schema message of the missing-host-id variant's hosts document.
+pub const MISSING_HOST_ID_MESSAGE: &str = "$.hosts[0]: 'id' is a required property";

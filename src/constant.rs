@@ -143,6 +143,11 @@ pub const INGRESS_GROUP_ALL: &str = "all";
 pub const SCOPE_WORKLOADS: &str = "workloads";
 /// Scope limiting targets to ingress components.
 pub const SCOPE_INGRESS: &str = "ingress";
+/// Ingress group values accepted by the CLI `--ingress` flag.
+pub const INGRESS_GROUP_VALUES: [&str; 3] =
+    [INGRESS_GROUP_ROUTING, INGRESS_GROUP_EDGE, INGRESS_GROUP_ALL];
+/// Scope values accepted by the CLI `--scope` flag.
+pub const SCOPE_VALUES: [&str; 2] = [SCOPE_WORKLOADS, SCOPE_INGRESS];
 /// Changed-path prefix of one workload document per project.
 pub const CHANGED_WORKLOADS_PREFIX: &str = "config/workloads/";
 /// Changed-path prefix of platform blueprint overlays.

@@ -50,3 +50,9 @@ fn walk_files(directory: &Path) -> Vec<std::path::PathBuf> {
     }
     files
 }
+
+/// Builds the `load_config` error text for one hosts-document schema message.
+pub fn get_hosts_document_error(config_directory: &Path, message: &str) -> String {
+    let hosts_path = config_directory.join(otti_infra::constant::HOSTS_FILE);
+    format!("{}: {}", hosts_path.display(), message)
+}
