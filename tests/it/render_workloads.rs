@@ -1,0 +1,150 @@
+//! Workload render emitters against the Python engine's example outputs.
+
+use otti_infra::config::{Config, load_config};
+use otti_infra::constant as keys;
+use otti_infra::render_workloads;
+use serde_json::Value;
+
+use crate::common;
+
+/// Reads one expected rendered artifact of the example config.
+fn read_expected_output(relative_path: &str) -> String {
+    let path = common::constant::fixture_directory(common::constant::RENDERED_EXAMPLE_NAME)
+        .join(relative_path);
+    std::fs::read_to_string(&path).expect("expected rendered output exists")
+}
+
+/// Loads the synthetic example config.
+fn load_example_config() -> (tempfile::TempDir, Config) {
+    let (directory, config_directory) = common::build_example_config(None);
+    let config = load_config(&config_directory).expect("example config loads");
+    (directory, config)
+}
+
+/// Returns the fake repository root holding the Alloy template fixture.
+fn repository_root() -> std::path::PathBuf {
+    common::constant::fixture_directory(common::constant::REPOSITORY_EXAMPLE_NAME)
+}
+
+/// Builds the demo workload's expected env output path.
+fn demo_env_path() -> String {
+    format!(
+        "{}{}{}{}",
+        keys::OUTPUT_WORKLOAD_PREFIX,
+        common::constant::DEMO_PROJECT,
+        keys::PATH_SEPARATOR,
+        keys::OUTPUT_WORKLOAD_ENV_FILENAME
+    )
+}
+
+/// Builds the demo workload's expected override output path.
+fn demo_override_path() -> String {
+    format!(
+        "{}{}{}{}",
+        keys::OUTPUT_WORKLOAD_PREFIX,
+        common::constant::DEMO_PROJECT,
+        keys::PATH_SEPARATOR,
+        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME
+    )
+}
+
+/// Renders the demo workload env byte-identically to the Python engine.
+#[test]
+fn renders_workload_env() {
+    let (_directory, config) = load_example_config();
+    let rendered = render_workloads::render_workload_env(
+        &config,
+        &repository_root(),
+        common::constant::DEMO_PROJECT,
+    )
+    .expect("workload env renders");
+    assert_eq!(rendered, read_expected_output(&demo_env_path()));
+}
+
+/// Renders the demo Compose override byte-identically to the Python engine.
+#[test]
+fn renders_workload_override() {
+    let (_directory, config) = load_example_config();
+    let rendered =
+        render_workloads::build_workload_override_dict(&config, common::constant::DEMO_PROJECT)
+            .expect("workload override renders")
+            .expect("demo override exists");
+    assert_eq!(
+        render_workloads::yaml_document_text(&rendered).expect("override yaml renders"),
+        read_expected_output(&demo_override_path())
+    );
+}
+
+/// Renders the public Alloy config byte-identically to the Python engine.
+#[test]
+fn renders_public_alloy() {
+    let (_directory, config) = load_example_config();
+    let rendered =
+        render_workloads::render_public_alloy(&config, &repository_root()).expect("alloy renders");
+    assert_eq!(
+        rendered,
+        read_expected_output(keys::OUTPUT_AGENT_PUBLIC_ALLOY)
+    );
+}
+
+/// Renders every workload output byte-identically to the Python engine.
+#[test]
+fn renders_workload_outputs() {
+    let (_directory, config) = load_example_config();
+    let outputs = render_workloads::render_workload_outputs(&config, &repository_root())
+        .expect("outputs render");
+    assert_eq!(outputs.len(), 3, "three workload artifacts render");
+    for (relative_path, text) in &outputs {
+        assert_eq!(
+            text,
+            &read_expected_output(relative_path),
+            "output {}",
+            relative_path
+        );
+    }
+}
+
+/// Renders the Prometheus config byte-identically to the Python engine.
+#[test]
+fn renders_observability_prometheus() {
+    let (_directory, mut config) = load_example_config();
+    let demo = config.workloads[common::constant::DEMO_PROJECT].clone();
+    config
+        .workloads
+        .insert(keys::OBSERVABILITY_PROJECT.to_string(), demo);
+    let rendered =
+        render_workloads::render_observability_prometheus(&config).expect("prometheus renders");
+    assert_eq!(
+        rendered,
+        read_expected_output(keys::OUTPUT_OBSERVABILITY_PROMETHEUS)
+    );
+}
+
+/// Fails when a workload env value names an unknown template reference.
+#[test]
+fn rejects_unknown_template_reference() {
+    let (_directory, mut config) = load_example_config();
+    let demo = config
+        .workloads
+        .get_mut(common::constant::DEMO_PROJECT)
+        .expect("demo workload");
+    demo.as_object_mut()
+        .expect("demo mapping")
+        .get_mut(keys::ENV_KEY)
+        .and_then(Value::as_object_mut)
+        .expect("demo env mapping")
+        .insert(
+            common::constant::TEMPLATE_TEST_ENV_KEY.to_string(),
+            Value::String(common::constant::UNKNOWN_TEMPLATE_REFERENCE.to_string()),
+        );
+    let error = render_workloads::render_workload_env(
+        &config,
+        &repository_root(),
+        common::constant::DEMO_PROJECT,
+    )
+    .expect_err("unknown template reference fails");
+    assert_eq!(
+        error.to_string(),
+        "workload `demo` env `TEMPLATE_TEST` reference `{bogus}`: unknown reference"
+    );
+}

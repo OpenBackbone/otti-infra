@@ -653,6 +653,121 @@ pub const OIDC_JWK_USE_FIELD_KEY: &str = "use";
 pub const OIDC_JWK_USE: &str = "sig";
 /// The `key` field key of one OIDC JWKS entry.
 pub const OIDC_JWK_MATERIAL_FIELD_KEY: &str = "key";
+/// The `alloy` key of one host's monitoring document.
+pub const MONITORING_ALLOY_KEY: &str = "alloy";
+/// Monitoring alloy mode that runs the Docker collector.
+pub const ALLOY_DOCKER: &str = "docker";
+/// Label carrying the Otti server's mesh URL in Compose overrides.
+pub const OTTI_SERVER_MESH_URL_LABEL: &str = "io.otti.metadata.mesh_url";
+/// The `git_base` key of the instance forge document.
+pub const GIT_BASE_KEY: &str = "git_base";
+/// File name of one blueprint's service manifest.
+pub const SERVICE_MANIFEST_FILENAME: &str = "service.yaml";
+/// Compose file names probed in one blueprint directory, in order.
+pub const BLUEPRINT_COMPOSE_FILENAMES: [&str; 2] = ["compose.yaml", "docker-compose.yml"];
+/// Placeholder replaced with the escaped zone in the public Alloy template.
+pub const ZONE_REGEX_PLACEHOLDER: &str = "__ZONE_REGEX__";
+/// Dependency note for Loki's Alloy log source.
+pub const ALLOY_LOKI_NOTE: &str = "logs from the alloy agent on every host";
+/// Dependency note for Prometheus's Alloy metrics source.
+pub const ALLOY_PROMETHEUS_NOTE: &str = "metrics from the alloy agent on every host";
+/// Route note of a browser-MFA route without an explicit note.
+pub const ROUTE_NOTE_BROWSER_MFA: &str = "browser-mfa route";
+/// Template of the portal hostname env value (`{zone}`).
+pub const PORTAL_HOST_FORMAT: &str = "login.{zone}";
+/// Template of the Prometheus URL env value (`{ip}`).
+pub const PROMETHEUS_URL_FORMAT: &str = "http://{ip}:9090";
+/// Template of the Loki URL env value (`{ip}`).
+pub const LOKI_URL_FORMAT: &str = "http://{ip}:3100";
+/// Template of the Gitea root URL env value (`{host}`).
+pub const GITEA_ROOT_URL_FORMAT: &str = "https://{host}/";
+/// Template of the Grafana URL env values (`{host}`).
+pub const GRAFANA_URL_FORMAT: &str = "https://{host}";
+/// Template joining a registry host to an unqualified image (`{registry}`, `{image}`).
+pub const REGISTRY_IMAGE_FORMAT: &str = "{registry}/{image}";
+/// Template of the Otti server mesh URL label (`{mesh_ip}`, `{port}`).
+pub const OTTI_SERVER_MESH_URL_FORMAT: &str = "http://{mesh_ip}:{port}/";
+/// Template of the Otti server mesh port mapping (`{mesh_ip}`, `{port}`).
+pub const OTTI_SERVER_PORT_MAPPING_FORMAT: &str = "{mesh_ip}:{port}:{port}";
+/// Template of one workload output path (`{prefix}`, `{project}`, `{filename}`).
+pub const WORKLOAD_OUTPUT_PATH_FORMAT: &str = "{prefix}{project}/{filename}";
+/// Template of one workload env template-reference context (`{project}`, `{key}`, `{reference}`).
+pub const TEMPLATE_REFERENCE_CONTEXT_FORMAT: &str =
+    "workload `{project}` env `{key}` reference `{{reference}}`";
+/// Message rejecting a host without a required address.
+pub const REQUIRE_ADDRESS_MESSAGE: &str = "{purpose}: host `{host}` has no {address} address";
+/// Message rejecting an instance without a zone.
+pub const REQUIRE_ZONE_MESSAGE: &str = "{purpose}: instance.yaml has no {zone_key}";
+/// Message rejecting an instance without a role host.
+pub const REQUIRE_ROLE_MESSAGE: &str = "{purpose}: instance.yaml has no role `{role_key}`";
+/// Message rejecting a missing workload project.
+pub const MISSING_WORKLOAD_MESSAGE: &str = "missing workload `{project}`";
+/// Message rejecting a route lookup without configured routes.
+pub const MISSING_ROUTE_NOT_CONFIGURED_MESSAGE: &str =
+    "missing route `{key}` (routes.yaml is not configured)";
+/// Message rejecting an unresolvable observability host.
+pub const OBSERVABILITY_HOST_MESSAGE: &str =
+    "cannot resolve observability host: no observability workload or role";
+/// Message rejecting an unknown workload env template reference.
+pub const TEMPLATE_UNKNOWN_REFERENCE_MESSAGE: &str = "{context}: unknown reference";
+/// Message rejecting a template reference to an unknown host.
+pub const TEMPLATE_UNKNOWN_HOST_MESSAGE: &str = "{context}: unknown host `{host}`";
+/// Message rejecting a template reference to an unknown workload.
+pub const TEMPLATE_UNKNOWN_WORKLOAD_MESSAGE: &str = "{context}: unknown workload `{workload}`";
+/// Message rejecting a template reference to an unknown role.
+pub const TEMPLATE_UNKNOWN_ROLE_MESSAGE: &str = "{context}: unknown role `{role}`";
+/// Message rejecting a missing forge git base URL.
+pub const TEMPLATE_NO_FORGE_GIT_BASE_MESSAGE: &str =
+    "{context}: instance.yaml has no forge.git_base";
+/// Message rejecting a malformed workload env template.
+pub const MALFORMED_TEMPLATE_MESSAGE: &str =
+    "workload `{project}` env `{key}` has malformed template `{template}`";
+/// Message wrapping a service manifest read failure.
+pub const SERVICE_MANIFEST_READ_MESSAGE: &str = "{path}: cannot read service manifest: {error}";
+/// Message rejecting a non-mapping service manifest.
+pub const SERVICE_MANIFEST_MAPPING_MESSAGE: &str = "{path}: service manifest must be a mapping";
+/// Message rejecting a non-mapping blueprint env section.
+pub const BLUEPRINT_ENV_MAPPING_MESSAGE: &str =
+    "{path}: env must be a mapping of KEY to template string";
+/// Message rejecting an invalid blueprint env key.
+pub const BLUEPRINT_ENV_KEY_MESSAGE: &str = "{path}: invalid env key `{key}`";
+/// Message rejecting a non-string blueprint env value.
+pub const BLUEPRINT_ENV_VALUE_MESSAGE: &str = "{path}: env `{key}` must be a string";
+/// Message rejecting a workload without an image.
+pub const WORKLOAD_NO_IMAGE_MESSAGE: &str =
+    "cannot resolve image: workload has no image configured";
+/// Message rejecting an unqualified image without a configured registry.
+pub const IMAGE_NOT_REGISTRY_QUALIFIED_MESSAGE: &str =
+    "workload image `{image}` is not registry-qualified and instance.yaml has no forge.registry";
+/// Message rejecting an IMAGE reference from a workload without an image.
+pub const IMAGE_REFERENCED_MESSAGE: &str =
+    "workload `{project}` references IMAGE but declares no image";
+/// Message rejecting a route without a label alias.
+pub const ROUTE_NO_LABEL_ALIAS_MESSAGE: &str = "route `{hostname}` has no label alias";
+/// Message rejecting a built-in env value whose workload is missing.
+pub const MISSING_WORKLOAD_FOR_KEY_MESSAGE: &str = "{key}: missing workload `{project}`";
+/// Message wrapping a blueprint file read failure.
+pub const PATH_ERROR_MESSAGE: &str = "{path}: {error}";
+/// Message wrapping a template-reference resolution failure with its context.
+pub const TEMPLATE_ERROR_MESSAGE: &str = "{context}: {error}";
+/// Template naming a workload scrape address purpose (`{project}`).
+pub const SCRAPE_PURPOSE_FORMAT: &str = "{project} workload scrape";
+/// Template of one workload scrape target (`{ip}`, `{port}`).
+pub const SCRAPE_TARGET_FORMAT: &str = "{ip}:{port}";
+/// Template of one node-exporter scrape target (`{ip}`).
+pub const NODE_EXPORTER_TARGET_FORMAT: &str = "{ip}:9100";
+/// Pattern of required env references in blueprint Compose files.
+pub const REQUIRED_ENV_REFERENCE_PATTERN: &str = r"\$\{([A-Za-z_][A-Za-z0-9_]*):\?";
+/// Cache of the compiled required-env-reference pattern.
+pub(crate) static REQUIRED_ENV_REFERENCE_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Pattern of template references in workload env values.
+pub const TEMPLATE_REFERENCE_PATTERN: &str = r"\{([^{}]+)\}";
+/// Cache of the compiled template-reference pattern.
+pub(crate) static TEMPLATE_REFERENCE_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Pattern of valid workload env keys.
+pub const ENV_KEY_PATTERN: &str = r"^[A-Za-z_][A-Za-z0-9_]*$";
+/// Cache of the compiled env-key pattern.
+pub(crate) static ENV_KEY_CACHE: OnceLock<regex::Regex> = OnceLock::new();
 /// Template of the Caddy session-cookie filter line (`{indent}`, `{escaped}`).
 pub const COOKIE_FILTER_FORMAT: &str =
     "{indent}request_header Cookie \"(^|;[ \\t]*){escaped}=[^;]*\" \"\"";
@@ -797,3 +912,119 @@ pub const REQUIRE_PKCE_KEY: &str = "require_pkce";
 pub const SECRET_HASH_KEY: &str = "secret_hash";
 /// The `redirect_path` key of one OIDC client document.
 pub const REDIRECT_PATH_KEY: &str = "redirect_path";
+/// Namespace selecting an instance role in workload env templates.
+pub const TEMPLATE_ROLE_NAMESPACE: &str = "role";
+/// Template reference naming the instance forge git base URL.
+pub const FORGE_GIT_BASE_REFERENCE: &str = "forge.git_base";
+/// Workload project running the Gitea forge.
+pub const GITEA_PROJECT: &str = "gitea";
+/// Route name of the Vaultwarden service.
+pub const VAULTWARDEN_PROJECT: &str = "vaultwarden";
+/// Built-in env key holding the workload host LAN address.
+pub const ENV_HOST_LAN_IP: &str = "HOST_LAN_IP";
+/// Built-in env key holding the workload host mesh address.
+pub const ENV_HOST_MESH_IP: &str = "HOST_MESH_IP";
+/// Built-in env key holding the instance zone.
+pub const ENV_ZONE: &str = "ZONE";
+/// Built-in env key holding the login portal hostname.
+pub const ENV_PORTAL_HOST: &str = "PORTAL_HOST";
+/// Built-in env key holding the ingress edge host id.
+pub const ENV_INGRESS_EDGE_HOST: &str = "INGRESS_EDGE_HOST";
+/// Built-in env key holding the ingress edge mesh address.
+pub const ENV_INGRESS_EDGE_IP: &str = "INGRESS_EDGE_IP";
+/// Built-in env key holding the Otti server host id.
+pub const ENV_OTTI_SERVER_HOST: &str = "OTTI_SERVER_HOST";
+/// Built-in env key holding the observability host id.
+pub const ENV_OBSERVABILITY_HOST: &str = "OBSERVABILITY_HOST";
+/// Built-in env key holding the Gitea workload host id.
+pub const ENV_GITEA_HOST: &str = "GITEA_HOST";
+/// Built-in env key holding the Prometheus base URL.
+pub const ENV_PROMETHEUS_URL: &str = "PROMETHEUS_URL";
+/// Built-in env key holding the Loki base URL.
+pub const ENV_LOKI_URL: &str = "LOKI_URL";
+/// Built-in env key holding the Gitea root URL.
+pub const ENV_GITEA_ROOT_URL: &str = "GITEA_ROOT_URL";
+/// Built-in env key holding the Gitea hostname.
+pub const ENV_GITEA_DOMAIN: &str = "GITEA_DOMAIN";
+/// Built-in env key holding the Vaultwarden hostname.
+pub const ENV_VAULT_DOMAIN: &str = "VAULT_DOMAIN";
+/// Built-in env key holding the Grafana base URL.
+pub const ENV_GRAFANA_URL: &str = "GRAFANA_URL";
+/// Built-in env key holding the Grafana root URL.
+pub const ENV_GRAFANA_ROOT_URL: &str = "GRAFANA_ROOT_URL";
+/// Built-in env key holding the Grafana hostname.
+pub const ENV_GRAFANA_DOMAIN: &str = "GRAFANA_DOMAIN";
+/// Top-level Compose override key holding service specs.
+pub const SERVICES_KEY: &str = "services";
+/// Service spec key holding published port mappings.
+pub const PORTS_KEY: &str = "ports";
+/// Prometheus scrape config key naming one job.
+pub const JOB_NAME_KEY: &str = "job_name";
+/// Prometheus scrape config key naming the metrics path.
+pub const METRICS_PATH_KEY: &str = "metrics_path";
+/// Prometheus config key naming the scrape interval.
+pub const SCRAPE_INTERVAL_KEY: &str = "scrape_interval";
+/// Prometheus scrape config key naming file target files.
+pub const FILE_SD_CONFIGS_KEY: &str = "file_sd_configs";
+/// Prometheus file config key listing target files.
+pub const FILES_KEY: &str = "files";
+/// Prometheus scrape config key naming static targets.
+pub const STATIC_CONFIGS_KEY: &str = "static_configs";
+/// Prometheus static config key listing scrape targets.
+pub const TARGETS_KEY: &str = "targets";
+/// Prometheus scrape config key naming relabel rules.
+pub const RELABEL_CONFIGS_KEY: &str = "relabel_configs";
+/// Prometheus relabel rule key naming source labels.
+pub const SOURCE_LABELS_KEY: &str = "source_labels";
+/// Prometheus relabel rule key naming the target label.
+pub const TARGET_LABEL_KEY: &str = "target_label";
+/// Prometheus relabel rule key naming the replacement.
+pub const REPLACEMENT_KEY: &str = "replacement";
+/// Prometheus document key holding global timing settings.
+pub const GLOBAL_KEY: &str = "global";
+/// Prometheus document key listing rule files.
+pub const RULE_FILES_KEY: &str = "rule_files";
+/// Prometheus document key listing scrape jobs.
+pub const SCRAPE_CONFIGS_KEY: &str = "scrape_configs";
+/// Prometheus global key naming the scrape timeout.
+pub const SCRAPE_TIMEOUT_KEY: &str = "scrape_timeout";
+/// Prometheus global key naming the evaluation interval.
+pub const EVALUATION_INTERVAL_KEY: &str = "evaluation_interval";
+/// Prometheus job name probing external targets.
+pub const BLACKBOX_JOB_NAME: &str = "blackbox";
+/// Prometheus job and service name of Prometheus itself.
+pub const PROMETHEUS_JOB_NAME: &str = "prometheus";
+/// Prometheus job and service name of Loki.
+pub const LOKI_JOB_NAME: &str = "loki";
+/// Prometheus job name of node-exporter targets.
+pub const UNIX_JOB_NAME: &str = "integrations/unix";
+/// Metrics path scraped by the blackbox exporter.
+pub const PROBE_METRICS_PATH: &str = "/probe";
+/// Default Prometheus scrape and evaluation interval.
+pub const PROMETHEUS_SCRAPE_INTERVAL: &str = "30s";
+/// Default Prometheus scrape timeout.
+pub const PROMETHEUS_SCRAPE_TIMEOUT: &str = "10s";
+/// Prometheus label carrying the probe target address.
+pub const BLACKBOX_ADDRESS_LABEL: &str = "__address__";
+/// Prometheus label carrying the blackbox target parameter.
+pub const PARAM_TARGET_LABEL: &str = "__param_target";
+/// Prometheus label carrying the blackbox module parameter.
+pub const PARAM_MODULE_LABEL: &str = "__param_module";
+/// Blackbox exporter address replacing probe targets.
+pub const BLACKBOX_REPLACEMENT: &str = "blackbox:9115";
+/// File holding blackbox probe targets.
+pub const PROMETHEUS_TARGETS_FILE: &str = "/etc/prometheus/targets.yml";
+/// File holding Prometheus alert rules.
+pub const PROMETHEUS_RULES_FILE: &str = "/etc/prometheus/rules.yml";
+/// Static target of Prometheus scraping itself.
+pub const LOCALHOST_PROMETHEUS_TARGET: &str = "localhost:9090";
+/// Static target of Prometheus scraping Loki.
+pub const LOKI_PROMETHEUS_TARGET: &str = "loki:3100";
+/// Static target of Prometheus scraping Grafana.
+pub const GRAFANA_PROMETHEUS_TARGET: &str = "grafana:3000";
+/// Template of one workload env line (`{key}`, `{value}`).
+pub const WORKLOAD_ENV_LINE_FORMAT: &str = "{key}={value}";
+/// Separator splitting template references and hostnames.
+pub const DOT: &str = ".";
+/// Escape sequence replacing one dot in the public Alloy zone regex.
+pub const ESCAPED_DOT: &str = "\\\\.";

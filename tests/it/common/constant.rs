@@ -136,3 +136,9 @@ pub const MISSING_HOST_ID_MESSAGE: &str = "$.hosts[0]: 'id' is a required proper
 pub const ERROR_MESSAGE_SEPARATOR: &str = ": ";
 /// Name of the Python-rendered example outputs fixture directory.
 pub const RENDERED_EXAMPLE_NAME: &str = "rendered.example";
+/// Name of the fake repository fixture directory.
+pub const REPOSITORY_EXAMPLE_NAME: &str = "repository.example";
+/// Env key used by the unknown-template-reference rejection test.
+pub const TEMPLATE_TEST_ENV_KEY: &str = "TEMPLATE_TEST";
+/// Malformed template reference used by the rejection test.
+pub const UNKNOWN_TEMPLATE_REFERENCE: &str = "{bogus}";

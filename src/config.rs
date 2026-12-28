@@ -36,7 +36,7 @@ pub struct Config {
 /// One parsed YAML value, kept apart from JSON so duplicate keys are caught
 /// while parsing, before any type conversion can collapse them.
 #[derive(Debug, Clone, PartialEq)]
-enum YamlValue {
+pub(crate) enum YamlValue {
     /// YAML null (`~`, empty scalar).
     Null,
     /// YAML boolean.
@@ -58,7 +58,7 @@ enum YamlValue {
 impl YamlValue {
     /// Converts this value to JSON, rejecting non-string mapping keys and
     /// non-finite floats, which JSON cannot represent.
-    fn convert_to_json(&self) -> Result<Value, String> {
+    pub(crate) fn convert_to_json(&self) -> Result<Value, String> {
         match self {
             YamlValue::Null => Ok(Value::Null),
             YamlValue::Bool(value) => Ok(Value::Bool(*value)),
@@ -1948,7 +1948,7 @@ fn first_segment_is_registry(first: &str) -> bool {
 }
 
 /// Returns true when an image reference names an explicit registry host.
-fn image_is_registry_qualified(image: &str) -> bool {
+pub(crate) fn image_is_registry_qualified(image: &str) -> bool {
     match image.split_once('/') {
         Some((first, _)) => first_segment_is_registry(first),
         None => false,
