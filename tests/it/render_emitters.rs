@@ -151,6 +151,13 @@ fn formats_yaml_scalars_like_python() {
         ("~", "\"~\""),
         ("null", "\"null\""),
         (".inf", "\".inf\""),
+        ("-", "\"-\""),
+        ("?", "\"?\""),
+        (":", "\":\""),
+        ("---", "\"---\""),
+        ("...", "\"...\""),
+        ("..", ".."),
+        ("-foo", "-foo"),
     ];
     for (value, expected) in cases {
         assert_eq!(
