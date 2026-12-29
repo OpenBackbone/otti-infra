@@ -280,6 +280,46 @@ fn poll_pipe_ready(
     PipePollState::Ready
 }
 
+/// Outcome of one non-blocking or blocking chunk transfer step.
+enum PipeStep {
+    Continue,
+    WouldBlock,
+    Done,
+}
+
+/// Writes up to one chunk from `bytes[*offset..]` and reports whether to retry, wait, or stop.
+fn write_one_chunk<W: Write>(input: &mut W, bytes: &[u8], offset: &mut usize) -> PipeStep {
+    let end = (*offset + keys::PROCESS_IO_CHUNK_BYTES).min(bytes.len());
+    match input.write(&bytes[*offset..end]) {
+        Ok(0) => PipeStep::Done,
+        Ok(count) => {
+            *offset += count;
+            if *offset >= bytes.len() {
+                PipeStep::Done
+            } else {
+                PipeStep::Continue
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => PipeStep::WouldBlock,
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => PipeStep::Continue,
+        Err(_) => PipeStep::Done,
+    }
+}
+
+/// Reads up to one chunk into `chunk`, appending to `buffer`, and reports the next step.
+fn read_one_chunk<R: Read>(pipe: &mut R, chunk: &mut [u8], buffer: &mut Vec<u8>) -> PipeStep {
+    match pipe.read(chunk) {
+        Ok(0) => PipeStep::Done,
+        Ok(count) => {
+            buffer.extend_from_slice(&chunk[..count]);
+            PipeStep::Continue
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => PipeStep::WouldBlock,
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => PipeStep::Continue,
+        Err(_) => PipeStep::Done,
+    }
+}
+
 /// Writes process input through a polled non-blocking pipe until done.
 ///
 /// mio readiness is edge-triggered, so each writable event drains writes
@@ -303,18 +343,10 @@ fn write_process_input_polled(mut input: Sender, bytes: &[u8], cancelled: &Atomi
             if cancelled.load(Ordering::Relaxed) {
                 return;
             }
-            let end = (offset + keys::PROCESS_IO_CHUNK_BYTES).min(bytes.len());
-            match input.write(&bytes[offset..end]) {
-                Ok(0) => return,
-                Ok(count) => {
-                    offset += count;
-                    if offset >= bytes.len() {
-                        return;
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return,
+            match write_one_chunk(&mut input, bytes, &mut offset) {
+                PipeStep::Continue => continue,
+                PipeStep::WouldBlock => break,
+                PipeStep::Done => return,
             }
         }
     }
@@ -327,15 +359,12 @@ fn write_process_input_blocking<W: Write>(mut input: W, bytes: &[u8], cancelled:
         if cancelled.load(Ordering::Relaxed) {
             return;
         }
-        let end = (offset + keys::PROCESS_IO_CHUNK_BYTES).min(bytes.len());
-        match input.write(&bytes[offset..end]) {
-            Ok(0) => return,
-            Ok(count) => offset += count,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+        match write_one_chunk(&mut input, bytes, &mut offset) {
+            PipeStep::Continue => continue,
+            PipeStep::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
             }
-            Err(_) => return,
+            PipeStep::Done => return,
         }
     }
 }
@@ -370,12 +399,10 @@ fn read_pipe_polled(mut pipe: Receiver, cancelled: &AtomicBool) -> Vec<u8> {
             if cancelled.load(Ordering::Relaxed) {
                 return Vec::new();
             }
-            match pipe.read(&mut chunk) {
-                Ok(0) => return buffer,
-                Ok(count) => buffer.extend_from_slice(&chunk[..count]),
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return buffer,
+            match read_one_chunk(&mut pipe, &mut chunk, &mut buffer) {
+                PipeStep::Continue => continue,
+                PipeStep::WouldBlock => break,
+                PipeStep::Done => return buffer,
             }
         }
     }
@@ -389,14 +416,12 @@ fn read_pipe_blocking<R: Read>(mut pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
         if cancelled.load(Ordering::Relaxed) {
             return Vec::new();
         }
-        match pipe.read(&mut chunk) {
-            Ok(0) => return buffer,
-            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+        match read_one_chunk(&mut pipe, &mut chunk, &mut buffer) {
+            PipeStep::Continue => continue,
+            PipeStep::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
             }
-            Err(_) => return buffer,
+            PipeStep::Done => return buffer,
         }
     }
 }

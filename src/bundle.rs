@@ -535,24 +535,36 @@ fn build_ingress_bundle(
     Ok(bundle)
 }
 
+/// Adds one ingress component's primary rendered file and compose override.
+fn add_ingress_rendered_pair(
+    bundle: &mut Bundle,
+    outputs: &RenderedOutputs,
+    primary_source: &str,
+    primary_dest: &str,
+    override_source: &str,
+) -> Result<(), BundleError> {
+    add_rendered_file(bundle, outputs, primary_source, primary_dest, true)?;
+    add_rendered_file(
+        bundle,
+        outputs,
+        override_source,
+        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
+        false,
+    )?;
+    Ok(())
+}
+
 /// Adds the rendered files of one Traefik ingress bundle.
 fn add_traefik_rendered_files(
     bundle: &mut Bundle,
     outputs: &RenderedOutputs,
 ) -> Result<(), BundleError> {
-    add_rendered_file(
+    add_ingress_rendered_pair(
         bundle,
         outputs,
         keys::OUTPUT_TRAEFIK_ENV,
         keys::ENV_RENDERED_FILENAME,
-        true,
-    )?;
-    add_rendered_file(
-        bundle,
-        outputs,
         keys::OUTPUT_TRAEFIK_COMPOSE_OVERRIDE,
-        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
-        false,
     )?;
     for source_key in outputs.keys() {
         let Some(relative) = source_key.strip_prefix(keys::OUTPUT_TRAEFIK_ROUTE_PREFIX) else {
@@ -579,21 +591,13 @@ fn add_caddy_rendered_files(
     bundle: &mut Bundle,
     outputs: &RenderedOutputs,
 ) -> Result<(), BundleError> {
-    add_rendered_file(
+    add_ingress_rendered_pair(
         bundle,
         outputs,
         keys::OUTPUT_INGRESS_CADDYFILE,
         keys::CADDYFILE_FILENAME,
-        true,
-    )?;
-    add_rendered_file(
-        bundle,
-        outputs,
         keys::CADDY_COMPOSE_OVERRIDE_KEY,
-        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
-        false,
-    )?;
-    Ok(())
+    )
 }
 
 /// Adds the rendered files of one Authelia ingress bundle.
@@ -601,21 +605,13 @@ fn add_authelia_rendered_files(
     bundle: &mut Bundle,
     outputs: &RenderedOutputs,
 ) -> Result<(), BundleError> {
-    add_rendered_file(
+    add_ingress_rendered_pair(
         bundle,
         outputs,
         keys::OUTPUT_AUTHELIA_CONFIG,
         keys::AUTHELIA_BUNDLE_CONFIG_FILENAME,
-        true,
-    )?;
-    add_rendered_file(
-        bundle,
-        outputs,
         keys::AUTHELIA_COMPOSE_OVERRIDE_KEY,
-        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
-        false,
-    )?;
-    Ok(())
+    )
 }
 
 /// Adds every regular file under one blueprint or ingress directory.
