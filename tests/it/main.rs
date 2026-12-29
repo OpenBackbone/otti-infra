@@ -8,4 +8,5 @@ mod diff;
 mod render_emitters;
 mod render_ingress;
 mod render_workloads;
+mod ssh_transport;
 mod topology;
