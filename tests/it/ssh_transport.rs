@@ -794,6 +794,35 @@ fn runs_system_processes() {
     assert_eq!(reported, canonical.display().to_string());
 }
 
+/// Transfers many chunks in both directions through one process.
+#[test]
+fn transfers_multiple_chunks_in_both_directions() {
+    let runner = SystemProcessRunner;
+    let input: Vec<u8> = (0..100_000u32).map(|index| (index % 251) as u8).collect();
+    let cat = runner
+        .run_command(&ProcessCommand {
+            argv: vec!["cat".to_string()],
+            stdin_bytes: Some(input.clone()),
+            working_directory: None,
+            timeout_seconds: Some(10),
+        })
+        .expect("cat transfers");
+    assert_eq!(cat.returncode, 0);
+    assert_eq!(cat.stdout, input);
+    let seq = runner
+        .run_command(&ProcessCommand {
+            argv: vec!["seq".to_string(), "20000".to_string()],
+            stdin_bytes: None,
+            working_directory: None,
+            timeout_seconds: Some(10),
+        })
+        .expect("seq transfers");
+    assert_eq!(seq.returncode, 0);
+    let text = String::from_utf8(seq.stdout).expect("seq output is text");
+    assert!(text.len() > 100_000, "seq output spans many chunks");
+    assert!(text.ends_with("20000\n"), "seq output completes");
+}
+
 /// Times out even when a descendant keeps an output pipe open after the child exits.
 #[cfg(unix)]
 #[test]
