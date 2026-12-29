@@ -34,22 +34,10 @@ pub struct OpLogEntry {
     pub sequence: u64,
     /// Hash of the previous entry, or of the empty string for the first.
     pub previous_hash: String,
-    /// Hash of this entry, covering every other field.
+    /// Hash of this entry, covering the record and the chain position.
     pub hash: String,
-    /// Operation time as an RFC 3339 timestamp.
-    pub timestamp: String,
-    /// Actor that requested the operation.
-    pub actor: String,
-    /// Operation name, such as `apply` or `teardown`.
-    pub operation: String,
-    /// Plan the operation executed, when it came from an apply plan.
-    pub plan_id: Option<String>,
-    /// Git reference the operation ran against, when any.
-    pub reference: Option<String>,
-    /// Outcome of the operation, such as `accepted` or `succeeded`.
-    pub result: String,
-    /// Free-form operation detail; hashes and names only, never secrets.
-    pub detail: Value,
+    /// The operation record this entry sequenced.
+    pub record: OpLogRecord,
 }
 
 /// The operation log file and the chain it appends to.

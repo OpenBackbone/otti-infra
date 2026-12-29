@@ -6,16 +6,14 @@
 
 use crate::error::WorkflowError;
 use crate::otti_client::HttpRequester;
+use crate::teardown::DataDisposition;
+use crate::topology::TargetSelection;
 
 /// Inputs of one dispatched deploy workflow run.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct WorkflowInputs {
-    /// Target scope argument, such as `workloads` or `ingress`.
-    pub scope: Option<String>,
-    /// Workload project names the run deploys.
-    pub projects: Vec<String>,
-    /// Host ids or aliases limiting the run.
-    pub hosts: Vec<String>,
+    /// Target selection the run deploys.
+    pub selection: TargetSelection,
     /// Whether the run only reports what it would change.
     pub dry_run: bool,
     /// Actor the run records for its Otti change.
@@ -23,7 +21,7 @@ pub struct WorkflowInputs {
     /// Base reference the run diffs or plans against.
     pub base_reference: String,
     /// Explicit data disposition of teardown targets in the plan.
-    pub data_disposition: Option<String>,
+    pub data_disposition: Option<DataDisposition>,
     /// Plan the dispatch executes, binding inputs to the approved plan.
     pub plan_id: String,
 }
@@ -73,7 +71,7 @@ pub struct HttpWorkflowDispatcher {
     /// Bearer token with workflow-dispatch permission.
     pub token: String,
     /// Requester sending the dispatch and polling requests.
-    pub requester: Box<dyn HttpRequester>,
+    pub requester: Box<dyn HttpRequester + Send>,
 }
 
 impl HttpWorkflowDispatcher {
@@ -82,7 +80,7 @@ impl HttpWorkflowDispatcher {
         _base_url: String,
         _repository: String,
         _token: String,
-        _requester: Box<dyn HttpRequester>,
+        _requester: Box<dyn HttpRequester + Send>,
     ) -> Self {
         todo!("workflow dispatcher construction")
     }

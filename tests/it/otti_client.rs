@@ -509,6 +509,7 @@ fn ureq_requester_rejects_unknown_method() {
         token: "token".to_string(),
         body: Vec::new(),
         timeout_seconds: 1,
+        headers: Vec::new(),
     };
     let error = requester.send(&request).expect_err("method rejected");
     assert_eq!(error, "unsupported HTTP method `DELETE`");

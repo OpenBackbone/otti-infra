@@ -10,6 +10,8 @@ use crate::config::Config;
 use crate::error::ServeError;
 use crate::git_sync::GitSync;
 use crate::op_log::OpLog;
+use crate::otti_client::HttpResponse;
+use crate::teardown::DataDisposition;
 use crate::topology::{Target, TargetSelection};
 use crate::workflow::WorkflowDispatcher;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +19,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 /// Settings of one service process.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct ServeArguments {
     /// Bind address of the HTTP listener (host and port).
     pub bind_address: String,
@@ -65,27 +67,8 @@ impl fmt::Debug for ServeArguments {
     }
 }
 
-impl Default for ServeArguments {
-    fn default() -> Self {
-        Self {
-            bind_address: String::new(),
-            read_token: String::new(),
-            write_token: String::new(),
-            state_directory: PathBuf::new(),
-            repository_directory: PathBuf::new(),
-            remote_url: String::new(),
-            reference: String::new(),
-            otti_server: None,
-            otti_read_token: String::new(),
-            otti_write_token: String::new(),
-            workflow: None,
-            auto_reconcile: false,
-        }
-    }
-}
-
 /// One parsed incoming HTTP request of the service.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ServeHttpRequest {
     /// HTTP method, such as `GET` or `POST`.
     pub method: String,
@@ -99,13 +82,29 @@ pub struct ServeHttpRequest {
     pub body: Vec<u8>,
 }
 
-/// One outgoing HTTP response of the service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServeHttpResponse {
-    /// HTTP status code.
-    pub status: u16,
-    /// Raw response body bytes.
-    pub body: Vec<u8>,
+impl fmt::Debug for ServeHttpRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: Vec<(&String, &str)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                let shown =
+                    match name.eq_ignore_ascii_case(crate::constant::HTTP_AUTHORIZATION_HEADER) {
+                        true => crate::constant::REDACTED_TOKEN_TEXT,
+                        false => value.as_str(),
+                    };
+                (name, shown)
+            })
+            .collect();
+        formatter
+            .debug_struct("ServeHttpRequest")
+            .field("method", &self.method)
+            .field("path", &self.path)
+            .field("query", &self.query)
+            .field("headers", &headers)
+            .field("body", &self.body)
+            .finish()
+    }
 }
 
 /// One plan-bound apply: resolved targets, pending removals, plan digest.
@@ -115,6 +114,10 @@ pub struct ApplyPlan {
     pub targets: Vec<Target>,
     /// Labels of applied targets the plan removes and must tear down.
     pub removals: Vec<String>,
+    /// Reference whose config the plan was built from.
+    pub reference: String,
+    /// Explicit data disposition of the removals, when the plan carries any.
+    pub data_disposition: Option<DataDisposition>,
     /// Digest binding the apply request to exactly this plan.
     pub plan_id: String,
 }
@@ -130,7 +133,7 @@ pub struct ServeState {
     /// Synchronizer of the instance repository.
     pub git_sync: GitSync,
     /// Workflow dispatcher for apply operations, when configured.
-    pub dispatcher: Option<Box<dyn WorkflowDispatcher>>,
+    pub dispatcher: Option<Box<dyn WorkflowDispatcher + Send>>,
     /// Labels of targets the op log records as applied.
     pub applied_labels: BTreeSet<String>,
 }
@@ -138,7 +141,7 @@ pub struct ServeState {
 /// Handles one request against the service state and returns the response.
 ///
 /// Authentication is checked inside, before routing.
-pub fn handle_request(_state: &ServeState, _request: &ServeHttpRequest) -> ServeHttpResponse {
+pub fn handle_request(_state: &ServeState, _request: &ServeHttpRequest) -> HttpResponse {
     todo!("serve request handling")
 }
 
@@ -155,6 +158,8 @@ pub fn build_apply_plan(
     _config: &Config,
     _selection: &TargetSelection,
     _applied_labels: &BTreeSet<String>,
+    _reference: &str,
+    _data_disposition: Option<DataDisposition>,
 ) -> Result<ApplyPlan, ServeError> {
     todo!("apply plan")
 }
@@ -164,7 +169,7 @@ pub fn build_plan_id(
     _targets: &[Target],
     _removals: &[String],
     _reference: &str,
-    _data_disposition: Option<&str>,
+    _data_disposition: Option<DataDisposition>,
 ) -> String {
     todo!("plan id")
 }

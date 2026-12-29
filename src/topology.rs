@@ -69,7 +69,7 @@ impl Target {
 }
 
 /// The selections that resolve into targets, mirroring `apply.py` flags.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct TargetSelection {
     /// Explicit workload projects.
     pub projects: Vec<String>,
