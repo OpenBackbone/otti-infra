@@ -1,0 +1,9 @@
+# Rendered from config/; do not edit.
+http:
+  routers:
+    admin-dashboard:
+      entryPoints:
+      - management
+      rule: Host(`traefik.example.com`) && (Path(`/dashboard`) || PathPrefix(`/dashboard/`)
+        || PathPrefix(`/api/`)) && (Method(`GET`) || Method(`HEAD`))
+      service: api@internal

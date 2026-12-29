@@ -1,7 +1,9 @@
 //! Config loading and validation through the public API.
 
 use otti_infra::config::load_config;
+use otti_infra::constant as keys;
 use otti_infra::constant::{HOSTS_FILE, WORKLOADS_DIRECTORY};
+use serde_json::Value;
 
 use crate::common;
 
@@ -486,4 +488,144 @@ fn rejects_duplicate_host_id_key_spaced() {
             hosts_path.display()
         )
     );
+}
+
+/// Rejects a host whose parent references an unknown host.
+#[test]
+fn rejects_dangling_parent_host() {
+    let (_directory, config_directory) =
+        common::build_example_config_with_edit(HOSTS_FILE, |document| {
+            let hosts = document
+                .get_mut(keys::HOSTS_KEY)
+                .and_then(Value::as_array_mut)
+                .expect("hosts list");
+            let worker = hosts
+                .iter_mut()
+                .find(|host| {
+                    host.get(keys::ID_KEY).and_then(Value::as_str)
+                        == Some(common::constant::WORKER_HOST_ID)
+                })
+                .expect("worker host exists");
+            worker[keys::PARENT_KEY] =
+                Value::String(common::constant::MISSING_PARENT_HOST_ID.to_string());
+        });
+    let error = load_config(&config_directory)
+        .err()
+        .expect("dangling parent host is rejected");
+    assert_eq!(error.0, common::constant::DANGLING_PARENT_HOST_ERROR);
+}
+
+/// Rejects routes when the instance has no ingress_routing role.
+#[test]
+fn rejects_routes_without_ingress_routing_role() {
+    let (_directory, config_directory) =
+        common::build_example_config_with_edit(keys::INSTANCE_FILE, |document| {
+            document
+                .get_mut(keys::ROLES_KEY)
+                .and_then(Value::as_object_mut)
+                .expect("instance roles")
+                .remove(keys::ROLE_INGRESS_ROUTING);
+        });
+    let error = load_config(&config_directory)
+        .err()
+        .expect("missing ingress routing role is rejected");
+    assert_eq!(error.0, common::constant::MISSING_INGRESS_ROUTING_ERROR);
+}
+
+/// Rejects a route hostname outside the instance zone.
+#[test]
+fn rejects_route_hostname_outside_zone() {
+    let (_directory, config_directory) =
+        common::build_example_config_with_edit(keys::ROUTES_FILE, |document| {
+            let routes = document
+                .get_mut(keys::ROUTES_KEY)
+                .and_then(Value::as_array_mut)
+                .expect("route entries");
+            let app = routes
+                .iter_mut()
+                .find(|route| {
+                    route.get(keys::NAME_KEY).and_then(Value::as_str)
+                        == Some(common::constant::APP_ROUTE_NAME)
+                })
+                .expect("app route exists");
+            app[keys::HOSTNAME_KEY] =
+                Value::String(common::constant::INVALID_ROUTE_HOSTNAME.to_string());
+        });
+    let error = load_config(&config_directory)
+        .err()
+        .expect("invalid route hostname is rejected");
+    let routes_path = config_directory.join(keys::ROUTES_FILE);
+    assert_eq!(
+        error.0,
+        format!(
+            "{}: {}[0].hostname: route `{}`: hostname must be one label under zone `{}`",
+            routes_path.display(),
+            keys::ROUTES_JSON_PATH,
+            common::constant::INVALID_ROUTE_HOSTNAME,
+            common::constant::EXAMPLE_ZONE
+        )
+    );
+}
+
+/// Keeps the workload block of a route in the normalized routes document.
+#[test]
+fn normalizes_workload_route() {
+    let (_directory, config) =
+        common::load_example_config_with_route_entry(common::constant::WORKLOAD_ROUTE_ENTRY_NAME);
+    let routes = config.routes.as_ref().expect("routes configured");
+    let route_entries = routes
+        .get(keys::ROUTES_KEY)
+        .and_then(Value::as_array)
+        .expect("route entries configured");
+    let expected = common::read_route_entry(common::constant::WORKLOAD_ROUTE_ENTRY_NAME);
+    let expected_name = expected
+        .get(keys::NAME_KEY)
+        .and_then(Value::as_str)
+        .expect("workload route entry name");
+    let route = route_entries
+        .iter()
+        .find(|entry| entry.get(keys::NAME_KEY).and_then(Value::as_str) == Some(expected_name))
+        .expect("workload route normalized");
+    assert_eq!(
+        route.get(keys::WORKLOAD_KEY),
+        expected.get(keys::WORKLOAD_KEY)
+    );
+}
+
+/// Keeps the example protected route fields in the normalized routes document.
+#[test]
+fn normalizes_example_protected_routes() {
+    let (_directory, config) = common::load_example_config(None);
+    let routes = config.routes.as_ref().expect("routes configured");
+    let protected_routes = routes
+        .get(keys::PROTECTED_ROUTES_KEY)
+        .and_then(Value::as_array)
+        .expect("protected routes configured");
+    assert_eq!(protected_routes.len(), 1);
+    let entry = protected_routes[0]
+        .as_object()
+        .expect("protected route normalized");
+    assert_eq!(
+        entry.get(keys::ROUTE_KEY).and_then(Value::as_str),
+        Some(common::constant::DEMO_PROJECT)
+    );
+    assert_eq!(
+        entry.get(keys::HOSTNAME_KEY).and_then(Value::as_str),
+        Some(common::constant::DEMO_PROJECT)
+    );
+    assert_eq!(
+        entry.get(keys::VIA_KEY).and_then(Value::as_str),
+        Some(keys::VIA_TRAEFIK)
+    );
+    assert_eq!(
+        entry.get(keys::ACCESS_KEY).and_then(Value::as_str),
+        Some(keys::ACCESS_BROWSER_MFA)
+    );
+    assert_eq!(
+        entry
+            .get(keys::ALLOW_MFA_BYPASS_KEY)
+            .and_then(Value::as_bool),
+        Some(false)
+    );
+    assert_eq!(entry.get(keys::TARGET_KEY), Some(&Value::Null));
 }

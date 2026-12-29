@@ -1,0 +1,8 @@
+# Rendered from config/; do not edit.
+services:
+  traefik:
+    labels:
+      io.otti.route.traefik.host: traefik.example.com
+      io.otti.route.traefik.via: svc:edge-01/caddy/caddy,svc:edge-01/homelab-ingress-auth/authelia
+      io.otti.route.traefik.note: browser-mfa route to the fixed Traefik management
+        listener

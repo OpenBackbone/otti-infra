@@ -1,0 +1,22 @@
+format: 1
+image: demo:sha-000000000001
+host: control-01
+build_on: worker-01
+env:
+  DEMO_MESSAGE: hello
+  HOST_ID: "{host.control-01.id}"
+  HOST_LAN: "{host.control-01.lan}"
+  HOST_MESH: "{host.edge-01.mesh}"
+  HOST_PUBLIC: "{host.edge-01.public}"
+  WORKLOAD_HOST: "{workload.demo.host}"
+  WORKLOAD_LAN: "{workload.demo.lan}"
+  WORKLOAD_MESH: "{workload.demo.mesh}"
+  ROLE_ID: "{role.ingress_edge.id}"
+  ROLE_MESH: "{role.ingress_edge.mesh}"
+  ROLE_PUBLIC: "{role.ingress_edge.public}"
+  ROUTING_ID: "{role.ingress_routing.id}"
+  ROUTE_HOSTNAME: "{route.app.hostname}"
+  ROUTE_COMPOSE_HOSTNAME: "{route.demo.hostname}"
+  ZONE: "{zone}"
+  GIT_BASE: "{forge.git_base}"
+  COMBINED: "{host.edge-01.id}@{role.ingress_edge.mesh}:{zone}"

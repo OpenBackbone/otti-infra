@@ -1,25 +1,11 @@
 //! Workload render emitters against the Python engine's example outputs.
 
-use otti_infra::config::{Config, load_config};
+use otti_infra::config::Config;
 use otti_infra::constant as keys;
 use otti_infra::render_workloads;
 use serde_json::Value;
 
 use crate::common;
-
-/// Reads one expected rendered artifact of the example config.
-fn read_expected_output(relative_path: &str) -> String {
-    let path = common::constant::fixture_directory(common::constant::RENDERED_EXAMPLE_NAME)
-        .join(relative_path);
-    std::fs::read_to_string(&path).expect("expected rendered output exists")
-}
-
-/// Loads the synthetic example config.
-fn load_example_config() -> (tempfile::TempDir, Config) {
-    let (directory, config_directory) = common::build_example_config(None);
-    let config = load_config(&config_directory).expect("example config loads");
-    (directory, config)
-}
 
 /// Builds the demo workload's expected env output path.
 fn demo_env_path() -> String {
@@ -43,56 +29,78 @@ fn demo_override_path() -> String {
     )
 }
 
-/// Renders the demo workload env byte-identically to the Python engine.
-#[test]
-fn renders_workload_env() {
-    let (_directory, config) = load_example_config();
+/// Renders the demo workload env and compares it with one fixture directory.
+fn assert_demo_env(fixture_name: &str, config: &Config) {
     let rendered = render_workloads::render_workload_env(
-        &config,
+        config,
         &common::repository_root(),
         common::constant::DEMO_PROJECT,
     )
     .expect("workload env renders");
-    assert_eq!(rendered, read_expected_output(&demo_env_path()));
+    common::assert_rendered_output_matches(fixture_name, &demo_env_path(), &rendered);
+}
+
+/// Renders the demo workload env byte-identically to the Python engine.
+#[test]
+fn renders_workload_env() {
+    let (_directory, config) = common::load_example_config(None);
+    assert_demo_env(common::constant::RENDERED_EXAMPLE_NAME, &config);
+}
+
+/// Resolves every template reference kind byte-identically to the Python engine.
+#[test]
+fn renders_workload_env_with_template_references() {
+    let (_directory, config) =
+        common::load_example_config(Some(common::constant::WORKLOAD_TEMPLATE_ENV_VARIANT));
+    assert_demo_env(
+        common::constant::RENDERED_WORKLOAD_TEMPLATE_ENV_NAME,
+        &config,
+    );
 }
 
 /// Renders the demo Compose override byte-identically to the Python engine.
 #[test]
 fn renders_workload_override() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered =
         render_workloads::build_workload_override_dict(&config, common::constant::DEMO_PROJECT)
             .expect("workload override renders")
             .expect("demo override exists");
     assert_eq!(
         render_workloads::yaml_document_text(&rendered).expect("override yaml renders"),
-        read_expected_output(&demo_override_path())
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            &demo_override_path()
+        )
     );
 }
 
 /// Renders the public Alloy config byte-identically to the Python engine.
 #[test]
 fn renders_public_alloy() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered = render_workloads::render_public_alloy(&config, &common::repository_root())
         .expect("alloy renders");
     assert_eq!(
         rendered,
-        read_expected_output(keys::OUTPUT_AGENT_PUBLIC_ALLOY)
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_AGENT_PUBLIC_ALLOY
+        )
     );
 }
 
 /// Renders every workload output byte-identically to the Python engine.
 #[test]
 fn renders_workload_outputs() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let outputs = render_workloads::render_workload_outputs(&config, &common::repository_root())
         .expect("outputs render");
     assert_eq!(outputs.len(), 3, "three workload artifacts render");
     for (relative_path, text) in &outputs {
         assert_eq!(
             text,
-            &read_expected_output(relative_path),
+            &common::read_expected_output(common::constant::RENDERED_EXAMPLE_NAME, relative_path),
             "output {}",
             relative_path
         );
@@ -102,7 +110,7 @@ fn renders_workload_outputs() {
 /// Renders the Prometheus config byte-identically to the Python engine.
 #[test]
 fn renders_observability_prometheus() {
-    let (_directory, mut config) = load_example_config();
+    let (_directory, mut config) = common::load_example_config(None);
     let demo = config.workloads[common::constant::DEMO_PROJECT].clone();
     config
         .workloads
@@ -111,7 +119,10 @@ fn renders_observability_prometheus() {
         render_workloads::render_observability_prometheus(&config).expect("prometheus renders");
     assert_eq!(
         rendered,
-        read_expected_output(keys::OUTPUT_OBSERVABILITY_PROMETHEUS)
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_OBSERVABILITY_PROMETHEUS
+        )
     );
 }
 
@@ -127,7 +138,7 @@ fn blueprint_manifest_path(project: &str) -> String {
 
 /// Asserts a blueprint env manifest fails with the given message suffix.
 fn assert_blueprint_env_error(project: &str, suffix: &str) {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let error =
         render_workloads::blueprint_env_values(&config, &common::repository_root(), project)
             .expect_err("blueprint env fails");
@@ -157,7 +168,7 @@ fn rejects_flow_numeric_blueprint_env_key() {
 
 /// Asserts a blueprint env manifest loads `SAMPLE_ENV_KEY` with the expected string value.
 fn assert_blueprint_env_value(project: &str, expected: &str) {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let values =
         render_workloads::blueprint_env_values(&config, &common::repository_root(), project)
             .expect("blueprint env value loads");
@@ -259,7 +270,7 @@ fn rejects_tagged_boolean_blueprint_env_value() {
 /// Fails with the Python message on a `!!int` blueprint env value.
 #[test]
 fn rejects_tagged_integer_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let project = common::constant::TAGGED_INTEGER_ENV_VALUE_BLUEPRINT;
     let error =
         render_workloads::blueprint_env_values(&config, &common::repository_root(), project)
@@ -292,7 +303,7 @@ fn rejects_tagged_integer_blueprint_env_key() {
 /// Fails when a workload env value names an unknown template reference.
 #[test]
 fn rejects_unknown_template_reference() {
-    let (_directory, mut config) = load_example_config();
+    let (_directory, mut config) = common::load_example_config(None);
     let demo = config
         .workloads
         .get_mut(common::constant::DEMO_PROJECT)
