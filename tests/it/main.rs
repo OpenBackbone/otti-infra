@@ -3,6 +3,7 @@
 mod cli;
 mod common;
 mod config;
+mod diff;
 mod render_emitters;
 mod render_ingress;
 mod render_workloads;
