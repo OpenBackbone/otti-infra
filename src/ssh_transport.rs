@@ -14,7 +14,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
@@ -617,7 +619,14 @@ fn run_system_command(command: &ProcessCommand) -> Result<ProcessOutput, Transpo
         .timeout_seconds
         .map(|seconds| Instant::now() + Duration::from_secs(seconds));
     let status =
-        wait_for_process_status(&mut child, deadline, &program_text, command.timeout_seconds)?;
+        match wait_for_process_status(&mut child, deadline, &program_text, command.timeout_seconds)
+        {
+            Ok(status) => status,
+            Err(error) => {
+                threads.cancel_io.store(true, Ordering::Relaxed);
+                return Err(error);
+            }
+        };
     collect_process_output(
         status,
         &mut threads,
@@ -664,6 +673,8 @@ struct ProcessIoThreads {
     stdout_handle: Option<std::thread::JoinHandle<Vec<u8>>>,
     /// Thread reading the child stderr.
     stderr_handle: Option<std::thread::JoinHandle<Vec<u8>>>,
+    /// Set on timeout so IO threads stop between chunks and release pipes.
+    cancel_io: Arc<AtomicBool>,
 }
 
 /// Starts the stdin writer and stdout/stderr reader threads for one child.
@@ -671,33 +682,70 @@ fn start_process_io_threads(
     command: &ProcessCommand,
     child: &mut std::process::Child,
 ) -> ProcessIoThreads {
+    let cancel_io = Arc::new(AtomicBool::new(false));
     let stdin_handle = match (&command.stdin_bytes, child.stdin.take()) {
-        (Some(bytes), Some(mut stdin)) => {
+        (Some(bytes), Some(stdin)) => {
             let owned = bytes.clone();
+            let cancelled = Arc::clone(&cancel_io);
             Some(std::thread::spawn(move || {
-                let _ = stdin.write_all(&owned);
+                write_process_input(stdin, &owned, &cancelled);
             }))
         }
         _ => None,
     };
-    let stdout_handle = child.stdout.take().map(|mut stdout| {
-        std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = stdout.read_to_end(&mut buffer);
-            buffer
-        })
-    });
-    let stderr_handle = child.stderr.take().map(|mut stderr| {
-        std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = stderr.read_to_end(&mut buffer);
-            buffer
-        })
-    });
+    let stdout_cancelled = Arc::clone(&cancel_io);
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|stdout| std::thread::spawn(move || read_pipe_to_end(stdout, &stdout_cancelled)));
+    let stderr_cancelled = Arc::clone(&cancel_io);
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|stderr| std::thread::spawn(move || read_pipe_to_end(stderr, &stderr_cancelled)));
     ProcessIoThreads {
         stdin_handle,
         stdout_handle,
         stderr_handle,
+        cancel_io,
+    }
+}
+
+/// Writes process input in chunks, stopping when IO is cancelled.
+fn write_process_input(mut stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBool) {
+    for chunk in bytes.chunks(keys::PROCESS_IO_CHUNK_BYTES) {
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        if stdin.write_all(chunk).is_err() {
+            return;
+        }
+    }
+}
+
+/// Reads one pipe to its end in chunks, stopping when IO is cancelled.
+///
+/// Cancellation is observed between chunks: a thread blocked in a read on
+/// an idle pipe holds no buffered data and releases the pipe once the
+/// writer closes it or the next chunk arrives.
+fn read_pipe_to_end<R: Read>(mut pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; keys::PROCESS_IO_CHUNK_BYTES];
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return buffer;
+        }
+        match pipe.read(&mut chunk) {
+            Ok(0) => return buffer,
+            Ok(count) => {
+                if cancelled.load(Ordering::Relaxed) {
+                    return buffer;
+                }
+                buffer.extend_from_slice(&chunk[..count]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return buffer,
+        }
     }
 }
 
@@ -755,14 +803,19 @@ fn wait_for_thread<T>(handle: &std::thread::JoinHandle<T>, deadline: Option<Inst
 }
 
 /// Fails with the timeout error when one thread outlives the deadline.
+///
+/// On timeout the shared cancellation flag is set so the remaining IO
+/// threads stop between chunks instead of buffering output indefinitely.
 fn ensure_thread_finished<T>(
     handle: &Option<std::thread::JoinHandle<T>>,
+    cancelled: &AtomicBool,
     deadline: Option<Instant>,
     program_text: &str,
     timeout_seconds: Option<u64>,
 ) -> Result<(), TransportError> {
     match handle {
         Some(handle) if !wait_for_thread(handle, deadline) => {
+            cancelled.store(true, Ordering::Relaxed);
             Err(build_timeout_error(program_text, timeout_seconds))
         }
         _ => Ok(()),
@@ -783,6 +836,7 @@ fn collect_process_output(
 ) -> Result<ProcessOutput, TransportError> {
     ensure_thread_finished(
         &threads.stdin_handle,
+        &threads.cancel_io,
         deadline,
         program_text,
         timeout_seconds,
@@ -792,12 +846,14 @@ fn collect_process_output(
     }
     ensure_thread_finished(
         &threads.stdout_handle,
+        &threads.cancel_io,
         deadline,
         program_text,
         timeout_seconds,
     )?;
     ensure_thread_finished(
         &threads.stderr_handle,
+        &threads.cancel_io,
         deadline,
         program_text,
         timeout_seconds,
@@ -1555,7 +1611,7 @@ fn extract_tar_member(data: &[u8], member: &TarMember) -> Vec<u8> {
         let Ok(logical_size) = usize::try_from(member.size) else {
             return Vec::new();
         };
-        if logical_size == 0 || logical_size > isize::MAX as usize {
+        if logical_size == 0 || logical_size > keys::TAR_EXTRACTION_LIMIT_BYTES {
             return Vec::new();
         }
         let mut output: Vec<u8> = Vec::new();

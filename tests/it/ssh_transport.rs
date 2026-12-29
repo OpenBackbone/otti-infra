@@ -412,6 +412,10 @@ fn parses_tar_cases_like_cpython() {
             "pax-sparse-huge",
             BTreeMap::from([("sparse.bin".to_string(), Vec::new())]),
         ),
+        (
+            "pax-sparse-over-limit",
+            BTreeMap::from([("sparse.bin".to_string(), Vec::new())]),
+        ),
         ("newline-name", BTreeMap::new()),
         (
             "empty-file-member",
@@ -783,6 +787,35 @@ fn times_out_when_descendant_holds_output_pipe() {
     assert_eq!(
         outcome.expect_err("descendant pipe times out").to_string(),
         "process `sh` timed out after 1 seconds"
+    );
+}
+
+/// Times out promptly when a descendant keeps writing to an inherited pipe.
+#[cfg(unix)]
+#[test]
+fn times_out_when_descendant_keeps_writing() {
+    let runner = SystemProcessRunner;
+    let started = std::time::Instant::now();
+    let outcome = runner.run_command(&ProcessCommand {
+        argv: vec![
+            "sh".to_string(),
+            "-c".to_string(),
+            "for i in $(seq 1 50); do echo x; sleep 0.1; done &".to_string(),
+        ],
+        stdin_bytes: None,
+        working_directory: None,
+        timeout_seconds: Some(1),
+    });
+    assert_eq!(
+        outcome
+            .expect_err("writing descendant times out")
+            .to_string(),
+        "process `sh` timed out after 1 seconds"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_millis(3500),
+        "timeout returns promptly instead of waiting for the descendant: {:?}",
+        started.elapsed()
     );
 }
 
