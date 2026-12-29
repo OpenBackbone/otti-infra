@@ -1546,17 +1546,15 @@ fn node_matches_target(node: &GraphNode, target: &Target) -> bool {
 /// unmatched; every other target matches on project name with a named
 /// service.
 fn matches_target_segments(target: &Target, project: &str, service: &str) -> bool {
-    match get_ingress_compose_node_name(target) {
-        Some(node_name) => {
-            let segments: Vec<&str> = node_name.split(keys::PATH_SEPARATOR).collect();
-            match segments.as_slice() {
-                [expected_project, expected_service] => {
-                    project == *expected_project && service == *expected_service
-                }
-                _ => false,
-            }
+    let Some(node_name) = get_ingress_compose_node_name(target) else {
+        return project == target.name && !service.is_empty();
+    };
+    let segments: Vec<&str> = node_name.split(keys::PATH_SEPARATOR).collect();
+    match segments.as_slice() {
+        [expected_project, expected_service] => {
+            project == *expected_project && service == *expected_service
         }
-        None => project == target.name && !service.is_empty(),
+        _ => false,
     }
 }
 
