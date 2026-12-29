@@ -6,7 +6,7 @@
 
 use crate::constant as keys;
 use crate::error::WorkflowError;
-use crate::otti_client::{HttpRequest, HttpRequester, quote_path_segment};
+use crate::otti_client::{HttpRequest, HttpRequester, quote_path_segment, redact_token};
 use crate::render_emitters::build_templated_text;
 use crate::teardown::DataDisposition;
 use crate::topology::TargetSelection;
@@ -191,11 +191,12 @@ impl HttpWorkflowDispatcher {
     ) -> Result<crate::otti_client::HttpResponse, WorkflowError> {
         let request = self.build_request(keys::HTTP_METHOD_GET, url, Vec::new());
         self.requester.send(&request).map_err(|detail| {
+            let redacted = redact_token(&detail, &self.token);
             build_workflow_error(
                 failure_template,
                 &[
                     (keys::PATH_PLACEHOLDER, url),
-                    (keys::DETAIL_PLACEHOLDER, &detail),
+                    (keys::DETAIL_PLACEHOLDER, &redacted),
                 ],
             )
         })
@@ -206,8 +207,11 @@ impl WorkflowDispatcher for HttpWorkflowDispatcher {
     /// Dispatches one workflow at one reference with the run inputs.
     ///
     /// The git host answers a dispatch with `204` and no run id, so the
-    /// runs list is read before and after the dispatch; the smallest run
-    /// id above the pre-dispatch maximum ids the new run.
+    /// runs list is read before and after the dispatch. Exactly one new
+    /// run id above the pre-dispatch maximum must appear: zero means the
+    /// dispatch created no run, more than one is ambiguous under a
+    /// concurrent dispatch and fails closed instead of risking polling
+    /// another dispatch's run.
     fn dispatch(
         &self,
         workflow: &str,
@@ -231,19 +235,26 @@ impl WorkflowDispatcher for HttpWorkflowDispatcher {
         );
         self.send_dispatch(workflow, &dispatch_url, reference, inputs)?;
         let after_ids = self.list_run_ids(&runs_url)?;
-        let new_run_id = after_ids
-            .iter()
-            .filter(|run_id| **run_id > before_maximum)
-            .min()
-            .copied();
-        match new_run_id {
-            Some(run_id) => Ok(WorkflowRun {
+        let new_run_ids: Vec<u64> = after_ids
+            .into_iter()
+            .filter(|run_id| *run_id > before_maximum)
+            .collect();
+        match new_run_ids.as_slice() {
+            [run_id] => Ok(WorkflowRun {
                 id: run_id.to_string(),
             }),
-            None => Err(build_workflow_error(
+            [] => Err(build_workflow_error(
                 keys::WORKFLOW_RUN_NOT_CREATED_MESSAGE,
                 &[
                     (keys::WORKFLOW_PLACEHOLDER, workflow),
+                    (keys::PATH_PLACEHOLDER, &runs_url),
+                ],
+            )),
+            _ => Err(build_workflow_error(
+                keys::WORKFLOW_RUN_AMBIGUOUS_MESSAGE,
+                &[
+                    (keys::WORKFLOW_PLACEHOLDER, workflow),
+                    (keys::COUNT_PLACEHOLDER, &new_run_ids.len().to_string()),
                     (keys::PATH_PLACEHOLDER, &runs_url),
                 ],
             )),
@@ -277,12 +288,13 @@ impl HttpWorkflowDispatcher {
             build_dispatch_body(reference, inputs),
         );
         let response = self.requester.send(&request).map_err(|detail| {
+            let redacted = redact_token(&detail, &self.token);
             build_workflow_error(
                 keys::WORKFLOW_DISPATCH_FAILED_MESSAGE,
                 &[
                     (keys::WORKFLOW_PLACEHOLDER, workflow),
                     (keys::PATH_PLACEHOLDER, url),
-                    (keys::DETAIL_PLACEHOLDER, &detail),
+                    (keys::DETAIL_PLACEHOLDER, &redacted),
                 ],
             )
         })?;
@@ -410,9 +422,9 @@ fn map_run_status(
             | keys::WORKFLOW_RUN_STATUS_PENDING
             | keys::WORKFLOW_RUN_STATUS_REQUESTED
             | keys::WORKFLOW_RUN_STATUS_WAITING,
-            _,
+            "",
         ) => Ok(WorkflowRunStatus::Queued),
-        (keys::WORKFLOW_RUN_STATUS_IN_PROGRESS, _) => Ok(WorkflowRunStatus::Running),
+        (keys::WORKFLOW_RUN_STATUS_IN_PROGRESS, "") => Ok(WorkflowRunStatus::Running),
         (
             keys::WORKFLOW_RUN_STATUS_COMPLETED,
             keys::WORKFLOW_RUN_CONCLUSION_SUCCESS | keys::WORKFLOW_RUN_CONCLUSION_SKIPPED,

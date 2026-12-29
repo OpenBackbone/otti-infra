@@ -4,7 +4,6 @@ use crate::common;
 use crate::common::constant as test_keys;
 use crate::common::{FakeTransport, RecordedCall};
 use otti_infra::error::ApplyError;
-use otti_infra::otti_client::HttpRequest;
 use otti_infra::ssh_transport::RemoteTransport;
 use otti_infra::teardown::{
     DataDisposition, TeardownArguments, build_teardown_script,
@@ -275,10 +274,7 @@ fn run_teardown_with_otti(
     close_on_error: bool,
     failing: bool,
     fixture_files: &[&str],
-) -> (
-    Result<(), ApplyError>,
-    Rc<std::cell::RefCell<Vec<HttpRequest>>>,
-) {
+) -> (Result<(), ApplyError>, common::ScriptedOttiRequests) {
     let directory = tempfile::tempdir().expect("tempdir");
     let token_path = common::write_scripted_token_file(directory.path());
     let config = common::load_bundle_config();
@@ -318,7 +314,7 @@ fn opens_and_closes_otti_change_on_teardown_success() {
         &[test_keys::OTTI_OPEN_ID_FILE, test_keys::OTTI_CLOSE_OK_FILE],
     );
     outcome.expect("teardown with otti succeeds");
-    let recorded = requests.borrow();
+    let recorded = common::read_recorded_http_requests(&requests);
     assert_eq!(recorded.len(), 2);
     assert_eq!(recorded[0].token, test_keys::SCRIPTED_OTTI_TOKEN);
     let open_body = String::from_utf8_lossy(&recorded[0].body);
@@ -345,7 +341,7 @@ fn closes_otti_change_after_teardown_failure_with_close_on_error() {
     );
     let error = outcome.expect_err("failing teardown surfaces");
     assert_eq!(error.0, "teardown failed for workload:demo: remote boom");
-    assert_eq!(requests.borrow().len(), 2);
+    assert_eq!(common::read_recorded_http_requests(&requests).len(), 2);
 }
 
 /// Leaves the Otti change open after a failed teardown without `--close-on-error`.
@@ -354,7 +350,7 @@ fn leaves_otti_change_open_after_teardown_failure_without_close_on_error() {
     let (outcome, requests) = run_teardown_with_otti(false, true, &[test_keys::OTTI_OPEN_ID_FILE]);
     let error = outcome.expect_err("failing teardown surfaces");
     assert_eq!(error.0, "teardown failed for workload:demo: remote boom");
-    assert_eq!(requests.borrow().len(), 1);
+    assert_eq!(common::read_recorded_http_requests(&requests).len(), 1);
 }
 
 /// Copies one stub program fixture into the bin directory, executable.

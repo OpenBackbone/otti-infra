@@ -2606,3 +2606,7 @@ pub const WORKFLOW_RUN_PARSE_FAILED_MESSAGE: &str =
 /// Error template when one run reports an unrecognized status.
 pub const WORKFLOW_RUN_UNKNOWN_STATUS_MESSAGE: &str =
     "unknown workflow run status `{status}` with conclusion `{conclusion}` at `{path}`";
+/// Message placeholder of a counted quantity in workflow errors.
+pub const COUNT_PLACEHOLDER: &str = "{count}";
+/// Error template when one dispatch created several new runs.
+pub const WORKFLOW_RUN_AMBIGUOUS_MESSAGE: &str = "dispatch of workflow `{workflow}` created {count} new runs at `{path}`; cannot correlate the dispatched run";

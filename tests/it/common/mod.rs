@@ -16,7 +16,6 @@ use otti_infra::topology::Target;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 /// Runs one git command in one directory, asserts success, returns trimmed stdout.
@@ -190,34 +189,17 @@ pub fn build_demo_target() -> Target {
 }
 
 /// A scripted HTTP requester recording requests and replaying responses.
+///
+/// Shared behind `Arc<Mutex<...>>` so one fake serves both plain clients
+/// and dispatchers holding `Box<dyn HttpRequester + Send + Sync>`.
 pub struct FakeHttpRequester {
-    /// Recorded requests, shared with the owning test.
-    pub requests: Rc<RefCell<Vec<HttpRequest>>>,
-    /// Scripted outcomes to replay in order.
-    pub outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
-}
-
-impl HttpRequester for FakeHttpRequester {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        self.requests.borrow_mut().push(request.clone());
-        let mut outcomes = self.outcomes.borrow_mut();
-        if outcomes.is_empty() {
-            return Err("no scripted response".to_string());
-        }
-        outcomes.remove(0)
-    }
-}
-
-/// A scripted HTTP requester that can cross threads, for dispatchers
-/// holding `Box<dyn HttpRequester + Send + Sync>`.
-pub struct SendFakeHttpRequester {
     /// Recorded requests, shared with the owning test.
     pub requests: Arc<Mutex<Vec<HttpRequest>>>,
     /// Scripted outcomes to replay in order.
     pub outcomes: Arc<Mutex<VecDeque<Result<HttpResponse, String>>>>,
 }
 
-impl HttpRequester for SendFakeHttpRequester {
+impl HttpRequester for FakeHttpRequester {
     fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
         self.requests
             .lock()
@@ -227,20 +209,25 @@ impl HttpRequester for SendFakeHttpRequester {
             .lock()
             .expect("fake outcomes lock")
             .pop_front()
-            .unwrap_or_else(|| Err("no scripted response".to_string()))
+            .unwrap_or_else(|| Err(constant::FAKE_HTTP_REQUESTER_EMPTY_MESSAGE.to_string()))
     }
 }
 
-/// Builds one thread-crossing fake requester with scripted outcomes.
-pub fn build_send_fake_http_requester(
+/// Builds one fake requester with scripted outcomes and its recording.
+pub fn build_fake_http_requester(
     outcomes: Vec<Result<HttpResponse, String>>,
-) -> (SendFakeHttpRequester, Arc<Mutex<Vec<HttpRequest>>>) {
+) -> (FakeHttpRequester, Arc<Mutex<Vec<HttpRequest>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
-    let requester = SendFakeHttpRequester {
+    let requester = FakeHttpRequester {
         requests: Arc::clone(&requests),
         outcomes: Arc::new(Mutex::new(VecDeque::from(outcomes))),
     };
     (requester, requests)
+}
+
+/// Reads the requests recorded by one fake requester.
+pub fn read_recorded_http_requests(requests: &Arc<Mutex<Vec<HttpRequest>>>) -> Vec<HttpRequest> {
+    requests.lock().expect("fake requests lock").clone()
 }
 
 /// Builds one scripted HTTP response with a raw body.
@@ -259,9 +246,7 @@ pub fn read_otti_client_case_bytes(file_name: &str) -> Vec<u8> {
 }
 
 /// Builds successful scripted outcomes from Otti client fixture files.
-pub fn build_otti_outcomes(
-    fixture_files: &[&str],
-) -> Rc<RefCell<Vec<Result<HttpResponse, String>>>> {
+pub fn build_otti_outcomes(fixture_files: &[&str]) -> Vec<Result<HttpResponse, String>> {
     let outcomes: Vec<Result<HttpResponse, String>> = fixture_files
         .iter()
         .map(|file_name| {
@@ -271,7 +256,7 @@ pub fn build_otti_outcomes(
             )
         })
         .collect();
-    Rc::new(RefCell::new(outcomes))
+    outcomes
 }
 
 /// One call recorded on the fake transport.
@@ -468,13 +453,14 @@ impl RemoteTransport for FakeTransport {
 
 /// Builds an Otti client factory recording requests against scripted outcomes.
 pub fn build_fake_otti_factory(
-    requests: Rc<RefCell<Vec<HttpRequest>>>,
-    outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
+    requests: Arc<Mutex<Vec<HttpRequest>>>,
+    outcomes: Vec<Result<HttpResponse, String>>,
 ) -> impl FnMut(&str, &str) -> Result<OttiClient, OttiError> {
+    let outcomes = Arc::new(Mutex::new(VecDeque::from(outcomes)));
     move |server_url: &str, token: &str| {
         let requester = FakeHttpRequester {
-            requests: Rc::clone(&requests),
-            outcomes: Rc::clone(&outcomes),
+            requests: Arc::clone(&requests),
+            outcomes: Arc::clone(&outcomes),
         };
         OttiClient::with_requester(
             server_url,
@@ -497,15 +483,15 @@ pub fn write_scripted_token_file(directory: &Path) -> PathBuf {
 }
 
 /// Recorded requests of one scripted Otti server, shared with its test.
-pub type ScriptedOttiRequests = Rc<RefCell<Vec<HttpRequest>>>;
+pub type ScriptedOttiRequests = Arc<Mutex<Vec<HttpRequest>>>;
 
 /// Builds scripted Otti outcomes and a recording factory for lifecycle tests.
 pub fn build_scripted_otti_factory(
     fixture_files: &[&str],
 ) -> (ScriptedOttiRequests, Box<OttiClientFactory<'static>>) {
-    let requests = Rc::new(RefCell::new(Vec::new()));
+    let requests = Arc::new(Mutex::new(Vec::new()));
     let outcomes = build_otti_outcomes(fixture_files);
-    let factory = build_fake_otti_factory(Rc::clone(&requests), outcomes);
+    let factory = build_fake_otti_factory(Arc::clone(&requests), outcomes);
     (
         requests,
         Box::new(factory) as Box<OttiClientFactory<'static>>,

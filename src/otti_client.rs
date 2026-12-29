@@ -383,7 +383,7 @@ impl OttiClient {
 }
 
 /// Removes the bearer token from one error detail, like the Python engine.
-fn redact_token(detail: &str, token: &str) -> String {
+pub(crate) fn redact_token(detail: &str, token: &str) -> String {
     if token.is_empty() {
         detail.to_string()
     } else {

@@ -11,14 +11,11 @@ use otti_infra::apply::{
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::BUNDLE_FILE_MODE;
 use otti_infra::error::TransportError;
-use otti_infra::otti_client::HttpRequest;
 use otti_infra::render_workloads::ManifestValue;
 use otti_infra::ssh_transport::{ProcessCommand, ProcessOutput, ProcessRunner, RemoteTransport};
 use otti_infra::topology::Target;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::rc::Rc;
 
 /// Builds one fake-target bundle with a typed service document and text files.
 fn build_fake_bundle(
@@ -919,7 +916,7 @@ fn run_apply_with_otti(
     fixture_files: &[&str],
 ) -> (
     Result<(), otti_infra::error::ApplyError>,
-    Rc<RefCell<Vec<HttpRequest>>>,
+    common::ScriptedOttiRequests,
 ) {
     let directory = tempfile::tempdir().expect("tempdir");
     let token_path = common::write_scripted_token_file(directory.path());
@@ -963,7 +960,7 @@ fn opens_and_closes_otti_change_on_success() {
         &[test_keys::OTTI_OPEN_ID_FILE, test_keys::OTTI_CLOSE_OK_FILE],
     );
     outcome.expect("apply with otti succeeds");
-    let recorded = requests.borrow();
+    let recorded = common::read_recorded_http_requests(&requests);
     assert_eq!(recorded.len(), 2);
     assert_eq!(recorded[0].method, otti_infra::constant::HTTP_METHOD_POST);
     assert_eq!(
@@ -999,7 +996,7 @@ fn closes_otti_change_after_failure_with_close_on_error() {
     );
     let error = outcome.expect_err("failing apply surfaces");
     assert_eq!(error.0, "apply failed for workload:demo: remote boom");
-    let recorded = requests.borrow();
+    let recorded = common::read_recorded_http_requests(&requests);
     assert_eq!(recorded.len(), 2);
     assert!(
         recorded[1]
@@ -1016,5 +1013,5 @@ fn leaves_otti_change_open_after_failure_without_close_on_error() {
     let (outcome, requests) = run_apply_with_otti(false, true, &[test_keys::OTTI_OPEN_ID_FILE]);
     let error = outcome.expect_err("failing apply surfaces");
     assert_eq!(error.0, "apply failed for workload:demo: remote boom");
-    assert_eq!(requests.borrow().len(), 1);
+    assert_eq!(common::read_recorded_http_requests(&requests).len(), 1);
 }
