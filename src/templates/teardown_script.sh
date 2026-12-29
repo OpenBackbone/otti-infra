@@ -24,7 +24,17 @@ if $PRIV test -L "$data"; then
   echo 'refusing symlink data directory' >&2
   exit 2
 fi
+bundle_exists=
 if $PRIV test -e "$dir"; then
+  bundle_exists=1
+else
+  inspect_status=$?
+  if [ "$inspect_status" -ne 1 ]; then
+    echo 'cannot inspect bundle directory' >&2
+    exit 2
+  fi
+fi
+if [ -n "$bundle_exists" ]; then
   compose_file=
   if $PRIV test -f "$dir/{primary_compose_file}"; then
     compose_file={primary_compose_file}

@@ -275,3 +275,5 @@ pub const HTTP_SUCCESS_STATUS: u16 = 200;
 pub const SCRIPTED_OTTI_TOKEN: &str = "secret-token";
 /// Base URL of the scripted Otti server used by lifecycle tests.
 pub const SCRIPTED_OTTI_SERVER_URL: &str = "http://otti.example:9000";
+/// Fixture directory of the teardown script stub programs.
+pub const TEARDOWN_STUBS_NAME: &str = "teardown_stubs";

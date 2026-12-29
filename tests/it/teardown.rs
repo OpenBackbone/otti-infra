@@ -7,11 +7,12 @@ use otti_infra::error::ApplyError;
 use otti_infra::otti_client::HttpRequest;
 use otti_infra::ssh_transport::RemoteTransport;
 use otti_infra::teardown::{
-    DataDisposition, TeardownArguments, build_teardown_script, resolve_teardown_targets,
-    run_teardown, teardown_target,
+    DataDisposition, TeardownArguments, build_teardown_script,
+    build_teardown_script_with_data_root, resolve_teardown_targets, run_teardown, teardown_target,
 };
 use otti_infra::topology::Target;
 use std::cell::Cell;
+use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
 
 /// Builds one fabricated target on the demo target's host.
@@ -356,12 +357,12 @@ fn leaves_otti_change_open_after_teardown_failure_without_close_on_error() {
     assert_eq!(requests.borrow().len(), 1);
 }
 
-/// Writes one executable stub program for the script behavior tests.
-fn write_stub_program(directory: &std::path::Path, name: &str, body: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    let path = directory.join(name);
-    std::fs::write(&path, body).expect("stub writes");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+/// Copies one stub program fixture into the bin directory, executable.
+fn copy_stub_program(bin: &std::path::Path, name: &str) {
+    let source = test_keys::fixture_directory(test_keys::TEARDOWN_STUBS_NAME).join(name);
+    let target = bin.join(name);
+    std::fs::copy(&source, &target).expect("stub copies");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
         .expect("stub executable");
 }
 
@@ -369,25 +370,20 @@ fn write_stub_program(directory: &std::path::Path, name: &str, body: &str) {
 fn build_stub_bin(directory: &std::path::Path) -> std::path::PathBuf {
     let bin = directory.join("fake-bin");
     std::fs::create_dir_all(&bin).expect("stub bin creates");
-    write_stub_program(&bin, "id", "#!/bin/sh\necho 1000\n");
-    write_stub_program(&bin, "sudo", "#!/bin/sh\nexec \"$@\"\n");
-    write_stub_program(
-        &bin,
-        "docker",
-        "#!/bin/sh\nprintf '%s\n' \"$@\" >> \"$FAKE_DOCKER_LOG\"\nif [ \"$1\" = \"info\" ]; then\n  exit 0\nfi\nexit \"${FAKE_DOCKER_EXIT:-0}\"\n",
-    );
+    for name in ["id", "sudo", "docker"] {
+        copy_stub_program(&bin, name);
+    }
     bin
 }
 
 /// Executes one real teardown script under sh with stubbed id/sudo/docker.
 ///
-/// The data path is the absolute `/data/<name>`, so retain/purge execution
-/// only proves the script runs and branches; the data command itself is
-/// pinned byte-for-byte by builds_retain_teardown_script and
-/// builds_purge_teardown_script.
+/// Both roots are fixture directories under one tempdir, so retain and purge
+/// execution only ever touches disposable files.
 fn run_teardown_script(
     directory: &std::path::Path,
-    remote_root: &str,
+    remote_root: &std::path::Path,
+    data_root: &std::path::Path,
     disposition: &DataDisposition,
     docker_exit: &str,
 ) -> (bool, String, String, String) {
@@ -396,7 +392,13 @@ fn run_teardown_script(
         otti_infra::constant::TARGET_KIND_WORKLOAD,
         test_keys::DEMO_PROJECT,
     );
-    let script = build_teardown_script(&transport, remote_root, &target, disposition);
+    let script = build_teardown_script_with_data_root(
+        &transport,
+        remote_root.to_str().expect("remote root text"),
+        data_root.to_str().expect("data root text"),
+        &target,
+        disposition,
+    );
     let script_path = directory.join("teardown.sh");
     std::fs::write(&script_path, &script).expect("script writes");
     let bin = build_stub_bin(directory);
@@ -418,15 +420,17 @@ fn run_teardown_script(
     )
 }
 
-/// Executes a retain teardown script for one remote root.
+/// Executes a retain teardown script for one pair of fixture roots.
 fn run_retain_teardown_script(
     directory: &std::path::Path,
     remote_root: &std::path::Path,
+    data_root: &std::path::Path,
     docker_exit: &str,
 ) -> (bool, String, String, String) {
     run_teardown_script(
         directory,
-        remote_root.to_str().expect("remote root text"),
+        remote_root,
+        data_root,
         &DataDisposition::Retain,
         docker_exit,
     )
@@ -446,12 +450,56 @@ fn create_bundle(remote_root: &std::path::Path) -> std::path::PathBuf {
     bundle
 }
 
-/// Creates one behavior fixture: tempdir, remote root and bundle directory.
-fn build_behavior_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+/// Creates the demo data directory under one data root with one file.
+fn create_data_directory(data_root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    let data_directory = data_root.join(test_keys::DEMO_PROJECT);
+    std::fs::create_dir_all(&data_directory).expect("data directory creates");
+    let data_file = data_directory.join("keep.txt");
+    std::fs::write(&data_file, "fixture-data\n").expect("data file writes");
+    (data_directory, data_file)
+}
+
+/// One isolated script-execution fixture: tempdir, roots, bundle and data.
+struct BehaviorFixture {
+    /// Fixture tempdir keeping every path alive.
+    directory: tempfile::TempDir,
+    /// Remote bundle root under the tempdir.
+    remote_root: std::path::PathBuf,
+    /// Bundle directory with a compose file.
+    bundle: std::path::PathBuf,
+    /// Data root under the tempdir.
+    data_root: std::path::PathBuf,
+    /// Demo data file inside the fixture data directory.
+    data_file: std::path::PathBuf,
+}
+
+/// Creates one behavior fixture with bundle and data directories.
+fn build_behavior_fixture() -> BehaviorFixture {
     let directory = tempfile::tempdir().expect("tempdir");
     let remote_root = directory.path().join("opt").join("homelab");
     let bundle = create_bundle(&remote_root);
-    (directory, remote_root, bundle)
+    let data_root = directory.path().join("data");
+    let (_data_directory, data_file) = create_data_directory(&data_root);
+    BehaviorFixture {
+        directory,
+        remote_root,
+        bundle,
+        data_root,
+        data_file,
+    }
+}
+
+/// Executes a retain teardown script against one behavior fixture.
+fn run_fixture_retain_teardown(
+    fixture: &BehaviorFixture,
+    docker_exit: &str,
+) -> (bool, String, String, String) {
+    run_retain_teardown_script(
+        fixture.directory.path(),
+        &fixture.remote_root,
+        &fixture.data_root,
+        docker_exit,
+    )
 }
 
 /// Refuses execution when the workloads parent is a symlink.
@@ -467,8 +515,10 @@ fn script_refuses_symlinked_workloads_parent() {
         remote_root.join(otti_infra::constant::WORKLOAD_REMOTE_KIND),
     )
     .expect("workloads symlink creates");
+    let data_root = directory.path().join("data");
+    create_data_directory(&data_root);
     let (success, _stdout, stderr, docker_log) =
-        run_retain_teardown_script(directory.path(), &remote_root, "0");
+        run_retain_teardown_script(directory.path(), &remote_root, &data_root, "0");
     assert!(!success);
     assert!(
         stderr.contains("refusing symlink workloads directory"),
@@ -489,15 +539,15 @@ fn script_refuses_symlinked_workloads_parent() {
 /// Aborts before removal when the compose shutdown fails.
 #[test]
 fn script_aborts_before_removal_when_compose_down_fails() {
-    let (directory, remote_root, bundle) = build_behavior_fixture();
-    let (success, _stdout, _stderr, docker_log) =
-        run_retain_teardown_script(directory.path(), &remote_root, "1");
+    let fixture = build_behavior_fixture();
+    let (success, _stdout, _stderr, docker_log) = run_fixture_retain_teardown(&fixture, "1");
     assert!(!success);
     assert!(
         docker_log.split('\n').any(|line| line == "down"),
         "compose down attempted: {docker_log}"
     );
-    assert!(bundle.exists(), "bundle survives failed shutdown");
+    assert!(fixture.bundle.exists(), "bundle survives failed shutdown");
+    assert!(fixture.data_file.exists(), "data survives failed shutdown");
 }
 
 /// Fails closed when the bundle directory has no compose file.
@@ -509,8 +559,10 @@ fn script_fails_closed_without_compose_file() {
         .join(otti_infra::constant::WORKLOAD_REMOTE_KIND)
         .join(test_keys::DEMO_PROJECT);
     std::fs::create_dir_all(&bundle).expect("bundle creates");
+    let data_root = directory.path().join("data");
+    create_data_directory(&data_root);
     let (success, _stdout, stderr, _docker_log) =
-        run_retain_teardown_script(directory.path(), &remote_root, "0");
+        run_retain_teardown_script(directory.path(), &remote_root, &data_root, "0");
     assert!(!success);
     assert!(stderr.contains("no compose file"), "{stderr}");
     assert!(bundle.exists(), "bundle survives discovery failure");
@@ -519,27 +571,34 @@ fn script_fails_closed_without_compose_file() {
 /// Removes the bundle once and stays successful on a repeated teardown.
 #[test]
 fn script_teardown_is_idempotent() {
-    let (directory, remote_root, bundle) = build_behavior_fixture();
-    let remote_text = remote_root.to_str().expect("remote root text");
-    let (first, _stdout, stderr, _log) =
-        run_teardown_script(directory.path(), remote_text, &DataDisposition::Retain, "0");
+    let fixture = build_behavior_fixture();
+    let (first, _stdout, stderr, _log) = run_fixture_retain_teardown(&fixture, "0");
     assert!(first, "first teardown succeeds: {stderr}");
-    assert!(!bundle.exists(), "bundle removed");
-    let (second, _stdout, stderr, _log) =
-        run_teardown_script(directory.path(), remote_text, &DataDisposition::Retain, "0");
+    assert!(!fixture.bundle.exists(), "bundle removed");
+    let (second, _stdout, stderr, _log) = run_fixture_retain_teardown(&fixture, "0");
     assert!(second, "repeated teardown succeeds: {stderr}");
+    assert!(fixture.data_file.exists(), "data retained on both runs");
 }
 
-/// Executes retain and purge branches successfully on a missing bundle.
+/// Retain preserves the fixture data; purge removes the fixture data.
 #[test]
-fn script_runs_both_dispositions_on_missing_bundle() {
+fn script_retain_preserves_and_purge_removes_data() {
     let directory = tempfile::tempdir().expect("tempdir");
     let remote_root = directory.path().join("opt").join("homelab");
     std::fs::create_dir_all(&remote_root).expect("remote root creates");
-    let remote_text = remote_root.to_str().expect("remote root text");
-    for disposition in [DataDisposition::Retain, DataDisposition::Purge] {
-        let (success, _stdout, stderr, _log) =
-            run_teardown_script(directory.path(), remote_text, &disposition, "0");
-        assert!(success, "missing-bundle teardown succeeds: {stderr}");
-    }
+    let data_root = directory.path().join("data");
+    let (data_directory, data_file) = create_data_directory(&data_root);
+    let (retained, _stdout, stderr, _log) =
+        run_retain_teardown_script(directory.path(), &remote_root, &data_root, "0");
+    assert!(retained, "retain teardown succeeds: {stderr}");
+    assert!(data_file.exists(), "fixture data retained");
+    let (purged, _stdout, stderr, _log) = run_teardown_script(
+        directory.path(),
+        &remote_root,
+        &data_root,
+        &DataDisposition::Purge,
+        "0",
+    );
+    assert!(purged, "purge teardown succeeds: {stderr}");
+    assert!(!data_directory.exists(), "fixture data purged");
 }

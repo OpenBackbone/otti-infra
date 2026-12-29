@@ -155,6 +155,23 @@ pub fn build_teardown_script(
     target: &Target,
     disposition: &DataDisposition,
 ) -> String {
+    build_teardown_script_with_data_root(
+        transport,
+        remote_dir,
+        keys::DATA_DIRECTORY_PREFIX,
+        target,
+        disposition,
+    )
+}
+
+/// Builds the remote script tearing down one target under one data root.
+pub fn build_teardown_script_with_data_root(
+    transport: &dyn RemoteTransport,
+    remote_dir: &str,
+    data_root: &str,
+    target: &Target,
+    disposition: &DataDisposition,
+) -> String {
     let directory = get_target_directory(remote_dir, target);
     let remote_root = remote_dir.trim_end_matches(keys::PATH_SEPARATOR);
     let workloads_root = format!(
@@ -163,8 +180,8 @@ pub fn build_teardown_script(
         keys::PATH_SEPARATOR,
         keys::WORKLOAD_REMOTE_KIND
     );
-    let data_root = keys::DATA_DIRECTORY_PREFIX.trim_end_matches(keys::PATH_SEPARATOR);
-    let data_directory = format!("{}{}", keys::DATA_DIRECTORY_PREFIX, target.name);
+    let data_root_text = get_data_root_text(data_root);
+    let data_directory = format!("{}{}{}", data_root_text, keys::PATH_SEPARATOR, target.name);
     let preamble = build_remote_preamble(transport.get_force_sudo());
     let data_removal = match disposition {
         DataDisposition::Retain => keys::TEARDOWN_DATA_RETAIN_COMMAND,
@@ -183,7 +200,10 @@ pub fn build_teardown_script(
                 &quote_shell_value(&workloads_root),
             ),
             (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
-            (keys::DATA_ROOT_PLACEHOLDER, &quote_shell_value(data_root)),
+            (
+                keys::DATA_ROOT_PLACEHOLDER,
+                &quote_shell_value(data_root_text),
+            ),
             (
                 keys::DATA_DIRECTORY_PLACEHOLDER,
                 &quote_shell_value(&data_directory),
@@ -199,6 +219,15 @@ pub fn build_teardown_script(
             (keys::DATA_REMOVAL_PLACEHOLDER, data_removal),
         ],
     )
+}
+
+/// Returns the trimmed data root, falling back to the default data root.
+fn get_data_root_text(data_root: &str) -> &str {
+    let trimmed = data_root.trim_end_matches(keys::PATH_SEPARATOR);
+    match trimmed.is_empty() {
+        true => keys::DATA_DIRECTORY_PREFIX.trim_end_matches(keys::PATH_SEPARATOR),
+        false => trimmed,
+    }
 }
 
 /// Tears down one target: compose down, then guarded directory removal.
