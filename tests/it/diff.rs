@@ -1,4 +1,4 @@
-//! Pure unified-diff helpers against Python `difflib` fixture cases.
+//! Pure unified-diff helpers tested against fixture cases.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -19,22 +19,25 @@ fn read_diff_cases() -> serde_json::Value {
     serde_json::from_str(&text).expect("diff cases fixture is JSON")
 }
 
-/// Matches every generated Python diff case byte-identically.
+/// Matches every generated unified diff case.
 #[test]
 fn matches_python_diff_fixture_cases() {
     let cases = read_diff_cases();
+    let mut mismatches = Vec::new();
     for case in cases.as_array().expect("case list") {
         let path = case["path"].as_str().expect("case path");
         let old_data = case["old"].as_str().map(bytes);
         let new_data = case["new"].as_str().map(bytes);
         let rendered = diff::unified_file_diff(path, old_data.as_deref(), new_data.as_deref());
-        assert_eq!(
-            rendered,
-            case["diff"].as_str().expect("case diff"),
-            "{}",
-            case["name"]
-        );
+        let expected = case["diff"].as_str().expect("case diff");
+        if rendered != expected {
+            mismatches.push(format!(
+                "case {}:\n  got:      {rendered:?}\n  expected: {expected:?}",
+                case["name"]
+            ));
+        }
     }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
 
 /// Splits lines on Python's line boundaries, keeping endings.

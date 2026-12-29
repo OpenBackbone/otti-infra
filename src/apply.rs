@@ -21,8 +21,7 @@ use crate::render_emitters::{RenderedOutputs, get_role_host_id, render_all};
 use crate::render_workloads::{ManifestValue, get_manifest_map_value, get_manifest_python_str};
 use crate::ssh_transport::{
     RemoteResult, RemoteTransport, SshTransport, build_remote_preamble, convert_json_scalar_text,
-    expand_home_path, get_env_redact_values, get_target_directory, parse_python_integer_digits,
-    quote_shell_value,
+    expand_home_path, get_env_redact_values, get_target_directory, quote_shell_value,
 };
 use crate::text::build_python_string_repr;
 use crate::text::build_templated_text;
@@ -666,6 +665,51 @@ fn get_string_int_text(text: &str) -> Option<String> {
     } else {
         Some(normalized.to_string())
     }
+}
+
+/// Parses one Python `int()` string into a sign and its digit values.
+///
+/// Python's `int()` trims Unicode whitespace except U+001C through U+001F and
+/// accepts any Unicode decimal digit (category Nd).
+fn parse_python_integer_digits(text: &str, radix: u32) -> Option<(bool, Vec<u8>)> {
+    let stripped =
+        text.trim_matches(|ch: char| ch.is_whitespace() && !matches!(ch, '\u{1c}'..='\u{1f}'));
+    if stripped.is_empty() {
+        return None;
+    }
+    let (negative, digits) = match stripped.strip_prefix(keys::NEGATIVE_SIGN) {
+        Some(rest) => (true, rest),
+        None => match stripped.strip_prefix(keys::POSITIVE_SIGN) {
+            Some(rest) => (false, rest),
+            None => (false, stripped),
+        },
+    };
+    if digits.is_empty()
+        || digits.starts_with('_')
+        || digits.ends_with('_')
+        || digits.contains("__")
+    {
+        return None;
+    }
+    let mut values: Vec<u8> = Vec::new();
+    for character in digits.chars() {
+        if character == '_' {
+            continue;
+        }
+        let codepoint = character as u32;
+        let digit = keys::UNICODE_DECIMAL_DIGIT_ZERO_STARTS
+            .iter()
+            .find(|&&start| (start..start + 10).contains(&codepoint))
+            .map(|&start| codepoint - start)?;
+        if digit >= radix {
+            return None;
+        }
+        values.push(digit as u8);
+    }
+    if values.is_empty() {
+        return None;
+    }
+    Some((negative, values))
 }
 
 /// Returns the service.yaml wait timeout of a bundle as decimal text.

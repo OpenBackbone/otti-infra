@@ -1184,10 +1184,6 @@ pub const DIFF_HUNK_HEADER_FORMAT: &str = "@@ -{a_range} +{b_range} @@\n";
 pub const DIFF_LINE_PREFIX_SPACE: &str = " ";
 /// Context lines kept around unified diff changes.
 pub const UNIFIED_DIFF_CONTEXT_LINES: usize = 3;
-/// Minimum new-side length for difflib autojunk exclusion.
-pub const DIFF_AUTOJUNK_MINIMUM_LENGTH: usize = 200;
-/// Divisor of the difflib autojunk popularity threshold.
-pub const DIFF_AUTOJUNK_DIVISOR: usize = 100;
 /// Default remote bundle root directory of the deployment runner.
 pub const DEFAULT_REMOTE_DIR: &str = "/opt/homelab";
 /// Placeholder shown instead of a bearer token in debug output.
@@ -1301,8 +1297,6 @@ pub const TAR_RECORD_SIZE: usize = 10240;
 pub const TAR_NAME_FIELD_SIZE: usize = 100;
 /// Size of the short tar numeric fields in bytes.
 pub const TAR_SHORT_FIELD_SIZE: usize = 8;
-/// Size of the long tar numeric fields in bytes.
-pub const TAR_LONG_FIELD_SIZE: usize = 12;
 /// Smallest file size needing a PAX size record (8 to the 11th).
 pub const TAR_PAX_SIZE_THRESHOLD: usize = 8_589_934_592;
 /// Offset of the tar mode field.
@@ -1313,12 +1307,12 @@ pub const TAR_UID_OFFSET: usize = TAR_MODE_OFFSET + TAR_SHORT_FIELD_SIZE;
 pub const TAR_GID_OFFSET: usize = TAR_UID_OFFSET + TAR_SHORT_FIELD_SIZE;
 /// Offset of the tar size field.
 pub const TAR_SIZE_OFFSET: usize = TAR_GID_OFFSET + TAR_SHORT_FIELD_SIZE;
+/// Width of the tar size and mtime fields.
+pub const TAR_LONG_FIELD_SIZE: usize = 12;
 /// Offset of the tar mtime field.
 pub const TAR_MTIME_OFFSET: usize = TAR_SIZE_OFFSET + TAR_LONG_FIELD_SIZE;
 /// Offset of the tar checksum field.
 pub const TAR_CHECKSUM_OFFSET: usize = TAR_MTIME_OFFSET + TAR_LONG_FIELD_SIZE;
-/// ASCII space byte substituted for the tar header checksum field during hashing.
-pub const TAR_CHECKSUM_SPACE_BYTE: i128 = b' ' as i128;
 /// Offset of the tar type flag.
 pub const TAR_TYPE_OFFSET: usize = TAR_CHECKSUM_OFFSET + TAR_SHORT_FIELD_SIZE;
 /// Offset of the tar magic field.
@@ -1455,14 +1449,6 @@ pub const PROCESS_IO_CHUNK_BYTES: usize = 8192;
 /// Extraction budget in bytes for one remote tar archive, applied per
 /// sparse member and cumulatively across all extracted members.
 pub const TAR_EXTRACTION_LIMIT_BYTES: usize = 268_435_456;
-/// Offset of the tar prefix field.
-pub const TAR_PREFIX_OFFSET: usize = 345;
-/// Error detail of a tar header with a bad checksum.
-pub const TAR_BAD_CHECKSUM_MESSAGE: &str = "bad checksum";
-/// Error detail of a truncated tar header.
-pub const TAR_TRUNCATED_HEADER_MESSAGE: &str = "truncated header";
-/// Error detail of truncated tar member data.
-pub const TAR_TRUNCATED_DATA_MESSAGE: &str = "unexpected end of data";
 /// Replacement for a single quote inside a shlex-quoted value.
 pub const SHELL_QUOTE_ESCAPE: &str = "'\"'\"'";
 /// Shell-quoted form of the empty string.
@@ -1474,12 +1460,6 @@ pub const SECRET_ASSIGNMENT_PATTERN: &str =
     r#"(?i)(\b[A-Z0-9_]*(?:token|password|secret|key)\b\s*=\s*)(?:"[^"]*"|'[^']*'|\S+)"#;
 /// Pattern of secret-bearing env key names.
 pub const SECRET_KEY_NAME_PATTERN: &str = "(?i)(token|password|secret|key|auth|webhook|pass|cred)";
-/// Tar type flag of a GNU long name entry.
-pub const TAR_TYPE_GNU_LONGNAME: u8 = b'L';
-/// Tar type flag of a GNU long link entry.
-pub const TAR_TYPE_GNU_LONGLINK: u8 = b'K';
-/// Tar type flag of a PAX global extended header.
-pub const TAR_TYPE_PAX_GLOBAL: u8 = b'g';
 /// Placeholder of the forced-sudo flag in the remote preamble template.
 pub const FORCE_PLACEHOLDER: &str = "{force}";
 /// Placeholder of the remote preamble in remote script templates.
@@ -1530,80 +1510,12 @@ pub const UNKNOWN_HOST_ID: &str = "?";
 pub const HOME_ENVIRONMENT_VARIABLE: &str = "HOME";
 /// Exit code reporting a missing remote file.
 pub const REMOTE_FILE_MISSING_RETURNCODE: i32 = 3;
-/// Tar type flag of a legacy regular file entry.
-pub const TAR_TYPE_LEGACY_REGULAR: u8 = 0;
-/// Error detail of a tar header with an invalid field.
-pub const TAR_INVALID_HEADER_MESSAGE: &str = "invalid header";
 /// Error detail of an empty tar archive.
 pub const TAR_EMPTY_FILE_MESSAGE: &str = "empty file";
-/// Tar type flag of a contiguous regular file entry.
-pub const TAR_TYPE_CONTIGUOUS: u8 = b'7';
-/// Tar type flag of a GNU sparse file entry.
-pub const TAR_TYPE_GNU_SPARSE: u8 = b'S';
-/// Tar type flag of a Solaris extended PAX header entry.
-pub const TAR_TYPE_PAX_SOLARIS: u8 = b'X';
-/// Tar type flag of a directory entry.
-pub const TAR_TYPE_DIRECTORY: u8 = b'5';
-/// Tar type flags carrying no ustar prefix reconstruction.
-pub const TAR_GNU_TYPE_FLAGS: &[u8] = b"LKS";
-/// Tar type flags CPython tarfile treats as supported entry kinds.
-pub const TAR_SUPPORTED_TYPE_FLAGS: &[u8] = b"0\x001256734LKS";
-/// Offset of the major device field in a tar header block.
-pub const TAR_DEVMAJOR_OFFSET: usize = 329;
-/// Offset of the minor device field in a tar header block.
-pub const TAR_DEVMINOR_OFFSET: usize = 337;
-/// Width of the device fields in a tar header block.
-pub const TAR_DEVICE_FIELD_SIZE: usize = 8;
-/// Width of the prefix field in a tar header block.
-pub const TAR_PREFIX_FIELD_SIZE: usize = 155;
-/// Offset of the first GNU sparse structure in a tar header block.
-pub const TAR_SPARSE_STRUCT_OFFSET: usize = 386;
-/// Count of GNU sparse structures in the base tar header block.
-pub const TAR_SPARSE_STRUCT_COUNT: usize = 4;
-/// Width of one old GNU sparse structure field pair member.
-pub const TAR_SPARSE_FIELD_SIZE: usize = 12;
-/// Offset of the GNU sparse extension flag in a tar header block.
-pub const TAR_SPARSE_EXTENDED_OFFSET: usize = 482;
-/// Offset of the GNU sparse original size in a tar header block.
-pub const TAR_SPARSE_ORIGINAL_SIZE_OFFSET: usize = 483;
-/// Width of the GNU sparse original size field.
-pub const TAR_SPARSE_ORIGINAL_SIZE_FIELD_SIZE: usize = 12;
-/// Count of GNU sparse structures in one extension tar block.
-pub const TAR_SPARSE_EXTENSION_STRUCT_COUNT: usize = 21;
-/// Offset of the extension flag in a GNU sparse extension tar block.
-pub const TAR_SPARSE_EXTENSION_FLAG_OFFSET: usize = 504;
-/// Maximum digits in one PAX record length prefix.
-pub const TAR_PAX_LENGTH_MAX_DIGITS: usize = 20;
-/// Minimum length of one PAX record.
-pub const TAR_PAX_MIN_RECORD_LENGTH: usize = 5;
-/// PAX keyword overriding the sparse member name.
-pub const TAR_PAX_SPARSE_NAME_KEYWORD: &str = "GNU.sparse.name";
-/// PAX keyword declaring the member's real sparse size.
-pub const TAR_PAX_SPARSE_SIZE_KEYWORD: &str = "GNU.sparse.size";
-/// PAX keyword declaring the member's real sparse size, alternate spelling.
-pub const TAR_PAX_SPARSE_REALSIZE_KEYWORD: &str = "GNU.sparse.realsize";
-/// PAX keyword carrying the version 0.1 sparse map.
-pub const TAR_PAX_SPARSE_MAP_KEYWORD: &str = "GNU.sparse.map";
-/// PAX keyword declaring sparse object version 1.0 major number.
-pub const TAR_PAX_SPARSE_MAJOR_KEYWORD: &str = "GNU.sparse.major";
-/// PAX keyword declaring sparse object version 1.0 minor number.
-pub const TAR_PAX_SPARSE_MINOR_KEYWORD: &str = "GNU.sparse.minor";
-/// PAX keyword carrying one version 0.0 sparse segment offset.
-pub const TAR_PAX_SPARSE_OFFSET_KEYWORD: &str = "GNU.sparse.offset";
-/// PAX keyword carrying one version 0.0 sparse segment byte count.
-pub const TAR_PAX_SPARSE_NUMBYTES_KEYWORD: &str = "GNU.sparse.numbytes";
-/// Base-256 tar number marker for positive values.
-pub const TAR_BASE256_POSITIVE_MARKER: u8 = 0x80;
-/// Base-256 tar number marker for negative values.
-pub const TAR_BASE256_NEGATIVE_MARKER: u8 = 0xff;
-/// Error detail of the end-of-file tar header.
-pub const TAR_END_OF_FILE_MESSAGE: &str = "end of file header";
-/// Error detail of an empty tar header read.
-pub const TAR_EMPTY_HEADER_MESSAGE: &str = "empty header";
-/// GNU sparse format 1.0 major version text.
-pub const TAR_SPARSE_VERSION_10_MAJOR: &str = "1";
-/// GNU sparse format 1.0 minor version text.
-pub const TAR_SPARSE_VERSION_10_MINOR: &str = "0";
+/// PAX keyword prefix identifying GNU sparse tar members.
+pub const TAR_PAX_SPARSE_PREFIX: &[u8] = b"GNU.sparse.";
+/// Error detail when a remote tar archive contains a sparse file member.
+pub const TAR_SPARSE_UNSUPPORTED_MESSAGE: &str = "sparse tar member is not supported";
 /// Default timeout in seconds for Otti API requests.
 pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
 /// Path of the Otti changes collection endpoint.
