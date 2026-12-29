@@ -333,3 +333,16 @@ pub const OP_LOG_TEST_THREAD_COUNT: usize = 4;
 pub const OP_LOG_TEST_APPENDS_PER_THREAD: usize = 2;
 /// Symlink target name in the dangling-artifact test.
 pub const OP_LOG_TEST_ELSEWHERE_NAME: &str = "elsewhere-bytes";
+
+/// Read bearer token configured in serve tests.
+pub const SERVE_TEST_READ_TOKEN: &str = "read-token";
+/// Write bearer token configured in serve tests.
+pub const SERVE_TEST_WRITE_TOKEN: &str = "write-token";
+/// Bind address configured in serve tests that never bind.
+pub const SERVE_TEST_BIND_ADDRESS: &str = "127.0.0.1:8788";
+/// Bind address with an invalid port for the bind-failure test.
+pub const SERVE_TEST_INVALID_BIND_ADDRESS: &str = "127.0.0.1:99999";
+/// Loopback host the socket serve test binds.
+pub const SERVE_TEST_LOOPBACK_HOST: &str = "127.0.0.1";
+/// Path that matches no serve route.
+pub const SERVE_TEST_UNKNOWN_PATH: &str = "/nope";

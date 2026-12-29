@@ -11,6 +11,7 @@ mod otti_client;
 mod render_emitters;
 mod render_ingress;
 mod render_workloads;
+mod serve;
 mod ssh_transport;
 mod teardown;
 mod topology;

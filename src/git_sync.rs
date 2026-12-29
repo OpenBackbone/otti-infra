@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// One synchronized checkout of the instance repository.
 pub struct GitSync {
     /// Runner spawning the local `git` processes.
-    pub runner: Box<dyn ProcessRunner>,
+    pub runner: Box<dyn ProcessRunner + Send>,
     /// Directory holding the bare working checkout.
     pub repository_directory: PathBuf,
     /// Remote url the repository is cloned from and fetched from.
@@ -21,7 +21,7 @@ pub struct GitSync {
 impl GitSync {
     /// Builds one synchronizer over an owned process runner.
     pub fn new(
-        _runner: Box<dyn ProcessRunner>,
+        _runner: Box<dyn ProcessRunner + Send>,
         _repository_directory: PathBuf,
         _remote_url: String,
     ) -> Self {

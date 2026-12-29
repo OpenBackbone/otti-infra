@@ -2310,3 +2310,85 @@ pub const OP_LOG_ENTRY_FIELDS: [&str; 10] = [
     OP_LOG_RESULT_KEY,
     DETAIL_KEY,
 ];
+
+/// Path of the service health endpoint.
+pub const SERVE_HEALTH_PATH: &str = "/health";
+/// Path of the declared topology endpoint.
+pub const SERVE_TOPOLOGY_PATH: &str = "/topology";
+/// Path of the declared config validation endpoint.
+pub const SERVE_VALIDATE_PATH: &str = "/validate";
+/// JSON field name of a health response status.
+pub const SERVE_STATUS_KEY: &str = "status";
+/// JSON field name of a validate response validity flag.
+pub const SERVE_VALID_KEY: &str = "valid";
+/// Health response status value.
+pub const SERVE_OK_VALUE: &str = "ok";
+/// Error message of an unauthenticated serve request.
+pub const SERVE_UNAUTHORIZED_MESSAGE: &str = "unauthorized";
+/// Error message of an unknown serve route.
+pub const SERVE_NOT_FOUND_MESSAGE: &str = "not found";
+/// Error message of a known serve route called with another method.
+pub const SERVE_METHOD_NOT_ALLOWED_MESSAGE: &str = "method not allowed";
+/// Error message of a malformed serve HTTP request.
+pub const SERVE_BAD_REQUEST_MESSAGE: &str = "bad request";
+/// Error message of a serve response that cannot be serialized.
+pub const SERVE_INTERNAL_ERROR_MESSAGE: &str = "internal error";
+/// HTTP status of a successful serve response.
+pub const SERVE_HTTP_OK: u16 = 200;
+/// HTTP status of a serve request the declared config rejects.
+pub const SERVE_HTTP_BAD_REQUEST: u16 = 400;
+/// HTTP status of an unauthenticated serve request.
+pub const SERVE_HTTP_UNAUTHORIZED: u16 = 401;
+/// HTTP status of an unknown serve route.
+pub const SERVE_HTTP_NOT_FOUND: u16 = 404;
+/// HTTP status of a known serve route called with another method.
+pub const SERVE_HTTP_METHOD_NOT_ALLOWED: u16 = 405;
+/// HTTP status of an unserializable serve response.
+pub const SERVE_HTTP_INTERNAL_ERROR: u16 = 500;
+/// Reason phrase of HTTP 200.
+pub const SERVE_REASON_OK: &str = "OK";
+/// Reason phrase of HTTP 400.
+pub const SERVE_REASON_BAD_REQUEST: &str = "Bad Request";
+/// Reason phrase of HTTP 401.
+pub const SERVE_REASON_UNAUTHORIZED: &str = "Unauthorized";
+/// Reason phrase of HTTP 404.
+pub const SERVE_REASON_NOT_FOUND: &str = "Not Found";
+/// Reason phrase of HTTP 405.
+pub const SERVE_REASON_METHOD_NOT_ALLOWED: &str = "Method Not Allowed";
+/// Reason phrase of HTTP 500.
+pub const SERVE_REASON_INTERNAL_ERROR: &str = "Internal Server Error";
+/// Reason phrase of any other HTTP status.
+pub const SERVE_REASON_UNKNOWN: &str = "Unknown";
+/// HTTP version token of serve responses.
+pub const SERVE_HTTP_VERSION: &str = "HTTP/1.1";
+/// Line ending of serve HTTP wire text.
+pub const SERVE_CRLF: &str = "\r\n";
+/// Byte sequence ending the serve request header block.
+pub const SERVE_HEADER_TERMINATOR: &[u8] = b"\r\n\r\n";
+/// Name of the serve response content-length header.
+pub const SERVE_CONTENT_LENGTH_HEADER: &str = "Content-Length";
+/// Lowercase name of the serve request content-length header.
+pub const SERVE_CONTENT_LENGTH_HEADER_NAME: &str = "content-length";
+/// Name of the serve response connection header.
+pub const SERVE_CONNECTION_HEADER: &str = "Connection";
+/// Value asking the client to close the serve connection.
+pub const SERVE_CONNECTION_CLOSE_VALUE: &str = "close";
+/// Bytes read per serve socket read.
+pub const SERVE_SOCKET_READ_CHUNK_BYTES: usize = 4096;
+/// Largest serve request header block accepted.
+pub const SERVE_MAX_REQUEST_HEADER_BYTES: usize = 65536;
+/// Largest serve request body accepted.
+pub const SERVE_MAX_REQUEST_BODY_BYTES: usize = 1048576;
+/// Seconds a serve socket read may block.
+pub const SERVE_READ_TIMEOUT_SECONDS: u64 = 30;
+/// Error template when the serve listener cannot bind.
+pub const SERVE_BIND_MESSAGE: &str = "{address}: cannot bind serve listener: {error}";
+/// Body of a serve response that cannot be serialized.
+pub const SERVE_SERIALIZE_FAILURE_BODY: &str = "{\"error\":\"internal error\"}";
+
+/// Separator between a serve request path and its query string.
+pub const SERVE_QUERY_SEPARATOR: &str = "?";
+/// Separator between serve request query parameters.
+pub const SERVE_QUERY_PARAMETER_SEPARATOR: &str = "&";
+/// Separator between a serve request query parameter name and value.
+pub const SERVE_QUERY_ASSIGNMENT: &str = "=";
