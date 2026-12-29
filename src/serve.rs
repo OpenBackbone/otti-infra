@@ -1530,7 +1530,7 @@ fn node_matches_target(node: &GraphNode, target: &Target) -> bool {
             let segments: Vec<&str> = node.public_id.split(keys::PATH_SEPARATOR).collect();
             match segments.as_slice() {
                 [host_id, project, service] => {
-                    *host_id == target.host_id && target_matches_node(target, project, service)
+                    *host_id == target.host_id && matches_target_segments(target, project, service)
                 }
                 _ => false,
             }
@@ -1541,37 +1541,32 @@ fn node_matches_target(node: &GraphNode, target: &Target) -> bool {
 /// Returns whether one node's project and service segments belong to a
 /// declared target.
 ///
-/// Ingress components run as their compose `project/service` node, so
-/// both segments must match; sibling services sharing an ingress project
-/// stay unmatched.
-fn target_matches_node(target: &Target, project: &str, service: &str) -> bool {
-    match target.kind.as_str() {
-        keys::TARGET_KIND_INGRESS => match get_ingress_compose_node(&target.name) {
-            Some(node_name) => ingress_node_matches(node_name, project, service),
-            None => project == target.name && !service.is_empty(),
-        },
-        _ => project == target.name && !service.is_empty(),
-    }
-}
-
-/// Returns whether a node's segments equal one compose node name.
-fn ingress_node_matches(node_name: &str, project: &str, service: &str) -> bool {
-    let segments: Vec<&str> = node_name.split(keys::PATH_SEPARATOR).collect();
-    match segments.as_slice() {
-        [expected_project, expected_service] => {
-            project == *expected_project && service == *expected_service
+/// Ingress components with a known compose node match on both
+/// segments, so sibling services sharing an ingress project stay
+/// unmatched; every other target matches on project name with a named
+/// service.
+fn matches_target_segments(target: &Target, project: &str, service: &str) -> bool {
+    match get_ingress_compose_node_name(target) {
+        Some(node_name) => {
+            let segments: Vec<&str> = node_name.split(keys::PATH_SEPARATOR).collect();
+            match segments.as_slice() {
+                [expected_project, expected_service] => {
+                    project == *expected_project && service == *expected_service
+                }
+                _ => false,
+            }
         }
-        _ => false,
+        None => project == target.name && !service.is_empty(),
     }
 }
 
-/// Returns the compose `project/service` node name of one ingress
-/// component, when the component has a known compose node.
-fn get_ingress_compose_node(component: &str) -> Option<&'static str> {
-    match component {
-        keys::VIA_TRAEFIK => Some(keys::TRAEFIK_NODE),
-        keys::INGRESS_AUTHELIA_COMPONENT => Some(keys::AUTHELIA_NODE),
-        keys::INGRESS_CADDY_COMPONENT => Some(keys::CADDY_NODE),
+/// Returns the compose `project/service` node name of one target, when
+/// the target is an ingress component with a known compose node.
+fn get_ingress_compose_node_name(target: &Target) -> Option<&'static str> {
+    match (target.kind.as_str(), target.name.as_str()) {
+        (keys::TARGET_KIND_INGRESS, keys::VIA_TRAEFIK) => Some(keys::TRAEFIK_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_AUTHELIA_COMPONENT) => Some(keys::AUTHELIA_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_CADDY_COMPONENT) => Some(keys::CADDY_NODE),
         _ => None,
     }
 }

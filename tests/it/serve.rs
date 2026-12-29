@@ -635,35 +635,64 @@ fn build_graph_node_document(public_id: String, state: &str) -> Value {
 /// workloads under their project name, ingress components under their
 /// compose node name.
 fn build_target_graph_node(target: &Value, state: &str) -> Value {
+    let host_id = read_target_field(target, keys::HOST_KEY);
+    match get_target_compose_node(target) {
+        Some(node_name) => build_graph_node_document(
+            format!("{}{}{}", host_id, keys::PATH_SEPARATOR, node_name),
+            state,
+        ),
+        None => build_graph_node(&host_id, &read_target_field(target, keys::NAME_KEY), state),
+    }
+}
+
+/// Returns the compose `project/service` node name of one declared
+/// target, when the target is an ingress component with a known
+/// compose node.
+fn get_target_compose_node(target: &Value) -> Option<&'static str> {
+    let kind = read_target_field(target, keys::KIND_KEY);
     let name = read_target_field(target, keys::NAME_KEY);
-    let project_service = match read_target_field(target, keys::KIND_KEY).as_str() {
-        keys::TARGET_KIND_INGRESS => match name.as_str() {
-            keys::VIA_TRAEFIK => keys::TRAEFIK_NODE.to_string(),
-            keys::INGRESS_CADDY_COMPONENT => keys::CADDY_NODE.to_string(),
-            keys::INGRESS_AUTHELIA_COMPONENT => keys::AUTHELIA_NODE.to_string(),
-            _ => format!(
-                "{}{}{}",
-                name,
-                keys::PATH_SEPARATOR,
-                test_keys::SERVE_TEST_GRAPH_SERVICE_NAME
-            ),
-        },
-        _ => format!(
-            "{}{}{}",
-            name,
-            keys::PATH_SEPARATOR,
-            test_keys::SERVE_TEST_GRAPH_SERVICE_NAME
-        ),
-    };
-    build_graph_node_document(
-        format!(
-            "{}{}{}",
-            read_target_field(target, keys::HOST_KEY),
-            keys::PATH_SEPARATOR,
-            project_service
-        ),
-        state,
-    )
+    match (kind.as_str(), name.as_str()) {
+        (keys::TARGET_KIND_INGRESS, keys::VIA_TRAEFIK) => Some(keys::TRAEFIK_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_CADDY_COMPONENT) => Some(keys::CADDY_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_AUTHELIA_COMPONENT) => Some(keys::AUTHELIA_NODE),
+        _ => None,
+    }
+}
+
+/// Returns the declared ingress target of one component name.
+fn find_ingress_target<'a>(targets: &'a [Value], name: &str) -> &'a Value {
+    targets
+        .iter()
+        .find(|target| {
+            read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_INGRESS
+                && read_target_field(target, keys::NAME_KEY) == name
+        })
+        .expect("ingress component is declared")
+}
+
+/// Builds the graph document of the ingress drift regression: the
+/// traefik and authelia containers under their compose node names, plus
+/// authelia's redis sibling in the same project. Returns the document
+/// and the redis public id.
+fn build_ingress_drift_document(traefik: &Value, authelia: &Value) -> (Value, String) {
+    let authelia_project = keys::AUTHELIA_NODE
+        .split(keys::PATH_SEPARATOR)
+        .next()
+        .expect("authelia node names a project");
+    let redis_public_id = format!(
+        "{}{}{}{}{}",
+        read_target_field(authelia, keys::HOST_KEY),
+        keys::PATH_SEPARATOR,
+        authelia_project,
+        keys::PATH_SEPARATOR,
+        test_keys::SERVE_TEST_GRAPH_REDIS_SERVICE_NAME
+    );
+    let document = build_drift_graph_document(vec![
+        build_target_graph_node(traefik, keys::GRAPH_NODE_STATE_ALIVE),
+        build_target_graph_node(authelia, keys::GRAPH_NODE_STATE_ALIVE),
+        build_graph_node_document(redis_public_id.clone(), keys::GRAPH_NODE_STATE_ALIVE),
+    ]);
+    (document, redis_public_id)
 }
 
 /// Builds one graph node document for one host, project and liveness state.
@@ -1975,50 +2004,9 @@ fn drift_with_graph_reports_missing_stopped_and_orphaned() {
 fn drift_ingress_components_match_their_compose_projects() {
     let (_directory, mut state) = build_example_state();
     let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
-    let find_ingress = |name: &str| {
-        targets
-            .iter()
-            .find(|target| {
-                read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_INGRESS
-                    && read_target_field(target, keys::NAME_KEY) == name
-            })
-            .expect("ingress component is declared")
-    };
-    let traefik = find_ingress(keys::VIA_TRAEFIK);
-    let authelia = find_ingress(keys::INGRESS_AUTHELIA_COMPONENT);
-    let authelia_project = keys::AUTHELIA_NODE
-        .split(keys::PATH_SEPARATOR)
-        .next()
-        .expect("authelia node names a project");
-    let redis_public_id = format!(
-        "{}{}{}{}{}",
-        read_target_field(authelia, keys::HOST_KEY),
-        keys::PATH_SEPARATOR,
-        authelia_project,
-        keys::PATH_SEPARATOR,
-        test_keys::SERVE_TEST_GRAPH_REDIS_SERVICE_NAME
-    );
-    let document = build_drift_graph_document(vec![
-        build_graph_node_document(
-            format!(
-                "{}{}{}",
-                read_target_field(traefik, keys::HOST_KEY),
-                keys::PATH_SEPARATOR,
-                keys::TRAEFIK_NODE
-            ),
-            keys::GRAPH_NODE_STATE_ALIVE,
-        ),
-        build_graph_node_document(
-            format!(
-                "{}{}{}",
-                read_target_field(authelia, keys::HOST_KEY),
-                keys::PATH_SEPARATOR,
-                keys::AUTHELIA_NODE
-            ),
-            keys::GRAPH_NODE_STATE_ALIVE,
-        ),
-        build_graph_node_document(redis_public_id.clone(), keys::GRAPH_NODE_STATE_ALIVE),
-    ]);
+    let traefik = find_ingress_target(&targets, keys::VIA_TRAEFIK);
+    let authelia = find_ingress_target(&targets, keys::INGRESS_AUTHELIA_COMPONENT);
+    let (document, redis_public_id) = build_ingress_drift_document(traefik, authelia);
     let graph_url = spawn_repeating_graph_server(document);
     state.arguments.otti_server = Some(graph_url);
     state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
