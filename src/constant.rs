@@ -2291,3 +2291,8 @@ pub const OP_LOG_CONTENT_READ_MESSAGE: &str = "{path}: cannot read content artif
 /// Error template when stored content does not match its address.
 pub const OP_LOG_CONTENT_CONFLICT_MESSAGE: &str =
     "{path}: stored content does not match its content address";
+
+/// Error when the final op log line has no terminating newline.
+pub const OP_LOG_UNTERMINATED_LINE_MESSAGE: &str = "unterminated final line";
+/// Error template when an op log entry carries an unrecognized field.
+pub const OP_LOG_UNKNOWN_FIELD_MESSAGE: &str = "op log entry field `{field}` is not recognized";

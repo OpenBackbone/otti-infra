@@ -5,7 +5,18 @@ use otti_infra::constant as keys;
 use otti_infra::op_log::{
     OpLog, OpLogEntry, OpLogRecord, build_content_address, get_content_address_path,
 };
+use serde_json::Value;
 use std::path::PathBuf;
+
+/// Builds the detail value every test record carries.
+fn build_detail() -> Value {
+    let mut object = serde_json::Map::new();
+    object.insert(
+        keys::TARGETS_KEY.to_string(),
+        Value::Array(vec![Value::String(test_keys::DEMO_PROJECT.to_string())]),
+    );
+    Value::Object(object)
+}
 
 /// Builds one log record for the demo project apply.
 fn build_record() -> OpLogRecord {
@@ -16,7 +27,7 @@ fn build_record() -> OpLogRecord {
         plan_id: None,
         reference: Some(test_keys::OP_LOG_TEST_REFERENCE.to_string()),
         result: test_keys::OP_LOG_TEST_RESULT.to_string(),
-        detail: serde_json::json!({"targets": [test_keys::DEMO_PROJECT]}),
+        detail: build_detail(),
     }
 }
 
@@ -30,7 +41,9 @@ fn build_planned_record() -> OpLogRecord {
 
 /// Returns the log path inside one not-yet-created state directory.
 fn build_log_path(directory: &std::path::Path) -> PathBuf {
-    directory.join("state").join("ops.jsonl")
+    directory
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME)
+        .join(test_keys::OP_LOG_TEST_LOG_FILENAME)
 }
 
 /// Appends one record and returns its entry.
@@ -75,9 +88,60 @@ fn build_two_entry_lines(directory: &std::path::Path) -> (OpLog, PathBuf, Vec<St
     (log, path, lines)
 }
 
+/// Tampers one marker inside the first entry and rewrites the log.
+fn tamper_first_entry_marker(
+    directory: &std::path::Path,
+    marker: &str,
+    replacement: &str,
+) -> (OpLog, PathBuf) {
+    let (log, path, mut lines) = build_two_entry_lines(directory);
+    let start = find_marker(&lines[0], marker);
+    lines[0].replace_range(start..start + marker.len(), replacement);
+    write_log_lines(&path, &lines);
+    (log, path)
+}
+
+/// Asserts verification and append both report a first-entry hash mismatch.
+fn assert_first_entry_hash_mismatch(log: &OpLog, path: &std::path::Path) {
+    let error = log.verify_chain().expect_err("tamper detected");
+    assert!(
+        error.0.contains("hash mismatch at sequence 1"),
+        "hash mismatch reported: {}",
+        error.0
+    );
+    let message = assert_append_refused_preserves(log, path);
+    assert!(
+        message.contains("hash mismatch"),
+        "append refused: {}",
+        message
+    );
+}
+
+/// Mutates the first entry object, rewrites the log and returns it.
+fn mutate_first_entry(
+    directory: &std::path::Path,
+    mutate: impl Fn(&mut serde_json::Map<String, Value>),
+) -> (OpLog, PathBuf) {
+    let (log, path, mut lines) = build_two_entry_lines(directory);
+    let mut value: Value = serde_json::from_str(&lines[0]).expect("entry parses");
+    mutate(value.as_object_mut().expect("entry object"));
+    lines[0] = serde_json::to_string(&value).expect("entry serializes");
+    write_log_lines(&path, &lines);
+    (log, path)
+}
+
+/// Asserts one refused append leaves the log file byte-identical.
+fn assert_append_refused_preserves(log: &OpLog, path: &std::path::Path) -> String {
+    let before = std::fs::read(path).expect("log reads");
+    let error = log.append(&build_record()).expect_err("append refused");
+    let after = std::fs::read(path).expect("log reads again");
+    assert_eq!(after, before, "refused append preserves log bytes");
+    error.0
+}
+
 /// Stores the test content and returns the store, address and artifact path.
 fn store_test_content(directory: &std::path::Path) -> (PathBuf, String, PathBuf) {
-    let store = directory.join("artifacts");
+    let store = directory.join(test_keys::OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME);
     let address =
         build_content_address(&store, test_keys::OP_LOG_TEST_CONTENT).expect("content stores");
     let path = get_content_address_path(&store, &address);
@@ -96,7 +160,7 @@ fn appends_records_and_reads_entries_back_in_sequence() {
     assert_eq!(first.hash, test_keys::OP_LOG_TEST_FIRST_HASH);
     assert_eq!(second.sequence, 2);
     assert_eq!(second.previous_hash, first.hash);
-    assert_eq!(second.hash.len(), 64);
+    assert_eq!(second.hash.len(), test_keys::OP_LOG_TEST_DIGEST_LENGTH);
     assert!(
         second
             .hash
@@ -110,10 +174,7 @@ fn appends_records_and_reads_entries_back_in_sequence() {
         entries[1].record.plan_id.as_deref(),
         Some(test_keys::OP_LOG_TEST_PLAN_ID)
     );
-    assert_eq!(
-        entries[0].record.detail,
-        serde_json::json!({"targets": [test_keys::DEMO_PROJECT]})
-    );
+    assert_eq!(entries[0].record.detail, build_detail());
     log.verify_chain().expect("chain verifies");
 }
 
@@ -128,25 +189,9 @@ fn missing_log_reads_as_empty_and_verifies() {
 #[test]
 fn verify_chain_detects_tampered_record_detail() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let (log, path, mut lines) = build_two_entry_lines(directory.path());
-    let start = find_marker(&lines[0], test_keys::OP_LOG_TEST_RESULT);
-    lines[0].replace_range(start..start + test_keys::OP_LOG_TEST_RESULT.len(), "failed");
-    write_log_lines(&path, &lines);
-
-    let error = log.verify_chain().expect_err("tamper detected");
-    assert!(
-        error.0.contains("hash mismatch at sequence 1"),
-        "hash mismatch reported: {}",
-        error.0
-    );
-    let error = log
-        .append(&build_record())
-        .expect_err("append refuses a broken chain");
-    assert!(
-        error.0.contains("hash mismatch"),
-        "append refused: {}",
-        error.0
-    );
+    let (log, path) =
+        tamper_first_entry_marker(directory.path(), test_keys::OP_LOG_TEST_RESULT, "failed");
+    assert_first_entry_hash_mismatch(&log, &path);
 }
 
 #[test]
@@ -181,8 +226,8 @@ fn verify_chain_detects_broken_previous_hash_link() {
         keys::JSON_COMPACT_COLON_SEPARATOR
     );
     let start = find_marker(&lines[1], &link) + link.len() + keys::DOUBLE_QUOTE.len();
-    let zeros = "0".repeat(64);
-    lines[1].replace_range(start..start + 64, &zeros);
+    let zeros = "0".repeat(test_keys::OP_LOG_TEST_DIGEST_LENGTH);
+    lines[1].replace_range(start..start + test_keys::OP_LOG_TEST_DIGEST_LENGTH, &zeros);
     write_log_lines(&path, &lines);
 
     let error = log.verify_chain().expect_err("broken link detected");
@@ -212,14 +257,9 @@ fn read_entries_rejects_a_line_that_is_not_json() {
 #[test]
 fn read_entries_rejects_an_entry_missing_a_field() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let (log, path, mut lines) = build_two_entry_lines(directory.path());
-    let mut value: serde_json::Value = serde_json::from_str(&lines[0]).expect("entry parses");
-    value
-        .as_object_mut()
-        .expect("entry object")
-        .remove(keys::DETAIL_KEY);
-    lines[0] = serde_json::to_string(&value).expect("entry serializes");
-    write_log_lines(&path, &lines);
+    let (log, _) = mutate_first_entry(directory.path(), |object| {
+        object.remove(keys::DETAIL_KEY);
+    });
 
     let error = log.read_entries().expect_err("missing field rejected");
     assert!(
@@ -266,4 +306,127 @@ fn content_address_detects_a_corrupted_artifact() {
         "conflict reported: {}",
         error.0
     );
+}
+
+#[test]
+fn read_entries_rejects_an_unterminated_final_line() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let log = OpLog::new(build_log_path(directory.path()));
+    append_record(&log, &build_record());
+    let path = build_log_path(directory.path());
+    let mut bytes = std::fs::read(&path).expect("log reads");
+    assert_eq!(bytes.last(), Some(&b'\n'));
+    bytes.pop();
+    std::fs::write(&path, &bytes).expect("log truncates");
+
+    let error = log.verify_chain().expect_err("unterminated line detected");
+    assert!(
+        error.0.contains("invalid op log entry at line 1"),
+        "line named: {}",
+        error.0
+    );
+    assert!(
+        error.0.contains(keys::OP_LOG_UNTERMINATED_LINE_MESSAGE),
+        "reason named: {}",
+        error.0
+    );
+    let message = assert_append_refused_preserves(&log, &path);
+    assert!(
+        message.contains(keys::OP_LOG_UNTERMINATED_LINE_MESSAGE),
+        "append refused: {}",
+        message
+    );
+}
+
+#[test]
+fn read_entries_rejects_an_unknown_entry_field() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (log, _) = mutate_first_entry(directory.path(), |object| {
+        object.insert(
+            test_keys::OP_LOG_TEST_UNKNOWN_FIELD.to_string(),
+            Value::Number(1.into()),
+        );
+    });
+
+    let error = log.read_entries().expect_err("unknown field rejected");
+    assert!(
+        error.0.contains("is not recognized"),
+        "unknown field reported: {}",
+        error.0
+    );
+    assert!(
+        error.0.contains(test_keys::OP_LOG_TEST_UNKNOWN_FIELD),
+        "field named: {}",
+        error.0
+    );
+}
+
+#[test]
+fn read_entries_rejects_a_missing_null_plan_id() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (log, _) = mutate_first_entry(directory.path(), |object| {
+        object.remove(keys::OP_LOG_PLAN_ID_KEY);
+    });
+
+    let error = log.read_entries().expect_err("missing plan_id rejected");
+    assert!(
+        error.0.contains(keys::OP_LOG_PLAN_ID_KEY),
+        "field named: {}",
+        error.0
+    );
+}
+
+#[test]
+fn verify_chain_detects_tampered_nested_detail() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (log, path) = tamper_first_entry_marker(directory.path(), test_keys::DEMO_PROJECT, "evil");
+    assert_first_entry_hash_mismatch(&log, &path);
+}
+
+#[test]
+fn concurrent_appends_serialize_into_one_consecutive_chain() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let log = OpLog::new(build_log_path(directory.path()));
+    let thread_count = 4;
+    let appends_per_thread = 2;
+    std::thread::scope(|scope| {
+        for _ in 0..thread_count {
+            scope.spawn(|| {
+                for _ in 0..appends_per_thread {
+                    append_record(&log, &build_record());
+                }
+            });
+        }
+    });
+
+    let entries = log.read_entries().expect("entries read");
+    assert_eq!(entries.len(), thread_count * appends_per_thread);
+    for (index, entry) in entries.iter().enumerate() {
+        assert_eq!(
+            entry.sequence,
+            u64::try_from(index + 1).expect("sequence fits")
+        );
+    }
+    log.verify_chain().expect("chain verifies");
+}
+
+#[test]
+fn content_address_refuses_a_dangling_symlink_artifact() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let store = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME);
+    std::fs::create_dir_all(&store).expect("store creates");
+    let target = directory.path().join("elsewhere-bytes");
+    let artifact = store.join(test_keys::OP_LOG_TEST_CONTENT_ADDRESS);
+    std::os::unix::fs::symlink(&target, &artifact).expect("symlink creates");
+
+    let error = build_content_address(&store, test_keys::OP_LOG_TEST_CONTENT)
+        .expect_err("dangling artifact refused");
+    assert!(
+        error.0.contains("cannot read content artifact"),
+        "read failure reported: {}",
+        error.0
+    );
+    assert!(!target.exists(), "symlink target stays uncreated");
 }

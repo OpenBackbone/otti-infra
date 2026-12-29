@@ -311,3 +311,14 @@ pub const OP_LOG_TEST_CONTENT_ADDRESS: &str =
 /// Hash of the first entry appended from `OP_LOG_TEST_TIMESTAMP` records.
 pub const OP_LOG_TEST_FIRST_HASH: &str =
     "dde40c0145ef1aaf55a2ac8b3c3ae1c91c2720baf79db95709cd7ae844b4b967";
+
+/// State directory name holding the op log test log file.
+pub const OP_LOG_TEST_STATE_DIRECTORY_NAME: &str = "state";
+/// File name of the op log test log file.
+pub const OP_LOG_TEST_LOG_FILENAME: &str = "ops.jsonl";
+/// Directory name holding op log test content artifacts.
+pub const OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME: &str = "artifacts";
+/// Length of one lowercase hex SHA-256 digest.
+pub const OP_LOG_TEST_DIGEST_LENGTH: usize = 64;
+/// Field name the strict-schema test adds to an entry.
+pub const OP_LOG_TEST_UNKNOWN_FIELD: &str = "extra";

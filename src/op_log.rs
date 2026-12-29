@@ -29,7 +29,13 @@ pub struct OpLogRecord {
     pub reference: Option<String>,
     /// Outcome of the operation, such as `accepted` or `succeeded`.
     pub result: String,
-    /// Free-form operation detail; hashes and names only, never secrets.
+    /// Free-form operation detail.
+    ///
+    /// The caller must store only hashes, names and labels here: the log
+    /// persists this value verbatim and cannot detect a secret the caller
+    /// puts in it, so enforcing hashes-only is the caller's duty (the
+    /// serve layer builds details from target labels and content
+    /// addresses only).
     pub detail: Value,
 }
 
@@ -47,16 +53,25 @@ pub struct OpLogEntry {
 }
 
 /// The operation log file and the chain it appends to.
-#[derive(Debug, Clone)]
+///
+/// One service process owns the log: appends are serialized through an
+/// internal lock so concurrent callers cannot both extend the same tail
+/// entry. Cross-process writers are not supported.
+#[derive(Debug)]
 pub struct OpLog {
     /// Path of the JSON-lines log file.
     pub path: PathBuf,
+    /// Serializes read-verify-write appends within this process.
+    lock: std::sync::Mutex<()>,
 }
 
 impl OpLog {
     /// Opens the log at one path; the file is created on first append.
     pub fn new(path: PathBuf) -> Self {
-        Self { path }
+        Self {
+            path,
+            lock: std::sync::Mutex::new(()),
+        }
     }
 
     /// Appends one record, sequencing and chaining it onto the last entry.
@@ -64,8 +79,9 @@ impl OpLog {
     /// Fails closed when the existing log cannot be read or its chain does
     /// not verify, so a tampered log is never extended.
     pub fn append(&self, record: &OpLogRecord) -> Result<OpLogEntry, OpLogError> {
+        let _guard = self.lock_log();
         ensure_parent_directory(&self.path)?;
-        let entries = self.read_entries()?;
+        let entries = read_entries_from_path(&self.path)?;
         verify_entries(&self.path.display().to_string(), &entries)?;
         let sequence = match entries.last() {
             Some(last) => last.sequence + 1,
@@ -94,13 +110,26 @@ impl OpLog {
 
     /// Reads every entry of the log in sequence order.
     pub fn read_entries(&self) -> Result<Vec<OpLogEntry>, OpLogError> {
+        let _guard = self.lock_log();
         read_entries_from_path(&self.path)
     }
 
     /// Verifies the sequence numbers and hash chain of the whole log.
     pub fn verify_chain(&self) -> Result<(), OpLogError> {
-        let entries = self.read_entries()?;
+        let _guard = self.lock_log();
+        let entries = read_entries_from_path(&self.path)?;
         verify_entries(&self.path.display().to_string(), &entries)
+    }
+
+    /// Locks the log for one read-verify-write operation.
+    ///
+    /// A poisoned lock still guards the log: the guarded operation only
+    /// touches the file, so the guard is recovered instead of failing.
+    fn lock_log(&self) -> std::sync::MutexGuard<'_, ()> {
+        match self.lock.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 }
 
@@ -115,9 +144,16 @@ pub fn build_content_address(directory: &Path, content: &[u8]) -> Result<String,
     })?;
     let address = build_hex_digest(content);
     let path = get_content_address_path(directory, &address);
-    match path.exists() {
-        true => verify_stored_content(&path, &address),
-        false => write_content_artifact(&path, content, &address),
+    match OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(mut file) => write_content_artifact(&mut file, path.as_path(), content, &address),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            verify_stored_content(&path, &address)
+        }
+        Err(error) => Err(build_path_error(
+            keys::OP_LOG_CONTENT_WRITE_MESSAGE,
+            &path,
+            &error,
+        )),
     }
 }
 
@@ -265,6 +301,17 @@ fn read_entries_from_path(path: &Path) -> Result<Vec<OpLogEntry>, OpLogError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(build_path_error(keys::OP_LOG_READ_MESSAGE, path, &error)),
     };
+    match text.is_empty() || text.ends_with(keys::LINE_ENDING) {
+        true => {}
+        false => {
+            let line_number = text.lines().count();
+            return Err(build_invalid_line_error(
+                path,
+                line_number,
+                keys::OP_LOG_UNTERMINATED_LINE_MESSAGE,
+            ));
+        }
+    }
     let mut entries = Vec::new();
     for (index, line) in text.lines().enumerate() {
         match line.is_empty() {
@@ -275,18 +322,21 @@ fn read_entries_from_path(path: &Path) -> Result<Vec<OpLogEntry>, OpLogError> {
     Ok(entries)
 }
 
+/// Builds the error of one unparsable op log line.
+fn build_invalid_line_error(path: &Path, line_number: usize, message: &str) -> OpLogError {
+    OpLogError::new(build_templated_text(
+        keys::OP_LOG_INVALID_LINE_MESSAGE,
+        &[
+            (keys::PATH_PLACEHOLDER, &path.display().to_string()),
+            (keys::JSON_ERROR_LINE_PLACEHOLDER, &line_number.to_string()),
+            (keys::ERROR_PLACEHOLDER, message),
+        ],
+    ))
+}
+
 /// Parses one JSON-lines entry, naming its file line in any failure.
 fn parse_entry_line(path: &Path, line_number: usize, line: &str) -> Result<OpLogEntry, OpLogError> {
-    let invalid_line = |message: String| {
-        OpLogError::new(build_templated_text(
-            keys::OP_LOG_INVALID_LINE_MESSAGE,
-            &[
-                (keys::PATH_PLACEHOLDER, &path.display().to_string()),
-                (keys::JSON_ERROR_LINE_PLACEHOLDER, &line_number.to_string()),
-                (keys::ERROR_PLACEHOLDER, &message),
-            ],
-        ))
-    };
+    let invalid_line = |message: String| build_invalid_line_error(path, line_number, &message);
     let value: Value =
         serde_json::from_str(line).map_err(|error| invalid_line(error.to_string()))?;
     parse_entry_value(&value).map_err(|error| invalid_line(error.0))
@@ -298,6 +348,7 @@ fn parse_entry_value(value: &Value) -> Result<OpLogEntry, OpLogError> {
         Some(object) => object,
         None => return Err(OpLogError::new(keys::OP_LOG_NOT_OBJECT_MESSAGE)),
     };
+    verify_entry_fields(object)?;
     let sequence = match object.get(keys::OP_LOG_SEQUENCE_KEY) {
         Some(Value::Number(number)) => match number.as_u64() {
             Some(sequence) => sequence,
@@ -333,6 +384,34 @@ fn build_invalid_field_error(field: &str) -> OpLogError {
     ))
 }
 
+/// Rejects entry fields outside the accepted entry schema.
+fn verify_entry_fields(object: &Map<String, Value>) -> Result<(), OpLogError> {
+    let accepted_fields: [&str; 10] = [
+        keys::OP_LOG_SEQUENCE_KEY,
+        keys::OP_LOG_PREVIOUS_HASH_KEY,
+        keys::OP_LOG_HASH_KEY,
+        keys::OP_LOG_TIMESTAMP_KEY,
+        keys::ACTOR_KEY,
+        keys::OP_LOG_OPERATION_KEY,
+        keys::OP_LOG_PLAN_ID_KEY,
+        keys::OP_LOG_REFERENCE_KEY,
+        keys::OP_LOG_RESULT_KEY,
+        keys::DETAIL_KEY,
+    ];
+    for field in object.keys() {
+        match accepted_fields.contains(&field.as_str()) {
+            true => {}
+            false => {
+                return Err(OpLogError::new(build_templated_text(
+                    keys::OP_LOG_UNKNOWN_FIELD_MESSAGE,
+                    &[(keys::FIELD_PLACEHOLDER, field)],
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Returns one required string field of an entry object.
 fn parse_required_string_field(
     object: &Map<String, Value>,
@@ -346,14 +425,15 @@ fn parse_required_string_field(
 
 /// Returns one optional string field of an entry object.
 ///
-/// Absent and null both read as none; any other type is invalid.
+/// The field must be present: a string reads as some, null as none, and
+/// any other type (or a missing field) is invalid.
 fn parse_optional_string_field(
     object: &Map<String, Value>,
     key: &str,
 ) -> Result<Option<String>, OpLogError> {
     match object.get(key) {
         Some(Value::String(text)) => Ok(Some(text.clone())),
-        Some(Value::Null) | None => Ok(None),
+        Some(Value::Null) => Ok(None),
         _ => Err(build_invalid_field_error(key)),
     }
 }
@@ -443,12 +523,16 @@ fn verify_stored_content(path: &Path, address: &str) -> Result<String, OpLogErro
 }
 
 /// Writes one content artifact and returns its address.
+///
+/// The caller created the file exclusively, so a dangling symlink or a
+/// racing artifact is verified instead of overwritten.
 fn write_content_artifact(
+    file: &mut std::fs::File,
     path: &Path,
     content: &[u8],
     address: &str,
 ) -> Result<String, OpLogError> {
-    std::fs::write(path, content)
+    file.write_all(content)
         .map_err(|error| build_path_error(keys::OP_LOG_CONTENT_WRITE_MESSAGE, path, &error))?;
     Ok(address.to_string())
 }
