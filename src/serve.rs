@@ -10,7 +10,9 @@ use crate::apply::{get_strerror_text, get_target_label};
 use crate::config::{Config, load_config};
 use crate::constant as keys;
 use crate::diff::unified_file_diff;
-use crate::drift::fetch_graph_nodes;
+use crate::drift::{
+    DriftReport, GraphNode, build_drift_report, check_graph_watch, fetch_graph_nodes,
+};
 use crate::error::{OpLogError, ServeError};
 use crate::git_sync::GitSync;
 use crate::op_log::{OpLog, OpLogEntry, OpLogRecord, build_hex_digest};
@@ -25,7 +27,7 @@ use std::fmt;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Settings of one service process.
@@ -57,6 +59,8 @@ pub struct ServeArguments {
     pub auto_reconcile: bool,
     /// Seconds between background run polls; zero polls without waiting.
     pub poll_interval_seconds: u64,
+    /// Seconds between background drift watch polls; zero disables the watch.
+    pub drift_watch_interval_seconds: u64,
 }
 
 impl fmt::Debug for ServeArguments {
@@ -76,6 +80,10 @@ impl fmt::Debug for ServeArguments {
             .field("workflow", &self.workflow)
             .field("auto_reconcile", &self.auto_reconcile)
             .field("poll_interval_seconds", &self.poll_interval_seconds)
+            .field(
+                "drift_watch_interval_seconds",
+                &self.drift_watch_interval_seconds,
+            )
             .finish()
     }
 }
@@ -178,7 +186,8 @@ pub fn handle_request(state: &ServeState, request: &ServeHttpRequest) -> HttpRes
 /// Runs the HTTP listener loop until the process is stopped.
 ///
 /// Connections are handled one at a time; each request is answered and
-/// its connection closed.
+/// its connection closed. A configured drift watch starts once the
+/// listener is bound.
 pub fn run_server(state: ServeState) -> Result<(), ServeError> {
     let listener = TcpListener::bind(&state.arguments.bind_address).map_err(|error| {
         ServeError::new(build_templated_text(
@@ -189,19 +198,193 @@ pub fn run_server(state: ServeState) -> Result<(), ServeError> {
             ],
         ))
     })?;
+    let watch_stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let watch_handle = start_drift_watch(&state, Arc::clone(&watch_stop));
     loop {
         match listener.accept() {
             Ok((stream, _address)) => handle_connection(stream, &state),
             Err(error) => match is_retryable_accept_error(&error) {
                 true => {}
                 false => {
-                    return Err(ServeError::new(build_templated_text(
+                    let failure = ServeError::new(build_templated_text(
                         keys::SERVE_ACCEPT_MESSAGE,
                         &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(&error))],
-                    )));
+                    ));
+                    stop_drift_watch(&watch_stop);
+                    if let Some(handle) = watch_handle {
+                        let _joined = handle.join();
+                    }
+                    return Err(failure);
                 }
             },
         }
+    }
+}
+
+/// Owned state of the background drift watch.
+struct DriftWatchState {
+    /// Operation log receiving detected drift records.
+    op_log: Arc<OpLog>,
+    /// Declared targets later live nodes are projected onto.
+    targets: Vec<Target>,
+    /// Otti server base url watched for graph revisions.
+    server_url: String,
+    /// Otti read token of the conditional graph requests.
+    token: String,
+    /// Reference later drift records are attributed to.
+    reference: String,
+    /// Seconds between watch polls.
+    interval_seconds: u64,
+}
+
+/// Starts the tier-1 conditional graph watch when Otti is configured.
+///
+/// Poll and append failures never stop the watch: the next sweep
+/// still reports whatever drift remains.
+fn start_drift_watch(
+    state: &ServeState,
+    stop: Arc<(Mutex<bool>, Condvar)>,
+) -> Option<std::thread::JoinHandle<()>> {
+    let server = match &state.arguments.otti_server {
+        Some(server)
+            if !state.arguments.otti_read_token.is_empty()
+                && state.arguments.drift_watch_interval_seconds > 0 =>
+        {
+            server.clone()
+        }
+        _ => return None,
+    };
+    let targets = match resolve_targets(&state.config, &build_declared_selection()) {
+        Ok(targets) => targets,
+        Err(_error) => return None,
+    };
+    let watch = DriftWatchState {
+        op_log: Arc::clone(&state.op_log),
+        targets,
+        server_url: server,
+        token: state.arguments.otti_read_token.clone(),
+        reference: state.arguments.reference.clone(),
+        interval_seconds: state.arguments.drift_watch_interval_seconds,
+    };
+    Some(std::thread::spawn(move || poll_drift_watch(watch, stop)))
+}
+
+/// Polls the Otti graph conditionally until the process stops or the
+/// listener loop stops the watch.
+///
+/// The watched revision advances only after a changed response has
+/// been fully processed from its own body, so a failed record append
+/// retries on the next poll instead of losing the revision.
+fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
+    let mut etag: Option<String> = None;
+    loop {
+        if is_drift_watch_stopped(&stop) {
+            return;
+        }
+        match check_graph_watch(
+            &UreqHttpRequester,
+            &watch.server_url,
+            &watch.token,
+            etag.as_deref(),
+        ) {
+            Ok(result) => {
+                if is_drift_watch_stopped(&stop) {
+                    return;
+                }
+                let processed = match result.changed {
+                    true => record_detected_drift(&watch, &result.nodes),
+                    false => true,
+                };
+                if processed && let Some(current) = &result.etag {
+                    etag = Some(current.clone());
+                }
+            }
+            Err(_error) => {}
+        }
+        wait_for_drift_watch_interval(&stop, watch.interval_seconds);
+    }
+}
+
+/// Returns whether the drift watch was asked to stop.
+fn is_drift_watch_stopped(stop: &Arc<(Mutex<bool>, Condvar)>) -> bool {
+    *stop.0.lock().expect("drift watch stop lock")
+}
+
+/// Asks the drift watch thread to stop and wakes its interval wait.
+fn stop_drift_watch(stop: &Arc<(Mutex<bool>, Condvar)>) {
+    *stop.0.lock().expect("drift watch stop lock") = true;
+    stop.1.notify_all();
+}
+
+/// Waits one watch interval, waking early when the watch is stopped.
+///
+/// The predicate is rechecked inside the wait, so a stop signalled
+/// while a graph request was in flight (before this wait began) is
+/// not lost.
+fn wait_for_drift_watch_interval(stop: &Arc<(Mutex<bool>, Condvar)>, seconds: u64) {
+    let guard = match stop.0.lock() {
+        Ok(guard) => guard,
+        Err(poison) => poison.into_inner(),
+    };
+    let _wait = stop
+        .1
+        .wait_timeout_while(guard, Duration::from_secs(seconds), |stopped| !*stopped);
+}
+
+/// Records drift detected in one changed graph response.
+///
+/// Returns whether the response was fully processed: an empty report
+/// records nothing, a failed append is surfaced on stderr and reports
+/// false so the watched revision is not advanced past it.
+fn record_detected_drift(watch: &DriftWatchState, nodes: &[GraphNode]) -> bool {
+    let declared: Vec<String> = watch.targets.iter().map(get_target_label).collect();
+    let live = get_live_label_sets(nodes, &watch.targets);
+    let report = build_drift_report_for_targets(&declared, &live);
+    match report.missing.is_empty() && report.stopped.is_empty() && report.orphaned.is_empty() {
+        true => true,
+        false => {
+            let record = build_drift_op_log_record(&watch.reference, &report);
+            match watch.op_log.append(&record) {
+                Ok(_entry) => true,
+                Err(error) => {
+                    surface_op_log_record_failure(&error);
+                    false
+                }
+            }
+        }
+    }
+}
+
+/// Builds the JSON detail object of one drift report.
+///
+/// Details carry only the missing, stopped and orphaned labels.
+fn build_drift_detail(report: &DriftReport) -> Map<String, Value> {
+    let mut detail = Map::new();
+    detail.insert(
+        keys::SERVE_MISSING_KEY.to_string(),
+        build_string_array(&report.missing),
+    );
+    detail.insert(
+        keys::SERVE_STOPPED_KEY.to_string(),
+        build_string_array(&report.stopped),
+    );
+    detail.insert(
+        keys::SERVE_ORPHANED_KEY.to_string(),
+        build_string_array(&report.orphaned),
+    );
+    detail
+}
+
+/// Builds one op-log record of a detected drift change.
+fn build_drift_op_log_record(reference: &str, report: &DriftReport) -> OpLogRecord {
+    OpLogRecord {
+        timestamp: build_serve_timestamp_now(),
+        actor: keys::OTTI_DEFAULT_ACTOR.to_string(),
+        operation: keys::SERVE_DRIFT_OPERATION.to_string(),
+        plan_id: None,
+        reference: Some(reference.to_string()),
+        result: keys::SERVE_DRIFT_RESULT_DETECTED.to_string(),
+        detail: Value::Object(build_drift_detail(report)),
     }
 }
 
@@ -274,6 +457,10 @@ fn route_request(state: &ServeState, request: &ServeHttpRequest) -> HttpResponse
         },
         keys::SERVE_STATUS_PATH => match request.method == keys::HTTP_METHOD_GET {
             true => build_status_response(state),
+            false => build_method_not_allowed_response(),
+        },
+        keys::SERVE_DRIFT_PATH => match request.method == keys::HTTP_METHOD_GET {
+            true => build_drift_response(state),
             false => build_method_not_allowed_response(),
         },
         keys::SERVE_DIFF_PATH => match request.method == keys::HTTP_METHOD_GET {
@@ -375,11 +562,11 @@ fn take_apply_permit(state: &ServeState) -> Option<ApplyPermit> {
 ///
 /// The run already exists, so the failure cannot fail the request; it
 /// is surfaced instead of silently dropped.
-fn surface_apply_record_failure(error: &OpLogError) {
+fn surface_op_log_record_failure(error: &OpLogError) {
     eprintln!(
         "{}",
         build_templated_text(
-            keys::SERVE_APPLY_RECORD_FAILED_MESSAGE,
+            keys::SERVE_OP_LOG_RECORD_FAILED_MESSAGE,
             &[(keys::ERROR_PLACEHOLDER, &error.0)],
         )
     );
@@ -389,7 +576,7 @@ fn surface_apply_record_failure(error: &OpLogError) {
 fn append_apply_record_or_surface(op_log: &OpLog, record: &OpLogRecord) {
     match op_log.append(record) {
         Ok(_entry) => {}
-        Err(error) => surface_apply_record_failure(&error),
+        Err(error) => surface_op_log_record_failure(&error),
     }
 }
 
@@ -842,7 +1029,7 @@ fn poll_apply_run(poll: ApplyRunPoll) {
             Ok(WorkflowRunStatus::Succeeded) => {
                 match append_apply_poll_record(&poll, keys::SERVE_RESULT_SUCCEEDED) {
                     Ok(_entry) => record_applied_labels(&poll),
-                    Err(error) => surface_apply_record_failure(&error),
+                    Err(error) => surface_op_log_record_failure(&error),
                 }
                 return;
             }
@@ -880,7 +1067,7 @@ fn append_apply_poll_record(poll: &ApplyRunPoll, result: &str) -> Result<OpLogEn
 fn append_apply_failed_poll_record(poll: &ApplyRunPoll) {
     match append_apply_poll_record(poll, keys::SERVE_RESULT_FAILED) {
         Ok(_entry) => {}
-        Err(error) => surface_apply_record_failure(&error),
+        Err(error) => surface_op_log_record_failure(&error),
     }
 }
 
@@ -1077,46 +1264,147 @@ fn build_status_response(state: &ServeState) -> HttpResponse {
     }
 }
 
+/// Builds the report-only drift sweep response (tier 2).
+///
+/// Declared-only operation keeps working with Otti down: an unset or
+/// unreachable Otti server reports an empty report with
+/// `otti_available` false instead of failing the request. Orphaned
+/// live containers are reported under their public id.
+fn build_drift_response(state: &ServeState) -> HttpResponse {
+    match get_declared_targets(state) {
+        Ok(targets) => {
+            let declared: Vec<String> = targets.iter().map(get_target_label).collect();
+            let (report, otti_available) = match get_live_label_sets_from_otti(state, &targets) {
+                Some(live) => (build_drift_report_for_targets(&declared, &live), true),
+                None => (DriftReport::default(), false),
+            };
+            let mut body = build_drift_detail(&report);
+            body.insert(
+                keys::SERVE_OTTI_AVAILABLE_KEY.to_string(),
+                Value::Bool(otti_available),
+            );
+            build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
+        }
+        Err(response) => response,
+    }
+}
+
+/// Live labels projected from the Otti graph.
+///
+/// Alive and stopped hold only labels of declared targets a container
+/// node matched exactly; orphaned holds the public ids of unmatched
+/// containers in its own namespace, so a public id spelled like a
+/// declared label can never satisfy that target.
+#[derive(Default)]
+struct LiveLabelSets {
+    /// Declared labels with an alive matched container.
+    alive: BTreeSet<String>,
+    /// Declared labels with a stopped matched container.
+    stopped: BTreeSet<String>,
+    /// Public ids of unmatched alive or stopped containers.
+    orphaned: BTreeSet<String>,
+}
+
+/// Builds one drift report from declared labels and live label sets.
+fn build_drift_report_for_targets(declared: &[String], live: &LiveLabelSets) -> DriftReport {
+    let mut report = build_drift_report(declared, &live.alive, &live.stopped);
+    report.orphaned = live.orphaned.iter().cloned().collect();
+    report
+}
+
 /// Returns the alive and stopped labels of the declared targets, plus
 /// whether the Otti graph could be read at all.
 fn get_live_labels(state: &ServeState, targets: &[Target]) -> (Vec<String>, Vec<String>, bool) {
-    let empty = (Vec::new(), Vec::new(), false);
+    match get_live_label_sets_from_otti(state, targets) {
+        Some(live) => {
+            let declared: Vec<String> = targets.iter().map(get_target_label).collect();
+            let alive: Vec<String> = declared
+                .iter()
+                .filter(|label| live.alive.contains(*label))
+                .cloned()
+                .collect();
+            let stopped: Vec<String> = declared
+                .iter()
+                .filter(|label| live.stopped.contains(*label) && !live.alive.contains(*label))
+                .cloned()
+                .collect();
+            (alive, stopped, true)
+        }
+        None => (Vec::new(), Vec::new(), false),
+    }
+}
+
+/// Returns the live label sets of the Otti graph, when it can be read.
+fn get_live_label_sets_from_otti(state: &ServeState, targets: &[Target]) -> Option<LiveLabelSets> {
     let server = match &state.arguments.otti_server {
         Some(server) if !state.arguments.otti_read_token.is_empty() => server,
-        _ => return empty,
+        _ => return None,
     };
-    let nodes =
-        match fetch_graph_nodes(&UreqHttpRequester, server, &state.arguments.otti_read_token) {
-            Ok(nodes) => nodes,
-            Err(_error) => return empty,
-        };
-    let mut alive = Vec::new();
-    let mut stopped = Vec::new();
-    for target in targets {
-        let label = get_target_label(target);
-        let mut target_alive = false;
-        let mut target_stopped = false;
-        for node in &nodes {
-            match (node_matches_target(node, target), node.state.as_str()) {
-                (true, keys::GRAPH_NODE_STATE_ALIVE) => target_alive = true,
-                (true, keys::GRAPH_NODE_STATE_STOPPED) => target_stopped = true,
-                _ => {}
-            }
-        }
-        match (target_alive, target_stopped) {
-            (true, _) => alive.push(label),
-            (false, true) => stopped.push(label),
-            (false, false) => {}
+    match fetch_graph_nodes(&UreqHttpRequester, server, &state.arguments.otti_read_token) {
+        Ok(nodes) => Some(get_live_label_sets(&nodes, targets)),
+        Err(_error) => None,
+    }
+}
+
+/// Projects live graph nodes onto live label sets.
+///
+/// A container node with a `host/project/service` public id accounts
+/// for the declared target on that host with that project name; any
+/// other alive or stopped container is orphaned under its own public
+/// id, which is how orphaned live workloads surface.
+fn get_live_label_sets(nodes: &[GraphNode], targets: &[Target]) -> LiveLabelSets {
+    let mut live = LiveLabelSets::default();
+    for node in nodes {
+        if node.kind == keys::GRAPH_NODE_KIND_CONTAINER {
+            insert_live_node(&mut live, node, targets);
         }
     }
-    (alive, stopped, true)
+    live
+}
+
+/// Inserts one container node into the live label sets.
+fn insert_live_node(live: &mut LiveLabelSets, node: &GraphNode, targets: &[Target]) {
+    match get_matched_target_label(node, targets) {
+        Some(label) => match node.state.as_str() {
+            keys::GRAPH_NODE_STATE_ALIVE => {
+                live.alive.insert(label);
+            }
+            keys::GRAPH_NODE_STATE_STOPPED => {
+                live.stopped.insert(label);
+            }
+            _ => {}
+        },
+        None => {
+            if is_live_node_state(&node.state) {
+                live.orphaned.insert(node.public_id.clone());
+            }
+        }
+    }
+}
+
+/// Returns whether one node state counts as a live workload state.
+fn is_live_node_state(state: &str) -> bool {
+    matches!(
+        state,
+        keys::GRAPH_NODE_STATE_ALIVE | keys::GRAPH_NODE_STATE_STOPPED
+    )
+}
+
+/// Returns the declared label one live container node accounts for.
+fn get_matched_target_label(node: &GraphNode, targets: &[Target]) -> Option<String> {
+    for target in targets {
+        if node_matches_target(node, target) {
+            return Some(get_target_label(target));
+        }
+    }
+    None
 }
 
 /// Returns whether one graph node belongs to one declared target.
 ///
 /// Container nodes are identified by `host/project/service` public ids;
 /// the service segment is not part of the declared identity.
-fn node_matches_target(node: &crate::drift::GraphNode, target: &Target) -> bool {
+fn node_matches_target(node: &GraphNode, target: &Target) -> bool {
     match node.kind == keys::GRAPH_NODE_KIND_CONTAINER {
         false => false,
         true => {

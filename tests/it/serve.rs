@@ -36,6 +36,7 @@ fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
             workflow: None,
             auto_reconcile: false,
             poll_interval_seconds: 0,
+            drift_watch_interval_seconds: 0,
         },
         config: load_config(config_directory).expect("example config loads"),
         op_log: Arc::new(OpLog::new(
@@ -388,6 +389,20 @@ fn build_padded_health_request(target_bytes: usize) -> String {
     build_raw_request(&build_health_line(keys::SERVE_HTTP_VERSION), &[pad_line])
 }
 
+/// Waits until the spawned serve listener accepts connections.
+fn wait_for_serve_port(port: u16) {
+    for _attempt in 0..test_keys::SERVE_TEST_CONNECT_ATTEMPTS {
+        match std::net::TcpStream::connect((test_keys::SERVE_TEST_LOOPBACK_HOST, port)) {
+            Ok(_stream) => return,
+            Err(_error) => {}
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_RETRY_DELAY_MILLIS,
+        ));
+    }
+    panic!("serve listener accepts connections on port {}", port);
+}
+
 /// Exchanges one raw request with the server and returns the response text.
 fn exchange(port: u16, request_text: &str) -> String {
     let mut last_error = None;
@@ -490,6 +505,7 @@ fn server_answers_valid_and_rejects_malformed_requests() {
     std::thread::spawn(move || {
         let _ = run_server(state);
     });
+    wait_for_serve_port(port);
 
     let valid_line = build_health_line(keys::SERVE_HTTP_VERSION);
     let valid_text = exchange(port, &build_raw_request(&valid_line, &[]));
@@ -632,6 +648,56 @@ fn spawn_graph_server(document: Value) -> (String, Arc<Mutex<String>>) {
     spawn_graph_server_text(document.to_string())
 }
 
+/// Reads one graph request text from a client stream.
+fn read_graph_request_text(stream: &mut std::net::TcpStream) -> String {
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(
+        test_keys::SERVE_TEST_IO_TIMEOUT_SECONDS,
+    )));
+    let mut received: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; test_keys::SERVE_TEST_GRAPH_BUFFER_BYTES];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read_count) => {
+                received.extend_from_slice(&chunk[..read_count]);
+                let text = String::from_utf8_lossy(&received).into_owned();
+                let header_end = format!("{}{}", keys::SERVE_CRLF, keys::SERVE_CRLF);
+                if text.contains(&header_end) {
+                    break;
+                }
+            }
+            Err(_error) => break,
+        }
+    }
+    String::from_utf8_lossy(&received).into_owned()
+}
+
+/// Builds one complete graph HTTP response text for one body.
+fn build_graph_response_text(body: &str) -> String {
+    let mut head = String::new();
+    head.push_str(keys::SERVE_HTTP_VERSION);
+    head.push(' ');
+    head.push_str(&keys::HTTP_OK_STATUS.to_string());
+    head.push(' ');
+    head.push_str(keys::SERVE_REASON_OK);
+    head.push_str(keys::SERVE_CRLF);
+    head.push_str(keys::HTTP_CONTENT_TYPE_HEADER);
+    head.push_str(keys::COLON_SPACE);
+    head.push_str(keys::OTTI_JSON_CONTENT_TYPE);
+    head.push_str(keys::SERVE_CRLF);
+    head.push_str(keys::SERVE_CONTENT_LENGTH_HEADER);
+    head.push_str(keys::COLON_SPACE);
+    head.push_str(&body.len().to_string());
+    head.push_str(keys::SERVE_CRLF);
+    head.push_str(keys::SERVE_CONNECTION_HEADER);
+    head.push_str(keys::COLON_SPACE);
+    head.push_str(keys::SERVE_CONNECTION_CLOSE_VALUE);
+    head.push_str(keys::SERVE_CRLF);
+    head.push_str(keys::SERVE_CRLF);
+    head.push_str(body);
+    head
+}
+
 /// Serves one raw graph body on an ephemeral port.
 fn spawn_graph_server_text(body_text: String) -> (String, Arc<Mutex<String>>) {
     let listener = TcpListener::bind(test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS)
@@ -641,53 +707,32 @@ fn spawn_graph_server_text(body_text: String) -> (String, Arc<Mutex<String>>) {
     let captured_in_thread = Arc::clone(&captured);
     std::thread::spawn(move || {
         if let Ok((mut stream, _peer)) = listener.accept() {
-            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(
-                test_keys::SERVE_TEST_IO_TIMEOUT_SECONDS,
-            )));
-            let mut received: Vec<u8> = Vec::new();
-            let mut chunk = [0u8; test_keys::SERVE_TEST_GRAPH_BUFFER_BYTES];
-            loop {
-                match stream.read(&mut chunk) {
-                    Ok(0) => break,
-                    Ok(read) => {
-                        received.extend_from_slice(&chunk[..read]);
-                        let text = String::from_utf8_lossy(&received).into_owned();
-                        let header_end = format!("{}{}", keys::SERVE_CRLF, keys::SERVE_CRLF);
-                        if text.contains(&header_end) {
-                            break;
-                        }
-                    }
-                    Err(_error) => break,
-                }
-            }
-            *captured_in_thread.lock().expect("capture locks") =
-                String::from_utf8_lossy(&received).into_owned();
-            let body = body_text;
-            let mut head = String::new();
-            head.push_str(keys::SERVE_HTTP_VERSION);
-            head.push(' ');
-            head.push_str(&keys::HTTP_OK_STATUS.to_string());
-            head.push(' ');
-            head.push_str(keys::SERVE_REASON_OK);
-            head.push_str(keys::SERVE_CRLF);
-            head.push_str(keys::HTTP_CONTENT_TYPE_HEADER);
-            head.push_str(keys::COLON_SPACE);
-            head.push_str(keys::OTTI_JSON_CONTENT_TYPE);
-            head.push_str(keys::SERVE_CRLF);
-            head.push_str(keys::SERVE_CONTENT_LENGTH_HEADER);
-            head.push_str(keys::COLON_SPACE);
-            head.push_str(&body.len().to_string());
-            head.push_str(keys::SERVE_CRLF);
-            head.push_str(keys::SERVE_CONNECTION_HEADER);
-            head.push_str(keys::COLON_SPACE);
-            head.push_str(keys::SERVE_CONNECTION_CLOSE_VALUE);
-            head.push_str(keys::SERVE_CRLF);
-            head.push_str(keys::SERVE_CRLF);
-            head.push_str(&body);
-            let _ = stream.write_all(head.as_bytes());
+            let received = read_graph_request_text(&mut stream);
+            *captured_in_thread.lock().expect("capture locks") = received;
+            let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
         }
     });
     (format!("http://{}", address), captured)
+}
+
+/// Serves one graph document on every connection of an ephemeral port.
+fn spawn_repeating_graph_server(document: Value) -> String {
+    let listener = TcpListener::bind(test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS)
+        .expect("graph listener binds");
+    let address = listener.local_addr().expect("graph address reads");
+    let body_text = document.to_string();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            match stream {
+                Ok(mut stream) => {
+                    let _received = read_graph_request_text(&mut stream);
+                    let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
+                }
+                Err(_error) => {}
+            }
+        }
+    });
+    format!("http://{}", address)
 }
 
 /// Reads one string field of one topology target document.
@@ -778,11 +823,11 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
     );
     let mut document = serde_json::Map::new();
     document.insert(
-        "revision".to_string(),
+        keys::GRAPH_REVISION_KEY.to_string(),
         Value::String(test_keys::SERVE_TEST_GRAPH_REVISION.to_string()),
     );
     document.insert(
-        "nodes".to_string(),
+        keys::GRAPH_NODES_KEY.to_string(),
         Value::Array(vec![
             build_graph_node(
                 &read_target_field(alive_target, keys::HOST_KEY),
@@ -1818,4 +1863,164 @@ fn applied_manual_workload_is_never_a_removal() {
         vec![manual_label]
     );
     assert!(read_string_array(&body, keys::SERVE_REMOVALS_KEY).is_empty());
+}
+
+/// Builds one graph document carrying the given nodes.
+fn build_drift_graph_document(nodes: Vec<Value>) -> Value {
+    let mut document = serde_json::Map::new();
+    document.insert(
+        keys::GRAPH_REVISION_KEY.to_string(),
+        Value::String(test_keys::SERVE_TEST_GRAPH_REVISION.to_string()),
+    );
+    document.insert(keys::GRAPH_NODES_KEY.to_string(), Value::Array(nodes));
+    Value::Object(document)
+}
+
+#[test]
+fn drift_without_otti_reports_an_empty_unavailable_report() {
+    let (_directory, state) = build_example_state();
+
+    let response = serve_get_read(&state, keys::SERVE_DRIFT_PATH);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
+    let body = read_json(&response);
+    assert_eq!(
+        body.get(keys::SERVE_OTTI_AVAILABLE_KEY),
+        Some(&Value::Bool(false))
+    );
+    assert!(read_string_array(&body, keys::SERVE_MISSING_KEY).is_empty());
+    assert!(read_string_array(&body, keys::SERVE_STOPPED_KEY).is_empty());
+    assert!(read_string_array(&body, keys::SERVE_ORPHANED_KEY).is_empty());
+}
+
+#[test]
+fn drift_with_graph_reports_missing_stopped_and_orphaned() {
+    let (_directory, mut state) = build_example_state();
+    let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
+    assert!(targets.len() >= 2, "at least two declared targets");
+    let labels: Vec<String> = targets.iter().map(build_target_label).collect();
+    let document = build_drift_graph_document(vec![
+        build_graph_node(
+            &read_target_field(&targets[0], keys::HOST_KEY),
+            &read_target_field(&targets[0], keys::NAME_KEY),
+            keys::GRAPH_NODE_STATE_ALIVE,
+        ),
+        build_graph_node(
+            &read_target_field(&targets[1], keys::HOST_KEY),
+            &read_target_field(&targets[1], keys::NAME_KEY),
+            keys::GRAPH_NODE_STATE_STOPPED,
+        ),
+        build_graph_node_document(
+            test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string(),
+            keys::GRAPH_NODE_STATE_ALIVE,
+        ),
+    ]);
+    let (graph_url, _captured) = spawn_graph_server(document);
+    state.arguments.otti_server = Some(graph_url);
+    state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
+
+    let response = serve_get_read(&state, keys::SERVE_DRIFT_PATH);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
+    let body = read_json(&response);
+    assert_eq!(
+        body.get(keys::SERVE_OTTI_AVAILABLE_KEY),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_MISSING_KEY),
+        labels[2..].to_vec()
+    );
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_STOPPED_KEY),
+        vec![labels[1].clone()]
+    );
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_ORPHANED_KEY),
+        vec![test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string()]
+    );
+}
+
+#[test]
+fn drift_watch_records_detected_drift_in_the_op_log() {
+    let listener = std::net::TcpListener::bind((test_keys::SERVE_TEST_LOOPBACK_HOST, 0))
+        .expect("ephemeral listener binds");
+    let port = listener.local_addr().expect("listener address").port();
+    drop(listener);
+
+    let document = build_drift_graph_document(vec![build_graph_node_document(
+        test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string(),
+        keys::GRAPH_NODE_STATE_ALIVE,
+    )]);
+    let graph_url = spawn_repeating_graph_server(document);
+
+    let (_directory, mut state) = build_example_state();
+    state.arguments.bind_address = format!(
+        "{}{}{}",
+        test_keys::SERVE_TEST_LOOPBACK_HOST,
+        keys::JSON_COMPACT_COLON_SEPARATOR,
+        port
+    );
+    state.arguments.otti_server = Some(graph_url);
+    state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
+    state.arguments.drift_watch_interval_seconds =
+        test_keys::SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS;
+    let op_log = Arc::clone(&state.op_log);
+    std::thread::spawn(move || {
+        let _ = run_server(state);
+    });
+    wait_for_serve_port(port);
+
+    let mut detected = false;
+    for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
+        let entries = op_log.read_entries().expect("op log reads");
+        if entries.iter().any(|entry| {
+            entry.record.operation == keys::SERVE_DRIFT_OPERATION
+                && entry.record.result == keys::SERVE_DRIFT_RESULT_DETECTED
+        }) {
+            detected = true;
+        }
+        match detected {
+            true => break,
+            false => std::thread::sleep(std::time::Duration::from_millis(
+                test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
+            )),
+        }
+    }
+    assert!(detected, "drift watch recorded detected drift");
+
+    let entries = op_log.read_entries().expect("op log reads");
+    let record = entries
+        .iter()
+        .find(|entry| entry.record.operation == keys::SERVE_DRIFT_OPERATION)
+        .expect("drift record present");
+    assert_eq!(
+        read_string_array(&record.record.detail, keys::SERVE_ORPHANED_KEY),
+        vec![test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string()]
+    );
+}
+
+#[test]
+fn drift_unmatched_public_id_cannot_satisfy_a_declared_label() {
+    let (_directory, mut state) = build_example_state();
+    let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
+    let labels: Vec<String> = targets.iter().map(build_target_label).collect();
+    let document = build_drift_graph_document(vec![build_graph_node_document(
+        labels[0].clone(),
+        keys::GRAPH_NODE_STATE_ALIVE,
+    )]);
+    let (graph_url, _captured) = spawn_graph_server(document);
+    state.arguments.otti_server = Some(graph_url);
+    state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
+
+    let response = serve_get_read(&state, keys::SERVE_DRIFT_PATH);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
+    let body = read_json(&response);
+    assert_eq!(
+        body.get(keys::SERVE_OTTI_AVAILABLE_KEY),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(read_string_array(&body, keys::SERVE_MISSING_KEY), labels);
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_ORPHANED_KEY),
+        vec![labels[0].clone()]
+    );
 }
