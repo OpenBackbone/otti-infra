@@ -14,3 +14,4 @@ jobs:
     uses: OpenBackbone/.github/.github/workflows/mutation-check.yml@9fd88a443b3abb62c6fda62dc4174d0f4d4cb98e
     with:
       language: rust
+      timeout-minutes: 45

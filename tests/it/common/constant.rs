@@ -84,6 +84,14 @@ pub const SCAFFOLD_WORKLOAD_VARIANT: &str = "scaffold-workload";
 pub const DEMO_ON_WORKER_VARIANT: &str = "demo-on-worker";
 /// Variant making the workloads directory itself a blueprint overlay.
 pub const WORKLOADS_OVERLAY_VARIANT: &str = "workloads-overlay";
+/// Route entry fixture adding a route with a workload block.
+pub const WORKLOAD_ROUTE_ENTRY_NAME: &str = "workload-route";
+/// Route entry fixture adding a Traefik management route.
+pub const MANAGEMENT_ROUTE_ENTRY_NAME: &str = "management-route";
+/// Variant setting workload env template references.
+pub const WORKLOAD_TEMPLATE_ENV_VARIANT: &str = "workload-template-env";
+/// Directory holding route entry fragments appended to the example routes.
+pub const ROUTE_ENTRIES_DIRECTORY_NAME: &str = "route_entries";
 /// CLI argument naming the instance config directory.
 pub const CONFIG_ARGUMENT: &str = "--config";
 /// CLI argument naming workload projects to deploy.
@@ -132,10 +140,34 @@ pub const EXAMPLE_CONFIG_RELATIVE_DIRECTORY: &str = "tests/data/config.example";
 pub const INVALID_IPV4_LAN_MESSAGE: &str = "$.hosts[1].lan: '999.1.1.1' is not a 'ipv4'";
 /// Schema message of the missing-host-id variant's hosts document.
 pub const MISSING_HOST_ID_MESSAGE: &str = "$.hosts[0]: 'id' is a required property";
+/// Zone of the synthetic example config.
+pub const EXAMPLE_ZONE: &str = "example.com";
+/// ID of the example config's worker host.
+pub const WORKER_HOST_ID: &str = "worker-01";
+/// Unknown parent ID assigned by the dangling-parent-host test.
+pub const MISSING_PARENT_HOST_ID: &str = "missing-host";
+/// Name of the example config's app route.
+pub const APP_ROUTE_NAME: &str = "app";
+/// Error text of the dangling-parent-host test.
+pub const DANGLING_PARENT_HOST_ERROR: &str =
+    "host `worker-01` parent references unknown host `missing-host`";
+/// Error text of the missing-ingress-routing test.
+pub const MISSING_INGRESS_ROUTING_ERROR: &str =
+    "routes.yaml requires instance.roles.ingress_routing";
+/// Invalid route hostname used by the invalid-route-hostname test.
+pub const INVALID_ROUTE_HOSTNAME: &str = "app.other.test";
 /// Separator between a document path and its error message.
 pub const ERROR_MESSAGE_SEPARATOR: &str = ": ";
 /// Name of the Python-rendered example outputs fixture directory.
 pub const RENDERED_EXAMPLE_NAME: &str = "rendered.example";
+/// Name of the management-route rendered outputs fixture directory.
+pub const RENDERED_MANAGEMENT_ROUTE_NAME: &str = "rendered.management-route";
+/// Name of the wildcard-cert rendered outputs fixture directory.
+pub const RENDERED_WILDCARD_CERT_NAME: &str = "rendered.wildcard-cert";
+/// Name of the workload-template-env rendered outputs fixture directory.
+pub const RENDERED_WORKLOAD_TEMPLATE_ENV_NAME: &str = "rendered.workload-template-env";
+/// Expected management-route Authelia rules fixture path.
+pub const MANAGEMENT_AUTHELIA_RULES_PATH: &str = "ingress/authelia/management-rules.yaml";
 /// Name of the fake repository fixture directory.
 pub const REPOSITORY_EXAMPLE_NAME: &str = "repository.example";
 /// Env key used by the unknown-template-reference rejection test.

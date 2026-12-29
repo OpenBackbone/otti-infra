@@ -1,0 +1,4 @@
+name: traefik-dashboard
+hostname: traefik.example.com
+access: browser-mfa
+via: traefik_management

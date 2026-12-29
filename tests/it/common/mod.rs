@@ -88,6 +88,87 @@ pub fn build_example_config(variant: Option<&str>) -> (tempfile::TempDir, std::p
     (directory, config_directory)
 }
 
+/// Loads the synthetic example config, optionally overlaying one variant.
+pub fn load_example_config(variant: Option<&str>) -> (tempfile::TempDir, Config) {
+    let (directory, config_directory) = build_example_config(variant);
+    let config = load_config(&config_directory).expect("example config loads");
+    (directory, config)
+}
+
+/// Parses one YAML document into a JSON value.
+pub fn parse_yaml_document(text: &str) -> serde_json::Value {
+    serde_yaml::from_str(text).expect("YAML document parses")
+}
+
+/// Rewrites one document in a copied config directory after an in-memory edit.
+pub fn edit_config_document(
+    config_directory: &Path,
+    relative_path: &str,
+    edit: impl FnOnce(&mut serde_json::Value),
+) {
+    let path = config_directory.join(relative_path);
+    let text = std::fs::read_to_string(&path).expect("config document reads");
+    let mut document = parse_yaml_document(&text);
+    edit(&mut document);
+    let rendered = serde_yaml::to_string(&document).expect("edited document renders");
+    std::fs::write(&path, rendered).expect("edited document writes");
+}
+
+/// Builds the example config after editing one document.
+pub fn build_example_config_with_edit(
+    relative_path: &str,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> (tempfile::TempDir, PathBuf) {
+    let (directory, config_directory) = build_example_config(None);
+    edit_config_document(&config_directory, relative_path, edit);
+    (directory, config_directory)
+}
+
+/// Loads the example config after editing one document.
+pub fn load_example_config_with_edit(
+    relative_path: &str,
+    edit: impl FnOnce(&mut serde_json::Value),
+) -> (tempfile::TempDir, Config) {
+    let (directory, config_directory) = build_example_config_with_edit(relative_path, edit);
+    let config = load_config(&config_directory).expect("example config loads");
+    (directory, config)
+}
+
+/// Reads one route entry fragment fixture as a JSON value.
+pub fn read_route_entry(route_entry_name: &str) -> serde_json::Value {
+    let path = constant::fixture_directory(constant::ROUTE_ENTRIES_DIRECTORY_NAME)
+        .join(format!("{route_entry_name}{}", keys::YAML_SUFFIX));
+    let text = std::fs::read_to_string(&path).expect("route entry reads");
+    parse_yaml_document(&text)
+}
+
+/// Builds the example config with one route entry fixture appended.
+pub fn build_example_config_with_route_entry(
+    route_entry_name: &str,
+) -> (tempfile::TempDir, PathBuf) {
+    let entry = read_route_entry(route_entry_name);
+    build_example_config_with_edit(keys::ROUTES_FILE, |document| {
+        document
+            .get_mut(keys::ROUTES_KEY)
+            .and_then(serde_json::Value::as_array_mut)
+            .expect("example routes list")
+            .push(entry);
+    })
+}
+
+/// Loads the example config with one route entry fixture appended.
+pub fn load_example_config_with_route_entry(route_entry_name: &str) -> (tempfile::TempDir, Config) {
+    let (directory, config_directory) = build_example_config_with_route_entry(route_entry_name);
+    let config = load_config(&config_directory).expect("example config loads");
+    (directory, config)
+}
+
+/// Reads one expected rendered artifact from a fixture directory.
+pub fn read_expected_output(fixture_name: &str, relative_path: &str) -> String {
+    let path = constant::fixture_directory(fixture_name).join(relative_path);
+    std::fs::read_to_string(&path).expect("expected rendered output exists")
+}
+
 /// Recursively copies one fixture directory over a destination directory.
 pub fn copy_directory(source: &Path, destination: &Path) {
     for entry in walk_files(source) {

@@ -1,0 +1,10 @@
+name: workload
+hostname: workload.example.com
+access: browser-mfa
+via: traefik
+target:
+  host: control-01
+  port: 8080
+workload:
+  project: demo
+  service: demo
