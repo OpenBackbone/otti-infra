@@ -1386,48 +1386,10 @@ pub fn run_apply(
 ) -> Result<(), ApplyError> {
     let bundles = build_target_bundles(config, targets, repository_root, outputs)?;
 
-    let mut token: Option<String> = None;
-    if !arguments.no_otti {
-        token = Some(match read_otti_token(arguments)? {
-            Some(token) => token,
-            None => {
-                return Err(ApplyError::new(keys::APPLY_OTTI_TOKEN_REQUIRED_MESSAGE));
-            }
-        });
-    }
-
-    let mut client: Option<OttiClient> = None;
-    let mut change_id: Option<String> = None;
-    if !arguments.no_otti {
-        let server_url = resolve_otti_server_url(arguments, config)?;
-        let token_text = token.as_deref().expect("token read above");
-        let created_client = match otti_client_factory {
-            Some(factory) => factory(&server_url, token_text),
-            None => OttiClient::new(&server_url, token_text),
-        }
-        .map_err(ApplyError::from)?;
-        let revision = get_git_short_sha(&SystemProcessRunner, repository_root);
-        let intent = build_change_intent(targets, revision.as_deref());
-        let actor = resolve_actor(arguments);
-        let touches: Vec<String> = targets
-            .iter()
-            .map(|target| target.host_id.clone())
-            .collect::<BTreeSet<String>>()
-            .into_iter()
-            .collect();
-        change_id = Some(created_client.open_change(&intent, &actor, &touches)?);
-        println!(
-            "{}",
-            build_templated_text(
-                keys::OTTI_OPENED_CHANGE_MESSAGE,
-                &[(
-                    keys::CHANGE_PLACEHOLDER,
-                    change_id.as_deref().unwrap_or_default()
-                )],
-            )
-        );
-        client = Some(created_client);
-    }
+    let revision = get_git_short_sha(&SystemProcessRunner, repository_root);
+    let intent = build_change_intent(targets, revision.as_deref());
+    let (client, change_id) =
+        open_otti_change(arguments, config, targets, &intent, otti_client_factory)?;
 
     let mut transports: HashMap<String, Box<dyn RemoteTransport>> = HashMap::new();
     let outcome = apply_all_bundles(
@@ -1488,6 +1450,49 @@ fn apply_all_bundles(
         }
     }
     Ok(())
+}
+
+/// Opens one Otti change for a run, unless Otti was skipped.
+///
+/// Returns the client and change id, both `None` when skipped.
+pub(crate) fn open_otti_change(
+    arguments: &ApplyArguments,
+    config: &Config,
+    targets: &[Target],
+    intent: &str,
+    otti_client_factory: Option<&mut OttiClientFactory<'_>>,
+) -> Result<(Option<OttiClient>, Option<String>), ApplyError> {
+    if arguments.no_otti {
+        return Ok((None, None));
+    }
+    let token = match read_otti_token(arguments)? {
+        Some(token) => token,
+        None => {
+            return Err(ApplyError::new(keys::APPLY_OTTI_TOKEN_REQUIRED_MESSAGE));
+        }
+    };
+    let server_url = resolve_otti_server_url(arguments, config)?;
+    let created_client = match otti_client_factory {
+        Some(factory) => factory(&server_url, &token),
+        None => OttiClient::new(&server_url, &token),
+    }
+    .map_err(ApplyError::from)?;
+    let actor = resolve_actor(arguments);
+    let touches: Vec<String> = targets
+        .iter()
+        .map(|target| target.host_id.clone())
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    let change_id = created_client.open_change(intent, &actor, &touches)?;
+    println!(
+        "{}",
+        build_templated_text(
+            keys::OTTI_OPENED_CHANGE_MESSAGE,
+            &[(keys::CHANGE_PLACEHOLDER, change_id.as_str())],
+        )
+    );
+    Ok((Some(created_client), Some(change_id)))
 }
 
 /// Closes the open change after a successful apply, when one is open.

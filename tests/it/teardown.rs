@@ -132,6 +132,9 @@ fn builds_retain_teardown_script() {
     let script = build_demo_teardown_script(&DataDisposition::Retain);
     assert_script_contains(&script, "dir=/opt/homelab/workloads/demo");
     assert_script_contains(&script, "data=/data/demo");
+    assert_script_contains(&script, "root=/opt/homelab");
+    assert_script_contains(&script, "workloads_root=/opt/homelab/workloads");
+    assert_script_contains(&script, "refusing symlink workloads directory");
     assert_script_contains(
         &script,
         &format!(
@@ -169,6 +172,58 @@ fn teardown_target_requires_data_disposition() {
     assert_eq!(
         error.0,
         otti_infra::constant::TEARDOWN_DISPOSITION_REQUIRED_MESSAGE
+    );
+    assert!(transport.calls.borrow().is_empty());
+}
+
+/// Refuses a direct teardown of the protected `gitea` workload.
+#[test]
+fn teardown_target_refuses_gitea_directly() {
+    let transport = FakeTransport::new(None);
+    let arguments = build_teardown_arguments(Some(DataDisposition::Purge));
+    let target = build_fabricated_target(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        otti_infra::constant::GITEA_PROJECT,
+    );
+    let error = teardown_target(&transport, &arguments, &target)
+        .expect_err("direct gitea teardown refused");
+    assert_eq!(
+        error.0,
+        format!(
+            "refusing to tear down protected workload `{}`",
+            otti_infra::constant::GITEA_PROJECT
+        )
+    );
+    assert!(transport.calls.borrow().is_empty());
+}
+
+/// Refuses a direct teardown with an unsafe project name.
+#[test]
+fn teardown_target_refuses_unsafe_name_directly() {
+    let transport = FakeTransport::new(None);
+    let arguments = build_teardown_arguments(Some(DataDisposition::Retain));
+    let target = build_fabricated_target(otti_infra::constant::TARGET_KIND_WORKLOAD, "../escape");
+    let error = teardown_target(&transport, &arguments, &target).expect_err("unsafe name refused");
+    assert_eq!(
+        error.0,
+        "refusing to tear down target with invalid project name `../escape`"
+    );
+    assert!(transport.calls.borrow().is_empty());
+}
+
+/// Refuses a direct teardown with an unknown target kind.
+#[test]
+fn teardown_target_refuses_unknown_kind_directly() {
+    let transport = FakeTransport::new(None);
+    let arguments = build_teardown_arguments(Some(DataDisposition::Retain));
+    let target = build_fabricated_target("bogus", test_keys::DEMO_PROJECT);
+    let error = teardown_target(&transport, &arguments, &target).expect_err("unknown kind refused");
+    assert_eq!(
+        error.0,
+        format!(
+            "refusing to tear down target `{}` with unknown kind `bogus`",
+            test_keys::DEMO_PROJECT
+        )
     );
     assert!(transport.calls.borrow().is_empty());
 }
@@ -224,21 +279,18 @@ fn run_teardown_with_otti(
     Rc<std::cell::RefCell<Vec<HttpRequest>>>,
 ) {
     let directory = tempfile::tempdir().expect("tempdir");
-    let token_path = directory.path().join("token.txt");
-    std::fs::write(&token_path, " secret-token \n").expect("token writes");
+    let token_path = common::write_scripted_token_file(directory.path());
     let config = common::load_bundle_config();
     let targets = vec![common::build_demo_target()];
     let arguments = TeardownArguments {
         otti_token_file: Some(token_path),
-        otti_server: Some("http://otti.example:9000".to_string()),
+        otti_server: Some(test_keys::SCRIPTED_OTTI_SERVER_URL.to_string()),
         otti_actor: Some("alice".to_string()),
         data_disposition: Some(DataDisposition::Retain),
         close_on_error,
         ..TeardownArguments::default()
     };
-    let requests = Rc::new(std::cell::RefCell::new(Vec::new()));
-    let outcomes = common::build_otti_outcomes(fixture_files);
-    let mut otti_factory = common::build_fake_otti_factory(Rc::clone(&requests), outcomes);
+    let (requests, mut otti_factory) = common::build_scripted_otti_factory(fixture_files);
     let mut transport_factory = |_host: &serde_json::Value| {
         let transport = match failing {
             true => FakeTransport::new_failing(None, "remote boom"),
@@ -251,7 +303,7 @@ fn run_teardown_with_otti(
         &targets,
         &arguments,
         &mut transport_factory,
-        Some(&mut otti_factory),
+        Some(&mut *otti_factory),
     );
     (outcome, requests)
 }
@@ -267,7 +319,7 @@ fn opens_and_closes_otti_change_on_teardown_success() {
     outcome.expect("teardown with otti succeeds");
     let recorded = requests.borrow();
     assert_eq!(recorded.len(), 2);
-    assert_eq!(recorded[0].token, "secret-token");
+    assert_eq!(recorded[0].token, test_keys::SCRIPTED_OTTI_TOKEN);
     let open_body = String::from_utf8_lossy(&recorded[0].body);
     assert!(
         open_body.contains("homelab teardown workloads=demo"),
@@ -302,4 +354,192 @@ fn leaves_otti_change_open_after_teardown_failure_without_close_on_error() {
     let error = outcome.expect_err("failing teardown surfaces");
     assert_eq!(error.0, "teardown failed for workload:demo: remote boom");
     assert_eq!(requests.borrow().len(), 1);
+}
+
+/// Writes one executable stub program for the script behavior tests.
+fn write_stub_program(directory: &std::path::Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = directory.join(name);
+    std::fs::write(&path, body).expect("stub writes");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+        .expect("stub executable");
+}
+
+/// Builds the stub bin directory (id, sudo, docker) for script execution.
+fn build_stub_bin(directory: &std::path::Path) -> std::path::PathBuf {
+    let bin = directory.join("fake-bin");
+    std::fs::create_dir_all(&bin).expect("stub bin creates");
+    write_stub_program(&bin, "id", "#!/bin/sh\necho 1000\n");
+    write_stub_program(&bin, "sudo", "#!/bin/sh\nexec \"$@\"\n");
+    write_stub_program(
+        &bin,
+        "docker",
+        "#!/bin/sh\nprintf '%s\n' \"$@\" >> \"$FAKE_DOCKER_LOG\"\nif [ \"$1\" = \"info\" ]; then\n  exit 0\nfi\nexit \"${FAKE_DOCKER_EXIT:-0}\"\n",
+    );
+    bin
+}
+
+/// Executes one real teardown script under sh with stubbed id/sudo/docker.
+///
+/// The data path is the absolute `/data/<name>`, so retain/purge execution
+/// only proves the script runs and branches; the data command itself is
+/// pinned byte-for-byte by builds_retain_teardown_script and
+/// builds_purge_teardown_script.
+fn run_teardown_script(
+    directory: &std::path::Path,
+    remote_root: &str,
+    disposition: &DataDisposition,
+    docker_exit: &str,
+) -> (bool, String, String, String) {
+    let transport = FakeTransport::new(None);
+    let target = build_fabricated_target(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        test_keys::DEMO_PROJECT,
+    );
+    let script = build_teardown_script(&transport, remote_root, &target, disposition);
+    let script_path = directory.join("teardown.sh");
+    std::fs::write(&script_path, &script).expect("script writes");
+    let bin = build_stub_bin(directory);
+    let log_path = directory.join("docker.log");
+    let parent_path = std::env::var("PATH").unwrap_or_default();
+    let output = std::process::Command::new("/bin/sh")
+        .arg(&script_path)
+        .env("PATH", format!("{}:{}", bin.display(), parent_path))
+        .env("FAKE_DOCKER_EXIT", docker_exit)
+        .env("FAKE_DOCKER_LOG", &log_path)
+        .output()
+        .expect("teardown script runs");
+    let docker_log = std::fs::read_to_string(&log_path).unwrap_or_default();
+    (
+        output.status.success(),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        docker_log,
+    )
+}
+
+/// Executes a retain teardown script for one remote root.
+fn run_retain_teardown_script(
+    directory: &std::path::Path,
+    remote_root: &std::path::Path,
+    docker_exit: &str,
+) -> (bool, String, String, String) {
+    run_teardown_script(
+        directory,
+        remote_root.to_str().expect("remote root text"),
+        &DataDisposition::Retain,
+        docker_exit,
+    )
+}
+
+/// Creates one bundle directory under a remote root with a compose file.
+fn create_bundle(remote_root: &std::path::Path) -> std::path::PathBuf {
+    let bundle = remote_root
+        .join(otti_infra::constant::WORKLOAD_REMOTE_KIND)
+        .join(test_keys::DEMO_PROJECT);
+    std::fs::create_dir_all(&bundle).expect("bundle creates");
+    std::fs::write(
+        bundle.join(otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0]),
+        "services: {}\n",
+    )
+    .expect("compose writes");
+    bundle
+}
+
+/// Creates one behavior fixture: tempdir, remote root and bundle directory.
+fn build_behavior_fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let remote_root = directory.path().join("opt").join("homelab");
+    let bundle = create_bundle(&remote_root);
+    (directory, remote_root, bundle)
+}
+
+/// Refuses execution when the workloads parent is a symlink.
+#[test]
+fn script_refuses_symlinked_workloads_parent() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let remote_root = directory.path().join("opt").join("homelab");
+    std::fs::create_dir_all(&remote_root).expect("remote root creates");
+    let elsewhere = directory.path().join("elsewhere");
+    let bundle = create_bundle(&elsewhere);
+    std::os::unix::fs::symlink(
+        elsewhere.join(otti_infra::constant::WORKLOAD_REMOTE_KIND),
+        remote_root.join(otti_infra::constant::WORKLOAD_REMOTE_KIND),
+    )
+    .expect("workloads symlink creates");
+    let (success, _stdout, stderr, docker_log) =
+        run_retain_teardown_script(directory.path(), &remote_root, "0");
+    assert!(!success);
+    assert!(
+        stderr.contains("refusing symlink workloads directory"),
+        "{stderr}"
+    );
+    assert!(
+        bundle
+            .join(otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0])
+            .exists(),
+        "bundle untouched behind symlink"
+    );
+    assert!(
+        !docker_log.split('\n').any(|line| line == "down"),
+        "compose never ran: {docker_log}"
+    );
+}
+
+/// Aborts before removal when the compose shutdown fails.
+#[test]
+fn script_aborts_before_removal_when_compose_down_fails() {
+    let (directory, remote_root, bundle) = build_behavior_fixture();
+    let (success, _stdout, _stderr, docker_log) =
+        run_retain_teardown_script(directory.path(), &remote_root, "1");
+    assert!(!success);
+    assert!(
+        docker_log.split('\n').any(|line| line == "down"),
+        "compose down attempted: {docker_log}"
+    );
+    assert!(bundle.exists(), "bundle survives failed shutdown");
+}
+
+/// Fails closed when the bundle directory has no compose file.
+#[test]
+fn script_fails_closed_without_compose_file() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let remote_root = directory.path().join("opt").join("homelab");
+    let bundle = remote_root
+        .join(otti_infra::constant::WORKLOAD_REMOTE_KIND)
+        .join(test_keys::DEMO_PROJECT);
+    std::fs::create_dir_all(&bundle).expect("bundle creates");
+    let (success, _stdout, stderr, _docker_log) =
+        run_retain_teardown_script(directory.path(), &remote_root, "0");
+    assert!(!success);
+    assert!(stderr.contains("no compose file"), "{stderr}");
+    assert!(bundle.exists(), "bundle survives discovery failure");
+}
+
+/// Removes the bundle once and stays successful on a repeated teardown.
+#[test]
+fn script_teardown_is_idempotent() {
+    let (directory, remote_root, bundle) = build_behavior_fixture();
+    let remote_text = remote_root.to_str().expect("remote root text");
+    let (first, _stdout, stderr, _log) =
+        run_teardown_script(directory.path(), remote_text, &DataDisposition::Retain, "0");
+    assert!(first, "first teardown succeeds: {stderr}");
+    assert!(!bundle.exists(), "bundle removed");
+    let (second, _stdout, stderr, _log) =
+        run_teardown_script(directory.path(), remote_text, &DataDisposition::Retain, "0");
+    assert!(second, "repeated teardown succeeds: {stderr}");
+}
+
+/// Executes retain and purge branches successfully on a missing bundle.
+#[test]
+fn script_runs_both_dispositions_on_missing_bundle() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let remote_root = directory.path().join("opt").join("homelab");
+    std::fs::create_dir_all(&remote_root).expect("remote root creates");
+    let remote_text = remote_root.to_str().expect("remote root text");
+    for disposition in [DataDisposition::Retain, DataDisposition::Purge] {
+        let (success, _stdout, stderr, _log) =
+            run_teardown_script(directory.path(), remote_text, &disposition, "0");
+        assert!(success, "missing-bundle teardown succeeds: {stderr}");
+    }
 }

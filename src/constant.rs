@@ -2210,6 +2210,23 @@ pub const TEARDOWN_DATA_PURGE_COMMAND: &str = "$PRIV rm -rf -- \"$data\"";
 /// Script step retaining the data directory of one torn-down workload.
 pub const TEARDOWN_DATA_RETAIN_COMMAND: &str = ": data directory retained";
 /// Remote script tearing down one workload with symlink guards.
-pub const TEARDOWN_SCRIPT_TEMPLATE: &str = "{preamble}\ndir={directory}\ndata={data_directory}\nif $PRIV test -L \"$dir\"; then\n  echo 'refusing symlink bundle directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$data\"; then\n  echo 'refusing symlink data directory' >&2\n  exit 2\nfi\ncompose_file=\nif [ -f \"$dir/compose.yaml\" ]; then\n  compose_file=compose.yaml\nelif [ -f \"$dir/docker-compose.yml\" ]; then\n  compose_file=docker-compose.yml\nfi\nif [ -n \"$compose_file\" ]; then\n  (cd \"$dir\" && $DOCKER compose -f \"$compose_file\" down --remove-orphans)\nfi\n$PRIV rm -rf -- \"$dir\"\n{data_removal}\n";
+pub const TEARDOWN_SCRIPT_TEMPLATE: &str = include_str!("templates/teardown_script.sh");
 /// `down` compose subcommand.
 pub const COMPOSE_DOWN_COMMAND: &str = "down";
+
+/// Placeholder of the remote bundle root in templated scripts.
+pub const REMOTE_ROOT_PLACEHOLDER: &str = "{remote_root}";
+/// Placeholder of the workloads root in templated scripts.
+pub const WORKLOADS_ROOT_PLACEHOLDER: &str = "{workloads_root}";
+/// Placeholder of the data root in templated scripts.
+pub const DATA_ROOT_PLACEHOLDER: &str = "{data_root}";
+/// Placeholder of the primary compose file name in templated scripts.
+pub const PRIMARY_COMPOSE_FILE_PLACEHOLDER: &str = "{primary_compose_file}";
+/// Placeholder of the secondary compose file name in templated scripts.
+pub const SECONDARY_COMPOSE_FILE_PLACEHOLDER: &str = "{secondary_compose_file}";
+/// Error when a teardown target name is not a safe project name.
+pub const TEARDOWN_INVALID_NAME_MESSAGE: &str =
+    "refusing to tear down target with invalid project name `{name}`";
+/// Error when a teardown target kind is neither workload nor ingress.
+pub const TEARDOWN_REFUSE_KIND_MESSAGE: &str =
+    "refusing to tear down target `{name}` with unknown kind `{kind}`";

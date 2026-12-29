@@ -165,7 +165,12 @@ pub fn build_otti_outcomes(
 ) -> Rc<RefCell<Vec<Result<HttpResponse, String>>>> {
     let outcomes: Vec<Result<HttpResponse, String>> = fixture_files
         .iter()
-        .map(|file_name| build_http_response(200, read_otti_client_case_bytes(file_name)))
+        .map(|file_name| {
+            build_http_response(
+                constant::HTTP_SUCCESS_STATUS,
+                read_otti_client_case_bytes(file_name),
+            )
+        })
         .collect();
     Rc::new(RefCell::new(outcomes))
 }
@@ -379,4 +384,31 @@ pub fn build_fake_otti_factory(
             Box::new(requester),
         )
     }
+}
+
+/// Writes the scripted Otti token file into one directory and returns its path.
+pub fn write_scripted_token_file(directory: &Path) -> PathBuf {
+    let token_path = directory.join("token.txt");
+    std::fs::write(
+        &token_path,
+        format!(" {} \n", constant::SCRIPTED_OTTI_TOKEN),
+    )
+    .expect("token writes");
+    token_path
+}
+
+/// Recorded requests of one scripted Otti server, shared with its test.
+pub type ScriptedOttiRequests = Rc<RefCell<Vec<HttpRequest>>>;
+
+/// Scripted Otti client factory of one lifecycle test.
+pub type ScriptedOttiClientFactory = dyn FnMut(&str, &str) -> Result<OttiClient, OttiError>;
+
+/// Builds scripted Otti outcomes and a recording factory for lifecycle tests.
+pub fn build_scripted_otti_factory(
+    fixture_files: &[&str],
+) -> (ScriptedOttiRequests, Box<ScriptedOttiClientFactory>) {
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let outcomes = build_otti_outcomes(fixture_files);
+    let factory = build_fake_otti_factory(Rc::clone(&requests), outcomes);
+    (requests, Box::new(factory))
 }

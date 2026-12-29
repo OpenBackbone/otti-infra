@@ -269,3 +269,9 @@ pub const APPLY_PS_NDJSON_FILE: &str = "compose_ps_ndjson.txt";
 pub const OTTI_OPEN_ID_FILE: &str = "open_id.json";
 /// File name of the Otti close-change success fixture.
 pub const OTTI_CLOSE_OK_FILE: &str = "close_ok.json";
+/// HTTP status of one successful scripted Otti response.
+pub const HTTP_SUCCESS_STATUS: u16 = 200;
+/// Bearer token of the scripted Otti server used by lifecycle tests.
+pub const SCRIPTED_OTTI_TOKEN: &str = "secret-token";
+/// Base URL of the scripted Otti server used by lifecycle tests.
+pub const SCRIPTED_OTTI_SERVER_URL: &str = "http://otti.example:9000";

@@ -922,22 +922,19 @@ fn run_apply_with_otti(
     Rc<RefCell<Vec<HttpRequest>>>,
 ) {
     let directory = tempfile::tempdir().expect("tempdir");
-    let token_path = directory.path().join("token.txt");
-    std::fs::write(&token_path, " secret-token \n").expect("token writes");
+    let token_path = common::write_scripted_token_file(directory.path());
     let config = common::load_bundle_config();
     let root = common::get_bundle_root();
     let outputs = common::read_rendered_outputs();
     let targets = vec![common::build_demo_target()];
     let arguments = ApplyArguments {
         otti_token_file: Some(token_path),
-        otti_server: Some("http://otti.example:9000".to_string()),
+        otti_server: Some(test_keys::SCRIPTED_OTTI_SERVER_URL.to_string()),
         otti_actor: Some("alice".to_string()),
         close_on_error,
         ..ApplyArguments::default()
     };
-    let requests = Rc::new(RefCell::new(Vec::new()));
-    let outcomes = common::build_otti_outcomes(fixture_files);
-    let mut otti_factory = common::build_fake_otti_factory(Rc::clone(&requests), outcomes);
+    let (requests, mut otti_factory) = common::build_scripted_otti_factory(fixture_files);
     let mut transport_factory = |_host: &serde_json::Value| {
         let transport = match failing {
             true => FakeTransport::new_failing(Some("DEMO_KEY=from-host\n"), "remote boom"),
@@ -951,7 +948,7 @@ fn run_apply_with_otti(
         &targets,
         &root,
         &mut transport_factory,
-        Some(&mut otti_factory),
+        Some(&mut *otti_factory),
         Some(&outputs),
     );
     (outcome, requests)
@@ -972,11 +969,12 @@ fn opens_and_closes_otti_change_on_success() {
     assert_eq!(
         recorded[0].url,
         format!(
-            "http://otti.example:9000{}",
+            "{}{}",
+            test_keys::SCRIPTED_OTTI_SERVER_URL,
             otti_infra::constant::OTTI_CHANGES_PATH
         )
     );
-    assert_eq!(recorded[0].token, "secret-token");
+    assert_eq!(recorded[0].token, test_keys::SCRIPTED_OTTI_TOKEN);
     let open_body = String::from_utf8_lossy(&recorded[0].body);
     assert!(
         open_body.contains("workloads=demo"),
