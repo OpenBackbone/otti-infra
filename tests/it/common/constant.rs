@@ -413,6 +413,8 @@ pub const SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS: u64 = 1;
 pub const SERVE_TEST_PLATFORM_DIRECTORY_NAME: &str = "platform";
 /// Ephemeral bind address of the fake graph server in serve tests.
 pub const SERVE_TEST_EPHEMERAL_BIND_ADDRESS: &str = "127.0.0.1:0";
+/// Scheme prefix of fake graph server urls in serve tests.
+pub const SERVE_TEST_HTTP_URL_PREFIX: &str = "http://";
 /// Read buffer size of the fake graph server in serve tests.
 pub const SERVE_TEST_GRAPH_BUFFER_BYTES: usize = 1024;
 /// Malformed graph body served in serve status tests.

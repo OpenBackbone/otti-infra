@@ -10,7 +10,7 @@ use otti_infra::op_log::{OpLog, OpLogRecord};
 use otti_infra::otti_client::HttpResponse;
 use otti_infra::serve::{
     ServeArguments, ServeHttpRequest, ServeState, collect_applied_labels, handle_request,
-    run_server,
+    run_server, start_serve_server,
 };
 use otti_infra::ssh_transport::SystemProcessRunner;
 use otti_infra::teardown::DataDisposition;
@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Builds one serve state over the example config in one directory.
@@ -392,20 +393,6 @@ fn build_padded_health_request(target_bytes: usize) -> String {
     build_raw_request(&build_health_line(keys::SERVE_HTTP_VERSION), &[pad_line])
 }
 
-/// Waits until the spawned serve listener accepts connections.
-fn wait_for_serve_port(port: u16) {
-    for _attempt in 0..test_keys::SERVE_TEST_CONNECT_ATTEMPTS {
-        match std::net::TcpStream::connect((test_keys::SERVE_TEST_LOOPBACK_HOST, port)) {
-            Ok(_stream) => return,
-            Err(_error) => {}
-        }
-        std::thread::sleep(std::time::Duration::from_millis(
-            test_keys::SERVE_TEST_RETRY_DELAY_MILLIS,
-        ));
-    }
-    panic!("serve listener accepts connections on port {}", port);
-}
-
 /// Exchanges one raw request with the server and returns the response text.
 fn exchange(port: u16, request_text: &str) -> String {
     let mut last_error = None;
@@ -493,22 +480,10 @@ fn assert_bad_request(port: u16, request_text: &str) {
 
 #[test]
 fn server_answers_valid_and_rejects_malformed_requests() {
-    let listener = std::net::TcpListener::bind((test_keys::SERVE_TEST_LOOPBACK_HOST, 0))
-        .expect("ephemeral listener binds");
-    let port = listener.local_addr().expect("listener address").port();
-    drop(listener);
-
     let (_directory, mut state) = build_example_state();
-    state.arguments.bind_address = format!(
-        "{}{}{}",
-        test_keys::SERVE_TEST_LOOPBACK_HOST,
-        keys::JSON_COMPACT_COLON_SEPARATOR,
-        port
-    );
-    std::thread::spawn(move || {
-        let _ = run_server(state);
-    });
-    wait_for_serve_port(port);
+    state.arguments.bind_address = test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS.to_string();
+    let server = start_serve_server(state).expect("serve server starts");
+    let port = server.get_address().port();
 
     let valid_line = build_health_line(keys::SERVE_HTTP_VERSION);
     let valid_text = exchange(port, &build_raw_request(&valid_line, &[]));
@@ -572,6 +547,7 @@ fn server_answers_valid_and_rejects_malformed_requests() {
             keys::SERVE_MAX_REQUEST_HEADER_BYTES + test_keys::SERVE_TEST_HEADER_OVERFLOW_BYTES,
         ),
     );
+    server.stop().expect("serve server stops");
 }
 
 /// Sends one status GET and returns its decoded body.
@@ -780,27 +756,88 @@ fn spawn_graph_server_text(body_text: String) -> (String, Arc<Mutex<String>>) {
             let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
         }
     });
-    (format!("http://{}", address), captured)
+    (
+        format!("{}{}", test_keys::SERVE_TEST_HTTP_URL_PREFIX, address),
+        captured,
+    )
+}
+
+/// Repeating graph server whose thread is joined when it stops.
+struct RepeatingGraphServer {
+    /// Address the graph listener is bound to, with the assigned port.
+    address: std::net::SocketAddr,
+    /// Flag asking the graph loop to stop after its current connection.
+    stop: Arc<AtomicBool>,
+    /// Thread running the graph loop, taken when it is joined.
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RepeatingGraphServer {
+    /// Returns the base url of the graph server.
+    fn get_url(&self) -> String {
+        format!("{}{}", test_keys::SERVE_TEST_HTTP_URL_PREFIX, self.address)
+    }
+
+    /// Asks the graph loop to stop and joins its thread.
+    fn stop(mut self) {
+        self.shutdown_graph_server();
+    }
+
+    /// Signals stop and joins the graph thread when it is still
+    /// running. The loop polls the flag between accepts, so shutdown
+    /// needs no wakeup connection.
+    fn shutdown_graph_server(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(handle) = self.handle.take() {
+            let _joined = handle.join();
+        }
+    }
+}
+
+impl Drop for RepeatingGraphServer {
+    /// Joins the graph thread so a dropped server never leaks it.
+    fn drop(&mut self) {
+        if self.handle.is_some() {
+            self.shutdown_graph_server();
+        }
+    }
 }
 
 /// Serves one graph document on every connection of an ephemeral port.
-fn spawn_repeating_graph_server(document: Value) -> String {
+fn spawn_repeating_graph_server(document: Value) -> RepeatingGraphServer {
     let listener = TcpListener::bind(test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS)
         .expect("graph listener binds");
     let address = listener.local_addr().expect("graph address reads");
     let body_text = document.to_string();
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            match stream {
-                Ok(mut stream) => {
+    let stop = Arc::new(AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stop);
+    listener
+        .set_nonblocking(true)
+        .expect("graph listener nonblocking");
+    let handle = std::thread::spawn(move || {
+        loop {
+            if thread_stop.load(Ordering::SeqCst) {
+                break;
+            }
+            match listener.accept() {
+                Ok((mut stream, _peer)) => {
+                    stream
+                        .set_nonblocking(false)
+                        .expect("graph stream blocking");
                     let _received = read_graph_request_text(&mut stream);
                     let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
                 }
-                Err(_error) => {}
+                Err(_error) => std::thread::sleep(std::time::Duration::from_millis(
+                    test_keys::SERVE_TEST_RETRY_DELAY_MILLIS,
+                )),
             }
         }
     });
-    format!("http://{}", address)
+    RepeatingGraphServer {
+        address,
+        stop,
+        handle: Some(handle),
+    }
 }
 
 /// Reads one string field of one topology target document.
@@ -2007,8 +2044,8 @@ fn drift_ingress_components_match_their_compose_projects() {
     let traefik = find_ingress_target(&targets, keys::VIA_TRAEFIK);
     let authelia = find_ingress_target(&targets, keys::INGRESS_AUTHELIA_COMPONENT);
     let (document, redis_public_id) = build_ingress_drift_document(traefik, authelia);
-    let graph_url = spawn_repeating_graph_server(document);
-    state.arguments.otti_server = Some(graph_url);
+    let graph_server = spawn_repeating_graph_server(document);
+    state.arguments.otti_server = Some(graph_server.get_url());
     state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
 
     let status = serve_status_body(&state);
@@ -2035,37 +2072,25 @@ fn drift_ingress_components_match_their_compose_projects() {
         read_string_array(&body, keys::SERVE_ORPHANED_KEY),
         [redis_public_id]
     );
+    graph_server.stop();
 }
 
 #[test]
 fn drift_watch_records_detected_drift_in_the_op_log() {
-    let listener = std::net::TcpListener::bind((test_keys::SERVE_TEST_LOOPBACK_HOST, 0))
-        .expect("ephemeral listener binds");
-    let port = listener.local_addr().expect("listener address").port();
-    drop(listener);
-
     let document = build_drift_graph_document(vec![build_graph_node_document(
         test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string(),
         keys::GRAPH_NODE_STATE_ALIVE,
     )]);
-    let graph_url = spawn_repeating_graph_server(document);
+    let graph_server = spawn_repeating_graph_server(document);
 
     let (_directory, mut state) = build_example_state();
-    state.arguments.bind_address = format!(
-        "{}{}{}",
-        test_keys::SERVE_TEST_LOOPBACK_HOST,
-        keys::JSON_COMPACT_COLON_SEPARATOR,
-        port
-    );
-    state.arguments.otti_server = Some(graph_url);
+    state.arguments.bind_address = test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS.to_string();
+    state.arguments.otti_server = Some(graph_server.get_url());
     state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
     state.arguments.drift_watch_interval_seconds =
         test_keys::SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS;
     let op_log = Arc::clone(&state.op_log);
-    std::thread::spawn(move || {
-        let _ = run_server(state);
-    });
-    wait_for_serve_port(port);
+    let server = start_serve_server(state).expect("serve server starts");
 
     let mut detected = false;
     for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
@@ -2094,6 +2119,8 @@ fn drift_watch_records_detected_drift_in_the_op_log() {
         read_string_array(&record.record.detail, keys::SERVE_ORPHANED_KEY),
         vec![test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string()]
     );
+    server.stop().expect("serve server stops");
+    graph_server.stop();
 }
 
 #[test]
