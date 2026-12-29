@@ -183,7 +183,7 @@ fn build_http_response(
 
 /// Returns whether one status is an HTTP error status.
 fn is_http_error_status(status: u16) -> bool {
-    (keys::OTTI_HTTP_ERROR_STATUS_MIN..=keys::OTTI_HTTP_ERROR_STATUS_MAX).contains(&status)
+    (keys::HTTP_ERROR_STATUS_MINIMUM..=keys::HTTP_ERROR_STATUS_MAXIMUM).contains(&status)
 }
 
 /// Calls the Otti change open and close endpoints with a bearer token.
@@ -211,7 +211,7 @@ impl OttiClient {
         Self::with_requester(
             server_url,
             token,
-            keys::OTTI_DEFAULT_TIMEOUT_SECONDS,
+            keys::DEFAULT_TIMEOUT_SECONDS,
             Box::new(UreqHttpRequester),
         )
     }

@@ -269,8 +269,6 @@ pub const APPLY_PS_NDJSON_FILE: &str = "compose_ps_ndjson.txt";
 pub const OTTI_OPEN_ID_FILE: &str = "open_id.json";
 /// File name of the Otti close-change success fixture.
 pub const OTTI_CLOSE_OK_FILE: &str = "close_ok.json";
-/// HTTP status of one successful scripted Otti response.
-pub const HTTP_SUCCESS_STATUS: u16 = 200;
 /// Bearer token of the scripted Otti server used by lifecycle tests.
 pub const SCRIPTED_OTTI_TOKEN: &str = "secret-token";
 /// Base URL of the scripted Otti server used by lifecycle tests.
@@ -333,3 +331,37 @@ pub const OP_LOG_TEST_THREAD_COUNT: usize = 4;
 pub const OP_LOG_TEST_APPENDS_PER_THREAD: usize = 2;
 /// Symlink target name in the dangling-artifact test.
 pub const OP_LOG_TEST_ELSEWHERE_NAME: &str = "elsewhere-bytes";
+
+/// Read bearer token configured in serve tests.
+pub const SERVE_TEST_READ_TOKEN: &str = "read-token";
+/// Write bearer token configured in serve tests.
+pub const SERVE_TEST_WRITE_TOKEN: &str = "write-token";
+/// Bind address configured in serve tests that never bind.
+pub const SERVE_TEST_BIND_ADDRESS: &str = "127.0.0.1:8788";
+/// Bind address with an invalid port for the bind-failure test.
+pub const SERVE_TEST_INVALID_BIND_ADDRESS: &str = "127.0.0.1:99999";
+/// Loopback host the socket serve test binds.
+pub const SERVE_TEST_LOOPBACK_HOST: &str = "127.0.0.1";
+/// Path that matches no serve route.
+pub const SERVE_TEST_UNKNOWN_PATH: &str = "/nope";
+
+/// Socket connect attempts in the serve socket test.
+pub const SERVE_TEST_CONNECT_ATTEMPTS: usize = 50;
+/// Delay between socket connect attempts in the serve socket test.
+pub const SERVE_TEST_RETRY_DELAY_MILLIS: u64 = 20;
+/// Read and write timeout of serve socket test connections.
+pub const SERVE_TEST_IO_TIMEOUT_SECONDS: u64 = 2;
+/// HTTP version the serve socket test expects to be rejected.
+pub const SERVE_TEST_UNSUPPORTED_VERSION: &str = "HTTP/9.9";
+/// Extra request-line field the serve socket test expects rejected.
+pub const SERVE_TEST_EXTRA_REQUEST_FIELD: &str = "EXTRA";
+/// Content-Length value of the duplicated-header socket requests.
+pub const SERVE_TEST_ZERO_TEXT: &str = "0";
+/// Transfer-Encoding value the serve socket test expects rejected.
+pub const SERVE_TEST_CHUNKED_VALUE: &str = "chunked";
+/// Padding header name of the serve header-cap boundary requests.
+pub const SERVE_TEST_PAD_HEADER_NAME: &str = "X-Pad";
+/// Bytes by which the over-cap request exceeds the serve header cap.
+pub const SERVE_TEST_HEADER_OVERFLOW_BYTES: usize = 4;
+/// Occurrences of Content-Length and Connection in one framed response.
+pub const SERVE_TEST_EXPECTED_HEADER_COUNT: usize = 1;
