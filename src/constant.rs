@@ -1708,16 +1708,10 @@ pub const OTTI_UNSUPPORTED_METHOD_MESSAGE: &str = "unsupported HTTP method `{met
 pub const JSON_LOWERCASE_HEX_DIGITS: &str = "0123456789abcdef";
 /// Placeholder of the HTTP method in Otti client message templates.
 pub const METHOD_PLACEHOLDER: &str = "{method}";
-/// Placeholder of the request path in Otti client message templates.
-pub const PATH_PLACEHOLDER: &str = "{path}";
 /// Placeholder of the error detail in Otti client message templates.
 pub const DETAIL_PLACEHOLDER: &str = "{detail}";
-/// Placeholder of the HTTP status code in Otti client message templates.
-pub const CODE_PLACEHOLDER: &str = "{code}";
 /// Placeholder of the Otti server URL in Otti client message templates.
 pub const SERVER_PLACEHOLDER: &str = "{server}";
-/// Placeholder of the wrapped error in Otti client message templates.
-pub const ERROR_PLACEHOLDER: &str = "{error}";
 /// Placeholder of the status code in non-JSON response descriptions.
 pub const STATUS_PLACEHOLDER: &str = "{status}";
 /// JSON escape of the backspace character.
