@@ -1,5 +1,6 @@
 //! Fixture locations shared by the integration tests.
 
+use otti_infra::constant as keys;
 use std::path::{Path, PathBuf};
 
 /// Name of the synthetic example config fixture directory.
@@ -168,6 +169,17 @@ pub const RENDERED_WILDCARD_CERT_NAME: &str = "rendered.wildcard-cert";
 pub const RENDERED_WORKLOAD_TEMPLATE_ENV_NAME: &str = "rendered.workload-template-env";
 /// Expected management-route Authelia rules fixture path.
 pub const MANAGEMENT_AUTHELIA_RULES_PATH: &str = "ingress/authelia/management-rules.yaml";
+/// Expected count of rendered ingress artifacts for the example config.
+pub const EXAMPLE_INGRESS_ARTIFACT_COUNT: usize = 6;
+/// Expected count of rendered ingress artifacts for a management-route config.
+pub const MANAGEMENT_INGRESS_ARTIFACT_COUNT: usize = 8;
+/// Rendered ingress artifacts that exist only for a management route.
+pub const MANAGEMENT_INGRESS_ARTIFACT_PATHS: [&str; 2] = [
+    keys::OUTPUT_TRAEFIK_DASHBOARD,
+    keys::OUTPUT_TRAEFIK_COMPOSE_OVERRIDE,
+];
+/// File suffix of YAML documents using the short extension.
+pub const YML_SUFFIX: &str = ".yml";
 /// Name of the fake repository fixture directory.
 pub const REPOSITORY_EXAMPLE_NAME: &str = "repository.example";
 /// Env key used by the unknown-template-reference rejection test.

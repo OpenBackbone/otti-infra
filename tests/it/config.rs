@@ -570,9 +570,8 @@ fn rejects_route_hostname_outside_zone() {
 /// Keeps the workload block of a route in the normalized routes document.
 #[test]
 fn normalizes_workload_route() {
-    let (_directory, config_directory) =
-        common::build_example_config_with_route_entry(common::constant::WORKLOAD_ROUTE_ENTRY_NAME);
-    let config = load_config(&config_directory).expect("workload route config loads");
+    let (_directory, config) =
+        common::load_example_config_with_route_entry(common::constant::WORKLOAD_ROUTE_ENTRY_NAME);
     let routes = config.routes.as_ref().expect("routes configured");
     let route_entries = routes
         .get(keys::ROUTES_KEY)
@@ -596,8 +595,7 @@ fn normalizes_workload_route() {
 /// Keeps the example protected route fields in the normalized routes document.
 #[test]
 fn normalizes_example_protected_routes() {
-    let (_directory, config_directory) = common::build_example_config(None);
-    let config = load_config(&config_directory).expect("example config loads");
+    let (_directory, config) = common::load_example_config(None);
     let routes = config.routes.as_ref().expect("routes configured");
     let protected_routes = routes
         .get(keys::PROTECTED_ROUTES_KEY)

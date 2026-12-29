@@ -169,6 +169,38 @@ pub fn read_expected_output(fixture_name: &str, relative_path: &str) -> String {
     std::fs::read_to_string(&path).expect("expected rendered output exists")
 }
 
+/// Asserts a rendered artifact equals its fixture byte-for-byte.
+pub fn assert_rendered_output_matches(fixture_name: &str, relative_path: &str, rendered: &str) {
+    let expected = read_expected_output(fixture_name, relative_path);
+    assert_eq!(rendered, expected, "output {relative_path}");
+}
+
+/// Asserts a rendered YAML artifact equals its fixture document.
+pub fn assert_rendered_yaml_matches(fixture_name: &str, relative_path: &str, rendered: &str) {
+    let expected = parse_yaml_document(&read_expected_output(fixture_name, relative_path));
+    assert_eq!(
+        parse_yaml_document(rendered),
+        expected,
+        "output {relative_path}"
+    );
+}
+
+/// Asserts a rendered artifact matches its fixture semantically for YAML paths.
+pub fn assert_rendered_artifact_matches(fixture_name: &str, relative_path: &str, rendered: &str) {
+    if relative_path.ends_with(keys::YAML_SUFFIX) || relative_path.ends_with(constant::YML_SUFFIX) {
+        assert_rendered_yaml_matches(fixture_name, relative_path, rendered);
+    } else {
+        assert_rendered_output_matches(fixture_name, relative_path, rendered);
+    }
+}
+
+/// Asserts every rendered artifact in an output set matches its fixture.
+pub fn assert_rendered_outputs_match(fixture_name: &str, outputs: &RenderedOutputs) {
+    for (relative_path, rendered) in outputs {
+        assert_rendered_artifact_matches(fixture_name, relative_path, rendered);
+    }
+}
+
 /// Recursively copies one fixture directory over a destination directory.
 pub fn copy_directory(source: &Path, destination: &Path) {
     for entry in walk_files(source) {

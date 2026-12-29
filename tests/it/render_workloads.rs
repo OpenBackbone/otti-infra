@@ -37,10 +37,7 @@ fn assert_demo_env(fixture_name: &str, config: &Config) {
         common::constant::DEMO_PROJECT,
     )
     .expect("workload env renders");
-    assert_eq!(
-        rendered,
-        common::read_expected_output(fixture_name, &demo_env_path())
-    );
+    common::assert_rendered_output_matches(fixture_name, &demo_env_path(), &rendered);
 }
 
 /// Renders the demo workload env byte-identically to the Python engine.

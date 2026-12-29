@@ -1,76 +1,94 @@
 //! Core render emitters against the Python engine's example outputs.
 
-use otti_infra::config::{Config, load_config};
 use otti_infra::constant as keys;
 use otti_infra::render_emitters;
 
 use crate::common;
 
-/// Reads one expected rendered artifact of the example config.
-fn read_expected_output(relative_path: &str) -> String {
-    let path = common::constant::fixture_directory(common::constant::RENDERED_EXAMPLE_NAME)
-        .join(relative_path);
-    std::fs::read_to_string(&path).expect("expected rendered output exists")
-}
-
-/// Loads the synthetic example config.
-fn load_example_config() -> (tempfile::TempDir, Config) {
-    let (directory, config_directory) = common::build_example_config(None);
-    let config = load_config(&config_directory).expect("example config loads");
-    (directory, config)
-}
-
 /// Renders the SSH config byte-identically to the Python engine.
 #[test]
 fn renders_ssh_config() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered = render_emitters::render_ssh_config(&config).expect("ssh config renders");
-    assert_eq!(rendered, read_expected_output(keys::OUTPUT_SSH_CONFIG));
+    assert_eq!(
+        rendered,
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_SSH_CONFIG
+        )
+    );
 }
 
 /// Renders the deploy hosts JSON byte-identically to the Python engine.
 #[test]
 fn renders_deploy_hosts_json() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered = render_emitters::render_deploy_hosts_json(&config).expect("deploy hosts render");
-    assert_eq!(rendered, read_expected_output(keys::OUTPUT_HOSTS_JSON));
+    assert_eq!(
+        rendered,
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_HOSTS_JSON
+        )
+    );
 }
 
 /// Renders the deploy sync hosts TSV byte-identically to the Python engine.
 #[test]
 fn renders_deploy_sync_hosts_tsv() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered =
         render_emitters::render_deploy_sync_hosts_tsv(&config).expect("sync hosts render");
-    assert_eq!(rendered, read_expected_output(keys::OUTPUT_SYNC_HOSTS_TSV));
+    assert_eq!(
+        rendered,
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_SYNC_HOSTS_TSV
+        )
+    );
 }
 
 /// Renders the ingress hosts TSV byte-identically to the Python engine.
 #[test]
 fn renders_ingress_hosts_tsv() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered =
         render_emitters::render_ingress_hosts_tsv(&config).expect("ingress hosts render");
     assert_eq!(
         rendered,
-        read_expected_output(keys::OUTPUT_INGRESS_HOSTS_TSV)
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_INGRESS_HOSTS_TSV
+        )
     );
 }
 
 /// Renders the routes JSON byte-identically to the Python engine.
 #[test]
 fn renders_routes_json() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered = render_emitters::render_routes_json(&config).expect("routes render");
-    assert_eq!(rendered, read_expected_output(keys::OUTPUT_ROUTES_JSON));
+    assert_eq!(
+        rendered,
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_ROUTES_JSON
+        )
+    );
 }
 
 /// Renders the Prometheus targets byte-identically to the Python engine.
 #[test]
 fn renders_targets_yaml() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let rendered = render_emitters::render_targets_yaml(&config).expect("targets render");
-    assert_eq!(rendered, read_expected_output(keys::OUTPUT_TARGETS_YML));
+    assert_eq!(
+        rendered,
+        common::read_expected_output(
+            common::constant::RENDERED_EXAMPLE_NAME,
+            keys::OUTPUT_TARGETS_YML
+        )
+    );
 }
 
 /// Renders YAML scalars via `serde_yaml` directly.
@@ -189,29 +207,13 @@ fn renders_yaml_multiline_scalars_like_python() {
     );
 }
 
-/// Asserts a rendered artifact matches its golden fixture (semantically for YAML line-wrapping).
-fn assert_rendered_matches(relative_path: &str, actual: &str) {
-    let expected = read_expected_output(relative_path);
-    if relative_path.ends_with(".yaml") || relative_path.ends_with(".yml") {
-        let actual_value: serde_yaml::Value =
-            serde_yaml::from_str(actual).expect("actual YAML parses");
-        let expected_value: serde_yaml::Value =
-            serde_yaml::from_str(&expected).expect("expected YAML parses");
-        assert_eq!(actual_value, expected_value, "output {relative_path}");
-    } else {
-        assert_eq!(actual, expected, "output {relative_path}");
-    }
-}
-
 /// Renders the Otti agent outputs matching the example fixtures.
 #[test]
 fn renders_otti_agent_outputs() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let outputs =
         render_emitters::render_otti_agent_outputs(&config).expect("agent outputs render");
-    for (relative_path, text) in &outputs {
-        assert_rendered_matches(relative_path, text);
-    }
+    common::assert_rendered_outputs_match(common::constant::RENDERED_EXAMPLE_NAME, &outputs);
     assert_eq!(
         outputs.len(),
         3,
@@ -222,13 +224,11 @@ fn renders_otti_agent_outputs() {
 /// Renders the whole example config matching the golden fixtures.
 #[test]
 fn renders_all_example_outputs_byte_identically() {
-    let (_directory, config) = load_example_config();
+    let (_directory, config) = common::load_example_config(None);
     let outputs =
         render_emitters::render_all(&config, &common::repository_root()).expect("example renders");
     assert_eq!(outputs.len(), 18);
-    for (relative_path, text) in &outputs {
-        assert_rendered_matches(relative_path, text);
-    }
+    common::assert_rendered_outputs_match(common::constant::RENDERED_EXAMPLE_NAME, &outputs);
 }
 
 /// Builds one small rendered-output set for `write_outputs` tests.
