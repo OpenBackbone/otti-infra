@@ -64,11 +64,22 @@ fn no_content_outcome() -> Result<HttpResponse, String> {
 
 /// Builds the three scripted outcomes of one dispatch bracket.
 fn dispatch_outcomes(after: Result<HttpResponse, String>) -> Vec<Result<HttpResponse, String>> {
-    vec![
+    dispatch_outcomes_repeating(after, 1)
+}
+
+/// Builds one dispatch bracket listing the same runs after dispatch.
+fn dispatch_outcomes_repeating(
+    after: Result<HttpResponse, String>,
+    after_attempts: u32,
+) -> Vec<Result<HttpResponse, String>> {
+    let mut outcomes = vec![
         ok_outcome(build_runs_body(&[test_keys::WORKFLOW_TEST_EXISTING_RUN_ID])),
         no_content_outcome(),
-        after,
-    ]
+    ];
+    for _attempt in 0..after_attempts {
+        outcomes.push(after.clone());
+    }
+    outcomes
 }
 
 /// Dispatches the default workflow with the default inputs.
@@ -287,9 +298,10 @@ fn dispatch_brackets_runs_list_to_find_the_new_run() {
 fn dispatch_without_a_new_run_fails() {
     let (dispatcher, _requests) = build_dispatcher(
         test_keys::WORKFLOW_TEST_REPOSITORY,
-        dispatch_outcomes(ok_outcome(build_runs_body(&[
-            test_keys::WORKFLOW_TEST_EXISTING_RUN_ID,
-        ]))),
+        dispatch_outcomes_repeating(
+            ok_outcome(build_runs_body(&[test_keys::WORKFLOW_TEST_EXISTING_RUN_ID])),
+            keys::WORKFLOW_RUN_DISCOVERY_ATTEMPTS,
+        ),
     );
 
     let error = dispatch_error(&dispatcher, "dispatch without run fails");
@@ -297,6 +309,34 @@ fn dispatch_without_a_new_run_fails() {
         error.0.contains("created no run"),
         "missing run reported: {}",
         error.0
+    );
+}
+
+#[test]
+fn dispatch_discovers_a_run_listed_after_a_delay() {
+    let (dispatcher, requests) = build_dispatcher(
+        test_keys::WORKFLOW_TEST_REPOSITORY,
+        vec![
+            ok_outcome(build_runs_body(&[test_keys::WORKFLOW_TEST_EXISTING_RUN_ID])),
+            no_content_outcome(),
+            ok_outcome(build_runs_body(&[test_keys::WORKFLOW_TEST_EXISTING_RUN_ID])),
+            ok_outcome(build_runs_body(&[
+                test_keys::WORKFLOW_TEST_NEW_RUN_ID,
+                test_keys::WORKFLOW_TEST_EXISTING_RUN_ID,
+            ])),
+        ],
+    );
+
+    let run = dispatch_default(&dispatcher).expect("delayed run discovered");
+    assert_eq!(
+        run,
+        WorkflowRun {
+            id: test_keys::WORKFLOW_TEST_NEW_RUN_ID.to_string(),
+        }
+    );
+    assert_eq!(
+        crate::common::read_recorded_http_requests(&requests).len(),
+        test_keys::WORKFLOW_TEST_DISCOVERY_REQUEST_COUNT
     );
 }
 
@@ -384,7 +424,17 @@ fn run_status_maps_gitea_words_to_run_states() {
         (
             keys::WORKFLOW_RUN_STATUS_COMPLETED,
             keys::WORKFLOW_RUN_CONCLUSION_SKIPPED,
-            WorkflowRunStatus::Succeeded,
+            WorkflowRunStatus::Failed,
+        ),
+        (
+            keys::WORKFLOW_RUN_STATUS_COMPLETED,
+            test_keys::WORKFLOW_TEST_TIMED_OUT_CONCLUSION,
+            WorkflowRunStatus::Failed,
+        ),
+        (
+            keys::WORKFLOW_RUN_STATUS_COMPLETED,
+            test_keys::WORKFLOW_TEST_UNKNOWN_CONCLUSION,
+            WorkflowRunStatus::Failed,
         ),
         (
             keys::WORKFLOW_RUN_STATUS_COMPLETED,

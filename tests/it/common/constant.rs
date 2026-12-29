@@ -321,6 +321,10 @@ pub const OP_LOG_TEST_UNKNOWN_FIELD: &str = "extra";
 
 /// Result text replacing the real one in the tamper test.
 pub const OP_LOG_TEST_TAMPERED_RESULT: &str = "failed";
+/// Same-length timestamp replacing the real one in the restored-mtime tamper test.
+pub const OP_LOG_TEST_TAMPERED_TIMESTAMP: &str = "2026-12-29T03:04:06Z";
+/// Settle delay so a rewritten log file gets a new change time.
+pub const OP_LOG_TEST_CTIME_SETTLE_MILLIS: u64 = 20;
 /// Target name replacing the real one in the nested-detail tamper test.
 pub const OP_LOG_TEST_TAMPERED_TARGET: &str = "evil";
 /// Threads appending concurrently in the serialization test.
@@ -329,6 +333,8 @@ pub const OP_LOG_TEST_THREAD_COUNT: usize = 4;
 pub const OP_LOG_TEST_APPENDS_PER_THREAD: usize = 2;
 /// Symlink target name in the dangling-artifact test.
 pub const OP_LOG_TEST_ELSEWHERE_NAME: &str = "elsewhere-bytes";
+/// Truncated content written over one stored artifact in the repair test.
+pub const OP_LOG_TEST_CORRUPT_CONTENT: &[u8] = b"partial";
 
 /// Read bearer token configured in serve tests.
 pub const SERVE_TEST_READ_TOKEN: &str = "read-token";
@@ -462,6 +468,10 @@ pub const WORKFLOW_TEST_TOKEN_ERROR_PREFIX: &str = "upstream rejected token ";
 pub const WORKFLOW_TEST_MALFORMED_BODY: &str = "not-json";
 /// Unknown run conclusion word in workflow dispatcher tests.
 pub const WORKFLOW_TEST_UNKNOWN_CONCLUSION: &str = "bogus";
+/// Timed-out run conclusion word in workflow dispatcher tests.
+pub const WORKFLOW_TEST_TIMED_OUT_CONCLUSION: &str = "timed_out";
+/// HTTP requests made by the delayed-run discovery test.
+pub const WORKFLOW_TEST_DISCOVERY_REQUEST_COUNT: usize = 4;
 /// Workflow name needing quoting in workflow dispatcher tests.
 pub const WORKFLOW_TEST_QUOTABLE_WORKFLOW_NAME: &str = "deploy workflow.yml";
 /// Quoted form of the quotable workflow name in workflow dispatcher tests.

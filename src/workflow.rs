@@ -12,6 +12,7 @@ use crate::teardown::DataDisposition;
 use crate::topology::TargetSelection;
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use std::time::Duration;
 
 /// Inputs of one dispatched deploy workflow run.
 #[derive(Debug, Clone)]
@@ -173,6 +174,33 @@ impl HttpWorkflowDispatcher {
         }
     }
 
+    /// Lists runs after dispatch until a new run id appears or attempts run out.
+    ///
+    /// The git host can list the dispatched run with a delay after the
+    /// dispatch request succeeds, so one immediate list race would report
+    /// a created run as missing.
+    fn find_new_run_ids(
+        &self,
+        runs_url: &str,
+        before_maximum: u64,
+    ) -> Result<Vec<u64>, WorkflowError> {
+        let mut attempt = 0;
+        loop {
+            let new_run_ids: Vec<u64> = self
+                .list_run_ids(runs_url)?
+                .into_iter()
+                .filter(|run_id| *run_id > before_maximum)
+                .collect();
+            attempt += 1;
+            match new_run_ids.is_empty() && attempt < keys::WORKFLOW_RUN_DISCOVERY_ATTEMPTS {
+                true => std::thread::sleep(Duration::from_millis(
+                    keys::WORKFLOW_RUN_DISCOVERY_DELAY_MILLIS,
+                )),
+                false => return Ok(new_run_ids),
+            }
+        }
+    }
+
     /// Builds one request with this dispatcher's token and timeout.
     fn build_request(&self, method: &str, url: &str, body: Vec<u8>) -> HttpRequest {
         HttpRequest {
@@ -236,11 +264,7 @@ impl WorkflowDispatcher for HttpWorkflowDispatcher {
             keys::WORKFLOW_API_DISPATCHES_SUFFIX,
         );
         self.send_dispatch(workflow, &dispatch_url, reference, inputs)?;
-        let after_ids = self.list_run_ids(&runs_url)?;
-        let new_run_ids: Vec<u64> = after_ids
-            .into_iter()
-            .filter(|run_id| *run_id > before_maximum)
-            .collect();
+        let new_run_ids = self.find_new_run_ids(&runs_url, before_maximum)?;
         match new_run_ids.as_slice() {
             [run_id] => Ok(WorkflowRun {
                 id: run_id.to_string(),
@@ -449,16 +473,17 @@ fn map_run_status(
             "",
         ) => Ok(WorkflowRunStatus::Queued),
         (keys::WORKFLOW_RUN_STATUS_IN_PROGRESS, "") => Ok(WorkflowRunStatus::Running),
+        (keys::WORKFLOW_RUN_STATUS_COMPLETED, keys::WORKFLOW_RUN_CONCLUSION_SUCCESS) => {
+            Ok(WorkflowRunStatus::Succeeded)
+        }
         (
             keys::WORKFLOW_RUN_STATUS_COMPLETED,
-            keys::WORKFLOW_RUN_CONCLUSION_SUCCESS | keys::WORKFLOW_RUN_CONCLUSION_SKIPPED,
-        ) => Ok(WorkflowRunStatus::Succeeded),
-        (keys::WORKFLOW_RUN_STATUS_COMPLETED, keys::WORKFLOW_RUN_CONCLUSION_FAILURE) => {
-            Ok(WorkflowRunStatus::Failed)
-        }
+            keys::WORKFLOW_RUN_CONCLUSION_FAILURE | keys::WORKFLOW_RUN_CONCLUSION_SKIPPED,
+        ) => Ok(WorkflowRunStatus::Failed),
         (keys::WORKFLOW_RUN_STATUS_COMPLETED, keys::WORKFLOW_RUN_CONCLUSION_CANCELLED) => {
             Ok(WorkflowRunStatus::Cancelled)
         }
+        (keys::WORKFLOW_RUN_STATUS_COMPLETED, _) => Ok(WorkflowRunStatus::Failed),
         _ => Err(build_workflow_error(
             keys::WORKFLOW_RUN_UNKNOWN_STATUS_MESSAGE,
             &[
