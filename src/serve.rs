@@ -1519,8 +1519,10 @@ fn get_matched_target_label(node: &GraphNode, targets: &[Target]) -> Option<Stri
 
 /// Returns whether one graph node belongs to one declared target.
 ///
-/// Container nodes are identified by `host/project/service` public ids;
-/// the service segment is not part of the declared identity.
+/// Container nodes are identified by `host/project/service` public ids.
+/// Workload targets match on host and project name; ingress components
+/// match on their compose node name, which differs from the component
+/// name for traefik and authelia.
 fn node_matches_target(node: &GraphNode, target: &Target) -> bool {
     match node.kind == keys::GRAPH_NODE_KIND_CONTAINER {
         false => false,
@@ -1528,11 +1530,42 @@ fn node_matches_target(node: &GraphNode, target: &Target) -> bool {
             let segments: Vec<&str> = node.public_id.split(keys::PATH_SEPARATOR).collect();
             match segments.as_slice() {
                 [host_id, project, service] => {
-                    !service.is_empty() && *host_id == target.host_id && *project == target.name
+                    *host_id == target.host_id && matches_target_segments(target, project, service)
                 }
                 _ => false,
             }
         }
+    }
+}
+
+/// Returns whether one node's project and service segments belong to a
+/// declared target.
+///
+/// Ingress components with a known compose node match on both
+/// segments, so sibling services sharing an ingress project stay
+/// unmatched; every other target matches on project name with a named
+/// service.
+fn matches_target_segments(target: &Target, project: &str, service: &str) -> bool {
+    let Some(node_name) = get_ingress_compose_node_name(target) else {
+        return project == target.name && !service.is_empty();
+    };
+    let segments: Vec<&str> = node_name.split(keys::PATH_SEPARATOR).collect();
+    match segments.as_slice() {
+        [expected_project, expected_service] => {
+            project == *expected_project && service == *expected_service
+        }
+        _ => false,
+    }
+}
+
+/// Returns the compose `project/service` node name of one target, when
+/// the target is an ingress component with a known compose node.
+fn get_ingress_compose_node_name(target: &Target) -> Option<&'static str> {
+    match (target.kind.as_str(), target.name.as_str()) {
+        (keys::TARGET_KIND_INGRESS, keys::VIA_TRAEFIK) => Some(keys::TRAEFIK_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_AUTHELIA_COMPONENT) => Some(keys::AUTHELIA_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_CADDY_COMPONENT) => Some(keys::CADDY_NODE),
+        _ => None,
     }
 }
 

@@ -403,6 +403,8 @@ pub const SERVE_TEST_ENCODED_PARENT_REFERENCE: &str = "HEAD%7E1";
 pub const SERVE_TEST_GRAPH_REVISION: &str = "test-revision";
 /// Service segment of fake graph node public ids in status tests.
 pub const SERVE_TEST_GRAPH_SERVICE_NAME: &str = "svc-1";
+/// Service segment of the authelia sibling in ingress drift tests.
+pub const SERVE_TEST_GRAPH_REDIS_SERVICE_NAME: &str = "redis";
 /// Project segment of the unrelated fake graph node in status tests.
 pub const SERVE_TEST_GRAPH_OTHER_PROJECT: &str = "other-project";
 pub const SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID: &str = "ghost-host/other-project/svc-1";

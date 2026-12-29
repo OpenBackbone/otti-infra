@@ -630,6 +630,71 @@ fn build_graph_node_document(public_id: String, state: &str) -> Value {
     Value::Object(node)
 }
 
+/// Builds one graph node document for one declared target in one
+/// liveness state, under the public id its containers run with:
+/// workloads under their project name, ingress components under their
+/// compose node name.
+fn build_target_graph_node(target: &Value, state: &str) -> Value {
+    let host_id = read_target_field(target, keys::HOST_KEY);
+    match get_target_compose_node(target) {
+        Some(node_name) => build_graph_node_document(
+            format!("{}{}{}", host_id, keys::PATH_SEPARATOR, node_name),
+            state,
+        ),
+        None => build_graph_node(&host_id, &read_target_field(target, keys::NAME_KEY), state),
+    }
+}
+
+/// Returns the compose `project/service` node name of one declared
+/// target, when the target is an ingress component with a known
+/// compose node.
+fn get_target_compose_node(target: &Value) -> Option<&'static str> {
+    let kind = read_target_field(target, keys::KIND_KEY);
+    let name = read_target_field(target, keys::NAME_KEY);
+    match (kind.as_str(), name.as_str()) {
+        (keys::TARGET_KIND_INGRESS, keys::VIA_TRAEFIK) => Some(keys::TRAEFIK_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_CADDY_COMPONENT) => Some(keys::CADDY_NODE),
+        (keys::TARGET_KIND_INGRESS, keys::INGRESS_AUTHELIA_COMPONENT) => Some(keys::AUTHELIA_NODE),
+        _ => None,
+    }
+}
+
+/// Returns the declared ingress target of one component name.
+fn find_ingress_target<'a>(targets: &'a [Value], name: &str) -> &'a Value {
+    targets
+        .iter()
+        .find(|target| {
+            read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_INGRESS
+                && read_target_field(target, keys::NAME_KEY) == name
+        })
+        .expect("ingress component is declared")
+}
+
+/// Builds the graph document of the ingress drift regression: the
+/// traefik and authelia containers under their compose node names, plus
+/// authelia's redis sibling in the same project. Returns the document
+/// and the redis public id.
+fn build_ingress_drift_document(traefik: &Value, authelia: &Value) -> (Value, String) {
+    let authelia_project = keys::AUTHELIA_NODE
+        .split(keys::PATH_SEPARATOR)
+        .next()
+        .expect("authelia node names a project");
+    let redis_public_id = format!(
+        "{}{}{}{}{}",
+        read_target_field(authelia, keys::HOST_KEY),
+        keys::PATH_SEPARATOR,
+        authelia_project,
+        keys::PATH_SEPARATOR,
+        test_keys::SERVE_TEST_GRAPH_REDIS_SERVICE_NAME
+    );
+    let document = build_drift_graph_document(vec![
+        build_target_graph_node(traefik, keys::GRAPH_NODE_STATE_ALIVE),
+        build_target_graph_node(authelia, keys::GRAPH_NODE_STATE_ALIVE),
+        build_graph_node_document(redis_public_id.clone(), keys::GRAPH_NODE_STATE_ALIVE),
+    ]);
+    (document, redis_public_id)
+}
+
 /// Builds one graph node document for one host, project and liveness state.
 fn build_graph_node(host_id: &str, name: &str, state: &str) -> Value {
     build_graph_node_document(
@@ -832,16 +897,8 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
     document.insert(
         keys::GRAPH_NODES_KEY.to_string(),
         Value::Array(vec![
-            build_graph_node(
-                &read_target_field(alive_target, keys::HOST_KEY),
-                &read_target_field(alive_target, keys::NAME_KEY),
-                keys::GRAPH_NODE_STATE_ALIVE,
-            ),
-            build_graph_node(
-                &read_target_field(stopped_target, keys::HOST_KEY),
-                &read_target_field(stopped_target, keys::NAME_KEY),
-                keys::GRAPH_NODE_STATE_STOPPED,
-            ),
+            build_target_graph_node(alive_target, keys::GRAPH_NODE_STATE_ALIVE),
+            build_target_graph_node(stopped_target, keys::GRAPH_NODE_STATE_STOPPED),
             build_graph_node(
                 &read_target_field(alive_target, keys::HOST_KEY),
                 test_keys::SERVE_TEST_GRAPH_OTHER_PROJECT,
@@ -1911,16 +1968,8 @@ fn drift_with_graph_reports_missing_stopped_and_orphaned() {
     assert!(targets.len() >= 2, "at least two declared targets");
     let labels: Vec<String> = targets.iter().map(build_target_label).collect();
     let document = build_drift_graph_document(vec![
-        build_graph_node(
-            &read_target_field(&targets[0], keys::HOST_KEY),
-            &read_target_field(&targets[0], keys::NAME_KEY),
-            keys::GRAPH_NODE_STATE_ALIVE,
-        ),
-        build_graph_node(
-            &read_target_field(&targets[1], keys::HOST_KEY),
-            &read_target_field(&targets[1], keys::NAME_KEY),
-            keys::GRAPH_NODE_STATE_STOPPED,
-        ),
+        build_target_graph_node(&targets[0], keys::GRAPH_NODE_STATE_ALIVE),
+        build_target_graph_node(&targets[1], keys::GRAPH_NODE_STATE_STOPPED),
         build_graph_node_document(
             test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string(),
             keys::GRAPH_NODE_STATE_ALIVE,
@@ -1948,6 +1997,43 @@ fn drift_with_graph_reports_missing_stopped_and_orphaned() {
     assert_eq!(
         read_string_array(&body, keys::SERVE_ORPHANED_KEY),
         vec![test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string()]
+    );
+}
+
+#[test]
+fn drift_ingress_components_match_their_compose_projects() {
+    let (_directory, mut state) = build_example_state();
+    let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
+    let traefik = find_ingress_target(&targets, keys::VIA_TRAEFIK);
+    let authelia = find_ingress_target(&targets, keys::INGRESS_AUTHELIA_COMPONENT);
+    let (document, redis_public_id) = build_ingress_drift_document(traefik, authelia);
+    let graph_url = spawn_repeating_graph_server(document);
+    state.arguments.otti_server = Some(graph_url);
+    state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
+
+    let status = serve_status_body(&state);
+    assert_eq!(
+        read_string_array(&status, keys::SERVE_ALIVE_KEY),
+        [build_target_label(traefik), build_target_label(authelia)]
+    );
+
+    let response = serve_get_read(&state, keys::SERVE_DRIFT_PATH);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
+    let body = read_json(&response);
+    let missing = read_string_array(&body, keys::SERVE_MISSING_KEY);
+    assert!(
+        !missing.contains(&build_target_label(traefik)),
+        "traefik is not missing: {:?}",
+        missing
+    );
+    assert!(
+        !missing.contains(&build_target_label(authelia)),
+        "authelia is not missing: {:?}",
+        missing
+    );
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_ORPHANED_KEY),
+        [redis_public_id]
     );
 }
 
