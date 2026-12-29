@@ -30,7 +30,7 @@ mod render;
 /// Ingress render emitters: Caddy, Traefik, Authelia and Compose overrides.
 pub use render::ingress as render_ingress;
 /// Workload render emitters: env files, Compose overrides and observability.
-pub mod render_workloads;
+pub use render::workloads as render_workloads;
 /// HTTP service mode: declared-topology API and async apply dispatch.
 pub mod serve;
 /// SSH transport, deterministic bundle staging and remote command helpers.
