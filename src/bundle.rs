@@ -10,7 +10,6 @@ use crate::render_workloads::{
     ManifestValue, blueprint_service_manifest, get_manifest_map_value, render_workload_env,
 };
 use crate::topology::Target;
-use serde_json::Value;
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -174,38 +173,6 @@ impl Bundle {
             archive.resize(archive.len() + (keys::TAR_RECORD_SIZE - remainder), 0);
         }
         archive
-    }
-}
-
-/// Converts one JSON value to the typed manifest representation.
-///
-/// JSON scalars have no timestamp or binary kind, so those YAML kinds can
-/// only arrive through a loaded `service.yaml`, never through this bridge.
-pub fn convert_to_manifest_value(value: &Value) -> ManifestValue {
-    match value {
-        Value::Null => ManifestValue::Null,
-        Value::Bool(flag) => ManifestValue::Bool(*flag),
-        Value::Number(number) => match number.as_f64() {
-            Some(fraction) if !number.is_i64() && !number.is_u64() => {
-                ManifestValue::Float(fraction)
-            }
-            _ => ManifestValue::Int(number.to_string()),
-        },
-        Value::String(text) => ManifestValue::Str(text.clone()),
-        Value::Array(items) => {
-            ManifestValue::Seq(items.iter().map(convert_to_manifest_value).collect())
-        }
-        Value::Object(fields) => ManifestValue::Map(
-            fields
-                .iter()
-                .map(|(field_key, field_value)| {
-                    (
-                        ManifestValue::Str(field_key.clone()),
-                        convert_to_manifest_value(field_value),
-                    )
-                })
-                .collect(),
-        ),
     }
 }
 

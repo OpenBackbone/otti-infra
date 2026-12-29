@@ -1,8 +1,8 @@
 //! Deployment bundles through the public API, against Python oracle fixtures.
 
 use otti_infra::bundle::{
-    Bundle, build_bundle, convert_to_manifest_value, get_hook_path, merge_env, parse_env,
-    select_compose_file, validate_env_keys, validate_relative_path,
+    Bundle, build_bundle, get_hook_path, merge_env, parse_env, select_compose_file,
+    validate_env_keys, validate_relative_path,
 };
 use otti_infra::config::{Config, load_config};
 use otti_infra::constant::{
@@ -10,6 +10,7 @@ use otti_infra::constant::{
     PATH_SEPARATOR, TARGET_KIND_INGRESS, TARGET_KIND_WORKLOAD, WORKLOAD_MODE_PIPELINE,
 };
 use otti_infra::render_emitters::RenderedOutputs;
+use otti_infra::render_workloads::ManifestValue;
 use otti_infra::topology::Target;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -670,4 +671,33 @@ fn read_tar_case_name(name: &str) -> String {
     ));
     let text = std::fs::read_to_string(&path).expect("tar case name reads");
     text.trim_end_matches('\n').to_string()
+}
+
+/// Converts one JSON value to the typed manifest representation for tests.
+fn convert_to_manifest_value(value: &serde_json::Value) -> ManifestValue {
+    match value {
+        serde_json::Value::Null => ManifestValue::Null,
+        serde_json::Value::Bool(flag) => ManifestValue::Bool(*flag),
+        serde_json::Value::Number(number) => match number.as_f64() {
+            Some(fraction) if !number.is_i64() && !number.is_u64() => {
+                ManifestValue::Float(fraction)
+            }
+            _ => ManifestValue::Int(number.to_string()),
+        },
+        serde_json::Value::String(text) => ManifestValue::Str(text.clone()),
+        serde_json::Value::Array(items) => {
+            ManifestValue::Seq(items.iter().map(convert_to_manifest_value).collect())
+        }
+        serde_json::Value::Object(fields) => ManifestValue::Map(
+            fields
+                .iter()
+                .map(|(field_key, field_value)| {
+                    (
+                        ManifestValue::Str(field_key.clone()),
+                        convert_to_manifest_value(field_value),
+                    )
+                })
+                .collect(),
+        ),
+    }
 }
