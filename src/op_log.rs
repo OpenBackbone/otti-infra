@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 /// One operation to append to the log, before sequencing and hashing.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +53,19 @@ pub struct OpLogEntry {
     pub record: OpLogRecord,
 }
 
+/// Last verified tail of the log and the file stamp it was verified at.
+#[derive(Debug)]
+struct OpLogTail {
+    /// Byte length of the verified log file.
+    length: u64,
+    /// Modification time of the verified log file, when available.
+    modified: Option<SystemTime>,
+    /// Sequence number of the last verified entry.
+    sequence: u64,
+    /// Hash of the last verified entry.
+    hash: String,
+}
+
 /// The operation log file and the chain it appends to.
 ///
 /// One service process owns the log: appends are serialized through an
@@ -64,8 +78,8 @@ pub struct OpLogEntry {
 pub struct OpLog {
     /// Path of the JSON-lines log file.
     pub path: PathBuf,
-    /// Serializes read-verify-write appends within this process.
-    lock: std::sync::Mutex<()>,
+    /// Serializes appends and caches the last verified chain tail.
+    lock: std::sync::Mutex<Option<OpLogTail>>,
 }
 
 impl OpLog {
@@ -76,26 +90,38 @@ impl OpLog {
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
-            lock: std::sync::Mutex::new(()),
+            lock: std::sync::Mutex::new(None),
         }
     }
 
     /// Appends one record, sequencing and chaining it onto the last entry.
     ///
     /// Fails closed when the existing log cannot be read or its chain does
-    /// not verify, so a tampered log is never extended.
+    /// not verify, so a tampered log is never extended. The verified tail
+    /// is cached by file stamp, so steady appends only write the new line
+    /// while an externally changed log is read and verified again.
     pub fn append(&self, record: &OpLogRecord) -> Result<OpLogEntry, OpLogError> {
-        let _guard = self.lock_log();
+        let mut cache = self.lock_log();
         ensure_parent_directory(&self.path)?;
-        let entries = read_entries_from_path(&self.path)?;
-        verify_entries(&self.path.display().to_string(), &entries)?;
-        let sequence = match entries.last() {
-            Some(last) => last.sequence + 1,
-            None => 1,
+        let stamp = get_file_stamp(&self.path)?;
+        let cached_tail = match (stamp, cache.as_ref()) {
+            (Some((length, modified)), Some(tail))
+                if tail.length == length && tail.modified == modified =>
+            {
+                Some((tail.sequence, tail.hash.clone()))
+            }
+            _ => None,
         };
-        let previous_hash = match entries.last() {
-            Some(last) => last.hash.clone(),
-            None => keys::OP_LOG_FIRST_PREVIOUS_HASH.to_string(),
+        let (sequence, previous_hash) = match cached_tail {
+            Some((last_sequence, last_hash)) => (last_sequence + 1, last_hash),
+            None => {
+                let entries = read_entries_from_path(&self.path)?;
+                verify_entries(&self.path.display().to_string(), &entries)?;
+                match entries.last() {
+                    Some(last) => (last.sequence + 1, last.hash.clone()),
+                    None => (1, keys::OP_LOG_FIRST_PREVIOUS_HASH.to_string()),
+                }
+            }
         };
         let hash = build_entry_hash(sequence, &previous_hash, record)?;
         let entry = OpLogEntry {
@@ -111,6 +137,15 @@ impl OpLog {
             record,
         ))?;
         write_entry_line(&self.path, &line)?;
+        *cache = match get_file_stamp(&self.path) {
+            Ok(Some((length, modified))) => Some(OpLogTail {
+                length,
+                modified,
+                sequence,
+                hash,
+            }),
+            _ => None,
+        };
         Ok(entry)
     }
 
@@ -131,7 +166,7 @@ impl OpLog {
     ///
     /// A poisoned lock still guards the log: the guarded operation only
     /// touches the file, so the guard is recovered instead of failing.
-    fn lock_log(&self) -> std::sync::MutexGuard<'_, ()> {
+    fn lock_log(&self) -> std::sync::MutexGuard<'_, Option<OpLogTail>> {
         match self.lock.lock() {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
@@ -139,11 +174,22 @@ impl OpLog {
     }
 }
 
+/// Returns the length and modification time of one existing log file.
+///
+/// A missing file reads as no stamp, matching an empty log.
+fn get_file_stamp(path: &Path) -> Result<Option<(u64, Option<SystemTime>)>, OpLogError> {
+    match std::fs::metadata(path) {
+        Ok(metadata) => Ok(Some((metadata.len(), metadata.modified().ok()))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(build_path_error(keys::OP_LOG_READ_MESSAGE, path, &error)),
+    }
+}
+
 /// Stores content under its SHA-256 address and returns the address.
 ///
 /// Storing the same content twice returns the same address without
-/// rewriting the artifact; a stored artifact whose bytes no longer hash to
-/// its address is reported instead of being silently replaced.
+/// rewriting an intact artifact; a regular artifact whose bytes no longer
+/// hash to its address is repaired atomically instead of failing forever.
 pub fn build_content_address(directory: &Path, content: &[u8]) -> Result<String, OpLogError> {
     std::fs::create_dir_all(directory).map_err(|error| {
         build_path_error(keys::CANNOT_CREATE_DIRECTORY_MESSAGE, directory, &error)
@@ -153,7 +199,7 @@ pub fn build_content_address(directory: &Path, content: &[u8]) -> Result<String,
     match OpenOptions::new().write(true).create_new(true).open(&path) {
         Ok(mut file) => write_content_artifact(&mut file, path.as_path(), content, &address),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            verify_stored_content(&path, &address)
+            repair_or_verify_content(&path, content, &address)
         }
         Err(error) => Err(build_path_error(
             keys::OP_LOG_CONTENT_WRITE_MESSAGE,
@@ -516,7 +562,86 @@ fn verify_stored_content(path: &Path, address: &str) -> Result<String, OpLogErro
     }
 }
 
-/// Writes one content artifact and returns its address.
+/// Returns the address of intact stored content, repairing a corrupt file.
+///
+/// Only regular files are repaired: symlinks and other non-regular entries
+/// are reported as read conflicts so a repair never follows a link.
+fn repair_or_verify_content(
+    path: &Path,
+    content: &[u8],
+    address: &str,
+) -> Result<String, OpLogError> {
+    match verify_stored_content(path, address) {
+        Ok(stored) => Ok(stored),
+        Err(error) => match is_regular_file(path) {
+            true => replace_content_artifact(path, content, address),
+            false => Err(error),
+        },
+    }
+}
+
+/// Returns whether one path names an existing regular file without links.
+fn is_regular_file(path: &Path) -> bool {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata.file_type().is_file(),
+        Err(_error) => false,
+    }
+}
+
+/// Atomically replaces one corrupt content artifact with correct bytes.
+fn replace_content_artifact(
+    path: &Path,
+    content: &[u8],
+    address: &str,
+) -> Result<String, OpLogError> {
+    for attempt in 0..keys::OP_LOG_CONTENT_TEMP_ATTEMPTS {
+        let temp_name = format!(
+            "{}{}{}{}",
+            address,
+            keys::OP_LOG_CONTENT_TEMP_SUFFIX,
+            std::process::id(),
+            attempt
+        );
+        let temp_path = path.with_file_name(temp_name);
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp_path)
+        {
+            Ok(mut file) => {
+                let written = write_content_artifact(&mut file, path, content, address);
+                if let Err(error) = written {
+                    let _ = std::fs::remove_file(&temp_path);
+                    return Err(error);
+                }
+                if let Err(error) = std::fs::rename(&temp_path, path) {
+                    let _ = std::fs::remove_file(&temp_path);
+                    return Err(build_path_error(
+                        keys::OP_LOG_CONTENT_WRITE_MESSAGE,
+                        path,
+                        &error,
+                    ));
+                }
+                return Ok(address.to_string());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                return Err(build_path_error(
+                    keys::OP_LOG_CONTENT_WRITE_MESSAGE,
+                    path,
+                    &error,
+                ));
+            }
+        }
+    }
+    Err(build_path_error(
+        keys::OP_LOG_CONTENT_WRITE_MESSAGE,
+        path,
+        &std::io::Error::from(std::io::ErrorKind::AlreadyExists),
+    ))
+}
+
+/// Writes and flushes one content artifact and returns its address.
 ///
 /// The caller created the file exclusively, so a dangling symlink or a
 /// racing artifact is verified instead of overwritten.
@@ -526,7 +651,10 @@ fn write_content_artifact(
     content: &[u8],
     address: &str,
 ) -> Result<String, OpLogError> {
-    file.write_all(content)
-        .map_err(|error| build_path_error(keys::OP_LOG_CONTENT_WRITE_MESSAGE, path, &error))?;
+    let write_failed =
+        |error: std::io::Error| build_path_error(keys::OP_LOG_CONTENT_WRITE_MESSAGE, path, &error);
+    file.write_all(content).map_err(write_failed)?;
+    file.flush().map_err(write_failed)?;
+    file.sync_all().map_err(write_failed)?;
     Ok(address.to_string())
 }

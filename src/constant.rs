@@ -2271,6 +2271,10 @@ pub const OP_LOG_CONTENT_READ_MESSAGE: &str = "{path}: cannot read content artif
 /// Error template when stored content does not match its address.
 pub const OP_LOG_CONTENT_CONFLICT_MESSAGE: &str =
     "{path}: stored content does not match its content address";
+/// Suffix of temporary files written while repairing a content artifact.
+pub const OP_LOG_CONTENT_TEMP_SUFFIX: &str = ".repair-";
+/// Attempts to create one temporary content artifact before giving up.
+pub const OP_LOG_CONTENT_TEMP_ATTEMPTS: u32 = 100;
 
 /// Error when the final op log line has no terminating newline.
 pub const OP_LOG_UNTERMINATED_LINE_MESSAGE: &str = "unterminated final line";
@@ -2541,6 +2545,10 @@ pub const REPOSITORY_PLACEHOLDER: &str = "{repository}";
 pub const CONCLUSION_PLACEHOLDER: &str = "{conclusion}";
 /// Error template when the configured repository is not `owner/repository`.
 pub const WORKFLOW_INVALID_REPOSITORY_MESSAGE: &str = "invalid workflow repository `{repository}`";
+/// Attempts to list workflow runs after dispatch while waiting for the new run.
+pub const WORKFLOW_RUN_DISCOVERY_ATTEMPTS: u32 = 10;
+/// Milliseconds between dispatch run-discovery list attempts.
+pub const WORKFLOW_RUN_DISCOVERY_DELAY_MILLIS: u64 = 250;
 /// Error template when a workflow dispatch request cannot be sent.
 pub const WORKFLOW_DISPATCH_FAILED_MESSAGE: &str =
     "cannot dispatch workflow `{workflow}` at `{path}`: {detail}";

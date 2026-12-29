@@ -329,6 +329,8 @@ pub const OP_LOG_TEST_THREAD_COUNT: usize = 4;
 pub const OP_LOG_TEST_APPENDS_PER_THREAD: usize = 2;
 /// Symlink target name in the dangling-artifact test.
 pub const OP_LOG_TEST_ELSEWHERE_NAME: &str = "elsewhere-bytes";
+/// Truncated content written over one stored artifact in the repair test.
+pub const OP_LOG_TEST_CORRUPT_CONTENT: &[u8] = b"partial";
 
 /// Read bearer token configured in serve tests.
 pub const SERVE_TEST_READ_TOKEN: &str = "read-token";
@@ -462,6 +464,8 @@ pub const WORKFLOW_TEST_TOKEN_ERROR_PREFIX: &str = "upstream rejected token ";
 pub const WORKFLOW_TEST_MALFORMED_BODY: &str = "not-json";
 /// Unknown run conclusion word in workflow dispatcher tests.
 pub const WORKFLOW_TEST_UNKNOWN_CONCLUSION: &str = "bogus";
+/// Timed-out run conclusion word in workflow dispatcher tests.
+pub const WORKFLOW_TEST_TIMED_OUT_CONCLUSION: &str = "timed_out";
 /// Workflow name needing quoting in workflow dispatcher tests.
 pub const WORKFLOW_TEST_QUOTABLE_WORKFLOW_NAME: &str = "deploy workflow.yml";
 /// Quoted form of the quotable workflow name in workflow dispatcher tests.

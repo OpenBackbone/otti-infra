@@ -297,17 +297,17 @@ fn content_address_stores_content_once_under_its_digest() {
 }
 
 #[test]
-fn content_address_detects_a_corrupted_artifact() {
+fn content_address_repairs_a_corrupted_artifact() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let (store, _, path) = store_test_content(directory.path());
-    std::fs::write(&path, b"corrupted").expect("artifact corrupts");
+    let (store, address, path) = store_test_content(directory.path());
+    std::fs::write(&path, test_keys::OP_LOG_TEST_CORRUPT_CONTENT).expect("artifact corrupts");
 
-    let error = build_content_address(&store, test_keys::OP_LOG_TEST_CONTENT)
-        .expect_err("corruption detected");
-    assert!(
-        error.0.contains("does not match its content address"),
-        "conflict reported: {}",
-        error.0
+    let repaired =
+        build_content_address(&store, test_keys::OP_LOG_TEST_CONTENT).expect("corruption repaired");
+    assert_eq!(repaired, address);
+    assert_eq!(
+        std::fs::read(&path).expect("artifact reads"),
+        test_keys::OP_LOG_TEST_CONTENT
     );
 }
 
