@@ -326,7 +326,7 @@ fn commit_tracked_file(origin: &Path, content: &str) {
 fn syncs_and_checks_out_real_repositories() {
     let origin_root = tempfile::tempdir().expect("tempdir");
     let origin = origin_root.path();
-    common::run_git_command(origin, &[keys::GIT_INIT_ARG.to_string()]);
+    common::run_git_command(origin, &[test_keys::GIT_INIT_ARG.to_string()]);
     commit_tracked_file(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
 
     let clone_root = tempfile::tempdir().expect("tempdir");

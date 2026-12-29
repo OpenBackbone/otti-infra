@@ -83,9 +83,6 @@ struct ServeCommandArguments {
     /// Otti read token (or `OTTI_READ_TOKEN`).
     #[arg(long = otti_infra::constant::SERVE_OTTI_READ_TOKEN_FLAG)]
     otti_read_token: Option<String>,
-    /// Otti write token (or `OTTI_WRITE_TOKEN`).
-    #[arg(long = otti_infra::constant::SERVE_OTTI_WRITE_TOKEN_FLAG)]
-    otti_write_token: Option<String>,
     /// Deploy workflow name dispatched for applies.
     #[arg(long = otti_infra::constant::SERVE_WORKFLOW_FLAG)]
     workflow: Option<String>,
@@ -98,9 +95,6 @@ struct ServeCommandArguments {
     /// Workflow dispatcher token (or `OTTI_INFRA_WORKFLOW_TOKEN`).
     #[arg(long = otti_infra::constant::SERVE_WORKFLOW_TOKEN_FLAG)]
     workflow_token: Option<String>,
-    /// Whether drift sweeps may auto-reconcile.
-    #[arg(long = otti_infra::constant::SERVE_AUTO_RECONCILE_FLAG)]
-    auto_reconcile: bool,
     /// Seconds between background run polls.
     #[arg(long = otti_infra::constant::SERVE_POLL_INTERVAL_FLAG, default_value_t = otti_infra::constant::SERVE_DEFAULT_POLL_INTERVAL_SECONDS)]
     poll_interval_seconds: u64,
@@ -548,12 +542,7 @@ fn run_serve_command(arguments: ServeCommandArguments) -> Result<(), String> {
                 arguments.otti_read_token,
                 otti_infra::constant::OTTI_READ_TOKEN_ENV,
             ),
-            otti_write_token: get_serve_token(
-                arguments.otti_write_token,
-                otti_infra::constant::OTTI_TOKEN_ENV,
-            ),
             workflow: arguments.workflow,
-            auto_reconcile: arguments.auto_reconcile,
             poll_interval_seconds: arguments.poll_interval_seconds,
             drift_watch_interval_seconds: arguments.drift_watch_interval_seconds,
         },

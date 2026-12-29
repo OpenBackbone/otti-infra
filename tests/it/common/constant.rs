@@ -480,3 +480,31 @@ pub const SERVE_TEST_APPLY_DISPATCH_ERROR: &str = "dispatch boom";
 pub const SERVE_TEST_APPLY_WAIT_ATTEMPTS: u32 = 180;
 /// Poll delay while waiting for a background apply outcome in tests.
 pub const SERVE_TEST_APPLY_WAIT_DELAY_MILLIS: u64 = 10;
+/// `down` compose subcommand.
+pub const COMPOSE_DOWN_COMMAND: &str = "down";
+/// Git `init` subcommand.
+pub const GIT_INIT_ARG: &str = "init";
+/// Git `commit` subcommand.
+pub const GIT_COMMIT_ARG: &str = "commit";
+/// Git `-m` message flag.
+pub const GIT_MESSAGE_ARG: &str = "-m";
+/// Git `-c` configuration flag.
+pub const GIT_CONFIG_FLAG: &str = "-c";
+/// Git `--all` flag.
+pub const GIT_ALL_FLAG: &str = "--all";
+/// Git user name configuration key.
+pub const GIT_USER_NAME_KEY: &str = "user.name";
+/// Git user email configuration key.
+pub const GIT_USER_EMAIL_KEY: &str = "user.email";
+/// JSON key of the human id of one graph node document.
+pub const GRAPH_NODE_PUBLIC_ID_KEY: &str = "public_id";
+/// JSON key of the liveness state of one graph node document.
+pub const GRAPH_NODE_STATE_KEY: &str = "state";
+/// JSON key of the run list of one workflow runs document.
+pub const WORKFLOW_RUNS_KEY: &str = "workflow_runs";
+/// JSON key of the conclusion of one workflow run document.
+pub const WORKFLOW_RUN_CONCLUSION_KEY: &str = "conclusion";
+/// JSON key of the revision of one graph document.
+pub const GRAPH_REVISION_KEY: &str = "revision";
+/// JSON key of the nodes of one graph document.
+pub const GRAPH_NODES_KEY: &str = "nodes";

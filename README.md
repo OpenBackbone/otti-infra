@@ -13,13 +13,16 @@ surface as drift.
 
 ## Status
 
-Milestone 1 implements config load/validate + topology/target resolution,
-ported from the Python engine in
-[otti-platform](https://github.com/OpenBackbone/otti-platform) (Apache-2.0).
-Verified against the Python engine on `config.example`, the minimal fixture,
-and a real instance config: identical validate accept/reject (including error
-messages) and identical `--list-targets` JSON. Render emitters,
-apply/teardown, and the HTTP `serve` mode follow in subsequent milestones.
+Implements the declared-infra engine ported from the Python engine in
+[otti-platform](https://github.com/OpenBackbone/otti-platform) (Apache-2.0):
+config load/validate and topology/target resolution, render emitters, bundle
+and SSH transport with apply/teardown, diff, and the HTTP `serve` mode
+(git-synced topology/validate/diff/status APIs, plan-bound apply dispatch
+through the instance's deploy workflow, hash-chained op log, and tiered drift
+detection). Config validation and `--list-targets` are verified against the
+Python engine on `config.example`, the minimal fixture, and a real instance
+config for identical accept/reject behavior (including error messages) and
+target JSON.
 
 ## Build and test
 

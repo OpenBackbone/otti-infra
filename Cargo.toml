@@ -1,6 +1,6 @@
 [package]
 name = "otti-infra"
-version = "0.1.0"
+version = "0.2.2"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"
@@ -17,7 +17,7 @@ all = { level = "warn", priority = -1 }
 
 [dependencies]
 clap = { version = "4", default-features = false, features = ["derive", "std", "help", "usage", "error-context"] }
-jsonschema = "0.26"
+jsonschema = { version = "0.26", default-features = false }
 regex = "1"
 saphyr-parser = "0.5.0"
 serde = { version = "1", features = ["derive"] }
