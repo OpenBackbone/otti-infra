@@ -383,6 +383,34 @@ fn parses_tar_cases_with_tar_crate() {
             "empty-file-member",
             BTreeMap::from([("empty".to_string(), Vec::new())]),
         ),
+        // Cases below document deliberate differences between `tar` and CPython `tarfile`.
+        (
+            "global-path",
+            BTreeMap::from([
+                ("a.txt".to_string(), b"hi\n".to_vec()),
+                ("b.txt".to_string(), b"yo\n".to_vec()),
+            ]),
+        ),
+        (
+            "v7-prefix",
+            BTreeMap::from([("b.txt".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "legacy-dir-slash",
+            BTreeMap::from([("a.txt/".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "solaris-x-path",
+            BTreeMap::from([("a.txt".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "pax-size-invalid",
+            BTreeMap::from([("a.txt".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "mode-bad-octal",
+            BTreeMap::from([("a.txt".to_string(), b"hi\n".to_vec())]),
+        ),
     ];
     for (case_name, expected) in ok_cases {
         let transport = build_tar_case_transport(&host, case_name);
@@ -403,6 +431,7 @@ fn parses_tar_cases_with_tar_crate() {
         "partial-header-first",
         "partial-zero-first",
         "bad-size-field",
+        "pax-malformed",
         "pax-good-then-bad-next",
         "gnu-longname-bad-next",
     ];
@@ -419,35 +448,43 @@ fn parses_tar_cases_with_tar_crate() {
     }
 }
 
-/// Refuses to allocate members whose declared size exceeds the extraction limit.
+/// Stops extracting member payloads once the aggregate extraction budget is spent.
 #[test]
 fn enforces_tar_extraction_limit() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let mut header = [0u8; keys::TAR_BLOCK_SIZE];
-    header[..9].copy_from_slice(b"huge.bin\0");
-    header[keys::TAR_MODE_OFFSET..keys::TAR_MODE_OFFSET + 8].copy_from_slice(b"0000644\0");
-    header[keys::TAR_SIZE_OFFSET..keys::TAR_SIZE_OFFSET + 12].copy_from_slice(b"20000000001\0");
-    header[keys::TAR_TYPE_OFFSET] = keys::TAR_TYPE_REGULAR;
-    header[keys::TAR_CHECKSUM_OFFSET..keys::TAR_CHECKSUM_OFFSET + 8].copy_from_slice(b"        ");
-    let checksum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
-    let checksum_text = format!("{checksum:06o}\0 ");
-    header[keys::TAR_CHECKSUM_OFFSET..keys::TAR_CHECKSUM_OFFSET + 8]
-        .copy_from_slice(checksum_text.as_bytes());
-    let mut archive = header.to_vec();
-    archive.extend(std::iter::repeat_n(0u8, keys::TAR_BLOCK_SIZE * 2));
+    let mut builder = tar::Builder::new(Vec::new());
+    let first_size = keys::TAR_EXTRACTION_LIMIT_BYTES;
+    let mut first_header = tar::Header::new_ustar();
+    first_header.set_path("first.bin").expect("valid path");
+    first_header.set_size(first_size as u64);
+    first_header.set_mode(0o644);
+    first_header.set_cksum();
+    let first_bytes = vec![b'a'; first_size];
+    builder
+        .append(&first_header, first_bytes.as_slice())
+        .expect("append first");
+    drop(first_bytes);
+    let second_bytes = b"over-limit";
+    let mut second_header = tar::Header::new_ustar();
+    second_header.set_path("second.txt").expect("valid path");
+    second_header.set_size(second_bytes.len() as u64);
+    second_header.set_mode(0o644);
+    second_header.set_cksum();
+    builder
+        .append(&second_header, second_bytes.as_slice())
+        .expect("append second");
+    let archive = builder.into_inner().expect("finish archive");
     let (transport, _) = build_fake_transport(
         &host,
         false,
         vec![Ok(crate::common::build_process_output(0, &archive, b""))],
     );
-    let error = transport
+    drop(archive);
+    let files = transport
         .get_current_files("/opt/homelab", &build_traefik_target())
-        .expect_err("truncated oversized archive fails closed")
-        .to_string();
-    assert!(
-        error.starts_with("cannot read remote file archive from host `control-01`: "),
-        "{error}"
-    );
+        .expect("valid archive parses");
+    assert_eq!(files["first.bin"].len(), first_size);
+    assert!(files["second.txt"].is_empty());
 }
 
 /// Reads remote files with the exit-3 missing convention.
