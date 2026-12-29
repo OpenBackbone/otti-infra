@@ -4,10 +4,10 @@
 //! and friends, Apache-2.0): same selections, same errors, same ordering,
 //! including changed-file mapping (`changed_file_targets`).
 
-use crate::bundle::strip_python_whitespace;
 use crate::config::{Config, get_optional_string_field, get_route_documents, get_route_project};
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
+use crate::text::strip_python_whitespace;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};

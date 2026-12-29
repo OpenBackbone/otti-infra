@@ -6,7 +6,7 @@
 //! around it. Bearer tokens gate every route: read scope for
 //! topology/validate/diff/status, write scope for apply.
 
-use crate::apply::{get_strerror_text, get_target_label};
+use crate::apply::get_target_label;
 use crate::config::{Config, load_config};
 use crate::constant as keys;
 use crate::diff::unified_file_diff;
@@ -15,11 +15,13 @@ use crate::drift::{
 };
 use crate::error::{GitSyncError, OpLogError, ServeError};
 use crate::git_sync::GitSync;
+use crate::http::{HttpResponse, UreqHttpRequester};
 use crate::op_log::{OpLog, OpLogEntry, OpLogRecord, build_hex_digest};
-use crate::otti_client::{HttpResponse, UreqHttpRequester};
-use crate::render_emitters::{RenderedOutputs, build_templated_text, render_all};
-use crate::ssh_transport::SystemProcessRunner;
+use crate::process::SystemProcessRunner;
+use crate::render_emitters::{RenderedOutputs, render_all};
 use crate::teardown::DataDisposition;
+use crate::text::build_templated_text;
+use crate::text::get_strerror_text;
 use crate::topology::{Target, TargetSelection, resolve_targets};
 use crate::workflow::{WorkflowDispatcher, WorkflowInputs, WorkflowRun, WorkflowRunStatus};
 use serde_json::{Map, Value};
@@ -100,7 +102,7 @@ pub struct ServeHttpRequest {
 
 impl fmt::Debug for ServeHttpRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let headers = crate::otti_client::get_debug_headers(
+        let headers = crate::http::get_debug_headers(
             self.headers
                 .iter()
                 .map(|(name, value)| (name.as_str(), value.as_str())),

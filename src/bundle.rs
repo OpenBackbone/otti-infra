@@ -2,12 +2,16 @@
 //!
 //! Ported from otti-platform `platform/apply/bundle.py` (Apache-2.0).
 
-use crate::config::{Config, build_python_string_repr};
+use crate::config::Config;
 use crate::constant as keys;
 use crate::error::{BundleError, EnvError};
-use crate::render_emitters::{RenderedOutputs, build_templated_text};
+use crate::render_emitters::RenderedOutputs;
 use crate::render_workloads::{
     ManifestValue, blueprint_service_manifest, get_manifest_map_value, render_workload_env,
+};
+use crate::text::{
+    build_python_string_repr, build_templated_text, is_python_whitespace, strip_python_whitespace,
+    trim_end_python_whitespace, trim_start_python_whitespace,
 };
 use crate::topology::Target;
 use std::collections::BTreeMap;
@@ -773,26 +777,6 @@ pub(crate) fn is_falsy_manifest_value(value: &ManifestValue) -> bool {
         ManifestValue::Seq(items) => items.is_empty(),
         ManifestValue::Map(entries) => entries.is_empty(),
     }
-}
-
-/// Returns whether one character is whitespace under Python `str.isspace`.
-fn is_python_whitespace(character: char) -> bool {
-    character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
-}
-
-/// Strips Python-whitespace characters from both ends of one text.
-pub(crate) fn strip_python_whitespace(value: &str) -> &str {
-    value.trim_matches(is_python_whitespace)
-}
-
-/// Strips Python-whitespace characters from the start of one text.
-fn trim_start_python_whitespace(value: &str) -> &str {
-    value.trim_start_matches(is_python_whitespace)
-}
-
-/// Strips Python-whitespace characters from the end of one text.
-fn trim_end_python_whitespace(value: &str) -> &str {
-    value.trim_end_matches(is_python_whitespace)
 }
 
 /// Splits env text into lines on Python `splitlines` boundaries.

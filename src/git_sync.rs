@@ -4,12 +4,12 @@
 //! process-runner trait, resolves references to commit ids, and checks
 //! references out into scratch directories for config loads.
 
-use crate::apply::get_strerror_text;
-use crate::bundle::strip_python_whitespace;
 use crate::constant as keys;
 use crate::error::GitSyncError;
-use crate::render_emitters::build_templated_text;
-use crate::ssh_transport::{ProcessCommand, ProcessOutput, ProcessRunner};
+use crate::process::{ProcessCommand, ProcessOutput, ProcessRunner};
+use crate::text::build_templated_text;
+use crate::text::get_strerror_text;
+use crate::text::strip_python_whitespace;
 use std::path::{Path, PathBuf};
 
 /// One synchronized checkout of the instance repository.

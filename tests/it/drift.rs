@@ -7,7 +7,7 @@ use otti_infra::drift::{
     DriftReport, DriftWatch, build_drift_report, check_graph_watch, fetch_graph_nodes,
 };
 use otti_infra::error::DriftError;
-use otti_infra::otti_client::{HttpRequest, HttpResponse};
+use otti_infra::http::{HttpRequest, HttpResponse};
 use serde_json::json;
 use std::collections::BTreeSet;
 

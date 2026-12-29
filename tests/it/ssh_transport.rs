@@ -2,9 +2,9 @@
 
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::{BUNDLE_FILE_MODE, TARGET_KIND_INGRESS, TARGET_KIND_WORKLOAD};
+use otti_infra::process::{ProcessCommand, ProcessOutput, ProcessRunner, SystemProcessRunner};
 use otti_infra::ssh_transport::{
-    ProcessCommand, ProcessOutput, ProcessRunner, RemoteTransport, SshTransport,
-    SystemProcessRunner, build_remote_preamble, build_ssh_command, get_env_redact_values,
+    RemoteTransport, SshTransport, build_remote_preamble, build_ssh_command, get_env_redact_values,
     get_target_directory, parse_manifest, quote_shell_value, resolve_ssh_endpoint,
 };
 use otti_infra::topology::Target;

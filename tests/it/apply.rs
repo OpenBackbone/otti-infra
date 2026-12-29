@@ -11,8 +11,9 @@ use otti_infra::apply::{
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::BUNDLE_FILE_MODE;
 use otti_infra::error::TransportError;
+use otti_infra::process::{ProcessCommand, ProcessOutput, ProcessRunner};
 use otti_infra::render_workloads::ManifestValue;
-use otti_infra::ssh_transport::{ProcessCommand, ProcessOutput, ProcessRunner, RemoteTransport};
+use otti_infra::ssh_transport::RemoteTransport;
 use otti_infra::topology::Target;
 use std::collections::BTreeMap;
 use std::path::Path;

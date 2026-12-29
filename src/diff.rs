@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::constant as keys;
-use crate::render_emitters::build_templated_text;
+use crate::text::build_templated_text;
 
 /// Decodes file bytes for diffing, keeping each line's ending.
 pub fn decode_text_lines(data: &[u8]) -> Vec<String> {

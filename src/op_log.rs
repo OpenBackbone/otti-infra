@@ -4,10 +4,10 @@
 //! each entry hashing the previous entry, plus content addressed by its
 //! SHA-256. Hashes only — secrets never enter either store.
 
-use crate::apply::get_strerror_text;
 use crate::constant as keys;
 use crate::error::OpLogError;
-use crate::render_emitters::build_templated_text;
+use crate::text::build_templated_text;
+use crate::text::get_strerror_text;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::fs::OpenOptions;

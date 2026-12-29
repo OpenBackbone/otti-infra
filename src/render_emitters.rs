@@ -6,6 +6,7 @@
 use crate::config::{Config, get_optional_string_field, local_probe_target};
 use crate::constant as keys;
 use crate::error::{ConfigError, OutputError, RenderError, fail};
+use crate::text::build_templated_text;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -700,34 +701,6 @@ pub(crate) fn build_route_label_key(alias: &str, part: &str) -> String {
         keys::ROUTE_LABEL_ALIAS_FORMAT,
         &[("{alias}", alias), ("{part}", part)],
     )
-}
-
-/// Applies named replacements to a Python-style format template.
-///
-/// Replacement scans the template once, left to right: inserted values are
-/// never rescanned, so a value containing placeholder text stays literal.
-pub(crate) fn build_templated_text(template: &str, replacements: &[(&str, &str)]) -> String {
-    let mut text = String::with_capacity(template.len());
-    let mut position = 0;
-    while position < template.len() {
-        let rest = &template[position..];
-        let matched = replacements
-            .iter()
-            .filter(|(placeholder, _)| !placeholder.is_empty() && rest.starts_with(placeholder))
-            .max_by_key(|(placeholder, _)| placeholder.len());
-        match matched {
-            Some((placeholder, value)) => {
-                text.push_str(value);
-                position += placeholder.len();
-            }
-            None => {
-                let character = rest.chars().next().expect("non-empty rest");
-                text.push(character);
-                position += character.len_utf8();
-            }
-        }
-    }
-    text
 }
 
 /// Builds one inventory device transport, including ping and tcp fields.

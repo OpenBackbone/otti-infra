@@ -13,11 +13,11 @@ use crate::apply::{
 use crate::config::{Config, get_project_name_pattern};
 use crate::constant as keys;
 use crate::error::ApplyError;
-use crate::render_emitters::build_templated_text;
+use crate::process::SystemProcessRunner;
 use crate::ssh_transport::{
-    RemoteTransport, SystemProcessRunner, build_remote_preamble, get_target_directory,
-    quote_shell_value,
+    RemoteTransport, build_remote_preamble, get_target_directory, quote_shell_value,
 };
+use crate::text::build_templated_text;
 use crate::topology::{Target, TargetSelection, resolve_removal_targets};
 use std::collections::HashMap;
 use std::path::PathBuf;

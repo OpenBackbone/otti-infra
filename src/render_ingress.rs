@@ -7,10 +7,11 @@ use crate::config::{Config, get_route_documents};
 use crate::constant as keys;
 use crate::error::{ConfigError, OutputError, RenderError, fail};
 use crate::render_emitters::{
-    RenderedOutputs, address_value, build_route_by_name, build_templated_text,
-    format_json_document, get_field_value, get_role_host, get_role_host_id, get_string_field,
-    route_target_url, route_upstream, yaml_document_text,
+    RenderedOutputs, address_value, build_route_by_name, format_json_document, get_field_value,
+    get_role_host, get_role_host_id, get_string_field, route_target_url, route_upstream,
+    yaml_document_text,
 };
+use crate::text::build_templated_text;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 

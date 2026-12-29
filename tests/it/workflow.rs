@@ -3,7 +3,7 @@
 use crate::common::constant as test_keys;
 use otti_infra::constant as keys;
 use otti_infra::error::WorkflowError;
-use otti_infra::otti_client::{HttpRequest, HttpResponse};
+use otti_infra::http::{HttpRequest, HttpResponse};
 use otti_infra::teardown::DataDisposition;
 use otti_infra::topology::TargetSelection;
 use otti_infra::workflow::{

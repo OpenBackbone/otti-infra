@@ -5,7 +5,7 @@ use crate::common::constant as test_keys;
 use otti_infra::constant as keys;
 use otti_infra::error::GitSyncError;
 use otti_infra::git_sync::GitSync;
-use otti_infra::ssh_transport::{ProcessOutput, SystemProcessRunner};
+use otti_infra::process::{ProcessOutput, SystemProcessRunner};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
