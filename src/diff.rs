@@ -84,27 +84,18 @@ fn replace_diff_placeholders(
     loop {
         let first_at = rest.find(first_name);
         let second_at = rest.find(second_name);
-        match (first_at, second_at) {
+        let (at, name, value) = match (first_at, second_at) {
             (None, None) => {
                 replaced.push_str(rest);
                 break;
             }
-            (Some(at), None) => {
-                replaced.push_str(&rest[..at]);
-                replaced.push_str(first_value);
-                rest = &rest[at + first_name.len()..];
-            }
-            (Some(at), Some(other)) if at <= other => {
-                replaced.push_str(&rest[..at]);
-                replaced.push_str(first_value);
-                rest = &rest[at + first_name.len()..];
-            }
-            (_, Some(at)) => {
-                replaced.push_str(&rest[..at]);
-                replaced.push_str(second_value);
-                rest = &rest[at + second_name.len()..];
-            }
-        }
+            (Some(at), None) => (at, first_name, first_value),
+            (Some(at), Some(other)) if at <= other => (at, first_name, first_value),
+            (_, Some(at)) => (at, second_name, second_value),
+        };
+        replaced.push_str(&rest[..at]);
+        replaced.push_str(value);
+        rest = &rest[at + name.len()..];
     }
     replaced
 }
