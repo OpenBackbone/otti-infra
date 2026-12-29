@@ -4,10 +4,8 @@
 
 use crate::constant as keys;
 use crate::error::OttiError;
-use crate::http::{
-    HttpRequest, HttpRequester, UreqHttpRequester, is_http_error_status, quote_path_segment,
-    redact_token,
-};
+pub use crate::http::{HttpRequest, HttpRequester, HttpResponse, UreqHttpRequester};
+use crate::http::{is_http_error_status, quote_path_segment, redact_token};
 use crate::text::{build_python_string_repr, build_templated_text, strip_python_whitespace};
 use serde::Serialize;
 use serde_json::{Map, Value};

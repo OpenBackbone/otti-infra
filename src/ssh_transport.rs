@@ -5,7 +5,7 @@
 use crate::bundle::{Bundle, parse_env, split_env_lines, unquote_env_value};
 use crate::constant as keys;
 use crate::error::TransportError;
-use crate::process::{ProcessCommand, ProcessOutput, ProcessRunner, SystemProcessRunner};
+pub use crate::process::{ProcessCommand, ProcessOutput, ProcessRunner, SystemProcessRunner};
 use crate::text::build_templated_text;
 use crate::text::strip_python_whitespace;
 use crate::topology::Target;
