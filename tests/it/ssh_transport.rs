@@ -408,6 +408,10 @@ fn parses_tar_cases_like_cpython() {
             "pax-sparse-map",
             BTreeMap::from([("sparse.bin".to_string(), sparse_text)]),
         ),
+        (
+            "pax-sparse-huge",
+            BTreeMap::from([("sparse.bin".to_string(), Vec::new())]),
+        ),
         ("newline-name", BTreeMap::new()),
         (
             "empty-file-member",
@@ -622,6 +626,51 @@ fn runs_scripts() {
     assert_eq!(decoded.stdout, "\u{fffd}");
 }
 
+/// Redacts every credential occurrence in failure text, not only the first.
+#[test]
+fn redacts_every_credential_in_error_text() {
+    let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
+    let (transport, _state) = build_fake_transport(
+        &host,
+        false,
+        vec![Ok(build_output(
+            1,
+            b"",
+            b"Authorization: Bearer aaa111 Authorization: Bearer bbb222 TOKEN=ccc333 PASSWORD=ddd444 end\n",
+        ))],
+    );
+    assert_eq!(
+        transport
+            .run_script("true", None, true, &[])
+            .expect_err("checked fails")
+            .to_string(),
+        "remote command failed on host `control-01` (exit 1): Authorization: Bearer [REDACTED] Authorization: Bearer [REDACTED] TOKEN=[REDACTED] PASSWORD=[REDACTED] end"
+    );
+}
+
+/// Keeps placeholder text in inserted paths literal while filling the template.
+#[test]
+fn keeps_placeholder_text_in_paths_literal() {
+    let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
+    let (transport, state) =
+        build_fake_transport(&host, false, vec![Ok(build_output(0, b"", b""))]);
+    transport
+        .write_remote_file("/tmp/{mode}/file.txt", b"data\n", "0600", &[])
+        .expect("writes");
+    let commands = state.borrow();
+    let command = &commands.commands[0];
+    let script = &command.argv[command.argv.len() - 1];
+    assert!(
+        script.contains("path='/tmp/{mode}/file.txt'"),
+        "path stays literal: {script}"
+    );
+    assert!(
+        script.contains("parent='/tmp/{mode}'"),
+        "parent stays literal: {script}"
+    );
+    assert!(script.contains("chmod 0600 --"), "mode fills: {script}");
+}
+
 /// Collects env redact values like the Python engine.
 #[test]
 fn collects_env_redact_values() {
@@ -718,6 +767,23 @@ fn runs_system_processes() {
         .canonicalize()
         .expect("tempdir canonicalizes");
     assert_eq!(reported, canonical.display().to_string());
+}
+
+/// Times out even when a descendant keeps an output pipe open after the child exits.
+#[cfg(unix)]
+#[test]
+fn times_out_when_descendant_holds_output_pipe() {
+    let runner = SystemProcessRunner;
+    let outcome = runner.run_command(&ProcessCommand {
+        argv: vec!["sh".to_string(), "-c".to_string(), "sleep 3 &".to_string()],
+        stdin_bytes: None,
+        working_directory: None,
+        timeout_seconds: Some(1),
+    });
+    assert_eq!(
+        outcome.expect_err("descendant pipe times out").to_string(),
+        "process `sh` timed out after 1 seconds"
+    );
 }
 
 /// Reports signal termination as a negative return code.

@@ -707,10 +707,29 @@ pub(crate) fn build_route_label_key(alias: &str, part: &str) -> String {
 }
 
 /// Applies named replacements to a Python-style format template.
+///
+/// Replacement scans the template once, left to right: inserted values are
+/// never rescanned, so a value containing placeholder text stays literal.
 pub(crate) fn build_templated_text(template: &str, replacements: &[(&str, &str)]) -> String {
-    let mut text = template.to_string();
-    for (placeholder, value) in replacements {
-        text = text.replace(placeholder, value);
+    let mut text = String::with_capacity(template.len());
+    let mut position = 0;
+    while position < template.len() {
+        let rest = &template[position..];
+        let matched = replacements
+            .iter()
+            .filter(|(placeholder, _)| !placeholder.is_empty() && rest.starts_with(placeholder))
+            .max_by_key(|(placeholder, _)| placeholder.len());
+        match matched {
+            Some((placeholder, value)) => {
+                text.push_str(value);
+                position += placeholder.len();
+            }
+            None => {
+                let character = rest.chars().next().expect("non-empty rest");
+                text.push(character);
+                position += character.len_utf8();
+            }
+        }
     }
     text
 }

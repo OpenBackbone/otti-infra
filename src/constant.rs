@@ -1469,6 +1469,34 @@ pub const TAR_TYPE_GNU_LONGNAME: u8 = b'L';
 pub const TAR_TYPE_GNU_LONGLINK: u8 = b'K';
 /// Tar type flag of a PAX global extended header.
 pub const TAR_TYPE_PAX_GLOBAL: u8 = b'g';
+/// Placeholder of the forced-sudo flag in the remote preamble template.
+pub const FORCE_PLACEHOLDER: &str = "{force}";
+/// Placeholder of the remote preamble in remote script templates.
+pub const PREAMBLE_PLACEHOLDER: &str = "{preamble}";
+/// Placeholder of the quoted target directory in remote script templates.
+pub const DIRECTORY_PLACEHOLDER: &str = "{directory}";
+/// Placeholder of the quoted remote file path in remote script templates.
+pub const PATH_PLACEHOLDER: &str = "{path}";
+/// Placeholder of the quoted parent directory in the write-file script template.
+pub const PARENT_PLACEHOLDER: &str = "{parent}";
+/// Placeholder of the file mode in the write-file script template.
+pub const MODE_PLACEHOLDER: &str = "{mode}";
+/// Placeholder of the action in transport error messages.
+pub const ACTION_PLACEHOLDER: &str = "{action}";
+/// Placeholder of the host id in templated messages.
+pub const HOST_PLACEHOLDER: &str = "{host}";
+/// Placeholder of the exit code in transport error messages.
+pub const CODE_PLACEHOLDER: &str = "{code}";
+/// Placeholder of the error detail suffix in transport error messages.
+pub const SUFFIX_PLACEHOLDER: &str = "{suffix}";
+/// Placeholder of the address key in host endpoint messages.
+pub const ADDRESS_PLACEHOLDER: &str = "{address}";
+/// Placeholder of the program name in process messages.
+pub const PROGRAM_PLACEHOLDER: &str = "{program}";
+/// Placeholder of the timeout seconds in process messages.
+pub const SECONDS_PLACEHOLDER: &str = "{seconds}";
+/// Placeholder of a wrapped error in templated messages.
+pub const ERROR_PLACEHOLDER: &str = "{error}";
 /// POSIX shell preamble template defining PRIV, DOCKER and invoker ids.
 pub const REMOTE_PREAMBLE_TEMPLATE: &str = "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"{force}\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\n";
 /// Remote script template atomically staging a bundle.

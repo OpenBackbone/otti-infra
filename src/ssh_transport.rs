@@ -220,10 +220,10 @@ impl SshTransport {
         build_templated_text(
             keys::TRANSPORT_ERROR_MESSAGE,
             &[
-                ("{action}", action),
-                ("{host}", &self.host_id),
-                ("{code}", &returncode.to_string()),
-                ("{suffix}", &suffix),
+                (keys::ACTION_PLACEHOLDER, action),
+                (keys::HOST_PLACEHOLDER, &self.host_id),
+                (keys::CODE_PLACEHOLDER, &returncode.to_string()),
+                (keys::SUFFIX_PLACEHOLDER, &suffix),
             ],
         )
     }
@@ -283,8 +283,8 @@ impl RemoteTransport for SshTransport {
         let script = build_templated_text(
             keys::STAGE_BUNDLE_SCRIPT_TEMPLATE,
             &[
-                ("{preamble}", &self.preamble),
-                ("{directory}", &quote_shell_value(&directory)),
+                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
+                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
             ],
         );
         let tar_bytes = bundle.build_tar_bytes();
@@ -309,8 +309,8 @@ impl RemoteTransport for SshTransport {
         let script = build_templated_text(
             keys::READ_CURRENT_FILES_SCRIPT_TEMPLATE,
             &[
-                ("{preamble}", &self.preamble),
-                ("{directory}", &quote_shell_value(&directory)),
+                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
+                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
             ],
         );
         let output = self.run_process(&script, None)?;
@@ -328,7 +328,10 @@ impl RemoteTransport for SshTransport {
         parse_remote_tar(&output.stdout).map_err(|error| {
             TransportError::new(build_templated_text(
                 keys::REMOTE_ARCHIVE_ERROR_MESSAGE,
-                &[("{host}", &self.host_id), ("{error}", &error)],
+                &[
+                    (keys::HOST_PLACEHOLDER, &self.host_id),
+                    (keys::ERROR_PLACEHOLDER, &error),
+                ],
             ))
         })
     }
@@ -337,8 +340,8 @@ impl RemoteTransport for SshTransport {
         let script = build_templated_text(
             keys::READ_REMOTE_FILE_SCRIPT_TEMPLATE,
             &[
-                ("{preamble}", &self.preamble),
-                ("{path}", &quote_shell_value(path)),
+                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
+                (keys::PATH_PLACEHOLDER, &quote_shell_value(path)),
             ],
         );
         let output = self.run_process(&script, None)?;
@@ -357,7 +360,10 @@ impl RemoteTransport for SshTransport {
             Ok(text) => Ok(Some(text.to_string())),
             Err(_) => Err(TransportError::new(build_templated_text(
                 keys::REMOTE_FILE_NOT_UTF8_MESSAGE,
-                &[("{path}", path), ("{host}", &self.host_id)],
+                &[
+                    (keys::PATH_PLACEHOLDER, path),
+                    (keys::HOST_PLACEHOLDER, &self.host_id),
+                ],
             ))),
         }
     }
@@ -381,10 +387,10 @@ impl RemoteTransport for SshTransport {
         let script = build_templated_text(
             keys::WRITE_REMOTE_FILE_SCRIPT_TEMPLATE,
             &[
-                ("{preamble}", &self.preamble),
-                ("{path}", &quote_shell_value(path)),
-                ("{parent}", &quote_shell_value(&parent)),
-                ("{mode}", &mode_value),
+                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
+                (keys::PATH_PLACEHOLDER, &quote_shell_value(path)),
+                (keys::PARENT_PLACEHOLDER, &quote_shell_value(&parent)),
+                (keys::MODE_PLACEHOLDER, &mode_value),
             ],
         );
         let output = self.run_process(&script, Some(content))?;
@@ -410,7 +416,7 @@ pub fn resolve_ssh_endpoint(host: &Value) -> Result<(String, String), TransportE
     let Some(source) = source else {
         return Err(TransportError::new(build_templated_text(
             keys::HOST_NO_DEPLOY_CONFIG_MESSAGE,
-            &[("{host}", &host_id)],
+            &[(keys::HOST_PLACEHOLDER, &host_id)],
         )));
     };
     let address_key = source.get(keys::ADDRESS_KEY);
@@ -425,8 +431,11 @@ pub fn resolve_ssh_endpoint(host: &Value) -> Result<(String, String), TransportE
             return Err(TransportError::new(build_templated_text(
                 keys::HOST_NO_ADDRESS_MESSAGE,
                 &[
-                    ("{host}", &host_id),
-                    ("{address}", &convert_json_scalar_text(address_key)),
+                    (keys::HOST_PLACEHOLDER, &host_id),
+                    (
+                        keys::ADDRESS_PLACEHOLDER,
+                        &convert_json_scalar_text(address_key),
+                    ),
                 ],
             )));
         }
@@ -437,7 +446,7 @@ pub fn resolve_ssh_endpoint(host: &Value) -> Result<(String, String), TransportE
         _ => {
             return Err(TransportError::new(build_templated_text(
                 keys::HOST_NO_USER_MESSAGE,
-                &[("{host}", &host_id)],
+                &[(keys::HOST_PLACEHOLDER, &host_id)],
             )));
         }
     };
@@ -500,7 +509,10 @@ pub fn build_remote_preamble(force_sudo: bool) -> String {
         true => "1",
         false => "0",
     };
-    build_templated_text(keys::REMOTE_PREAMBLE_TEMPLATE, &[("{force}", force)])
+    build_templated_text(
+        keys::REMOTE_PREAMBLE_TEMPLATE,
+        &[(keys::FORCE_PLACEHOLDER, force)],
+    )
 }
 
 /// Returns a shell-quoted form of one value, like Python `shlex.quote`.
@@ -577,7 +589,7 @@ pub fn parse_manifest(content: &[u8]) -> Result<Vec<String>, TransportError> {
         Err(error) => {
             return Err(TransportError::new(build_templated_text(
                 keys::MANIFEST_NOT_UTF8_MESSAGE,
-                &[("{error}", &error.to_string())],
+                &[(keys::ERROR_PLACEHOLDER, &error.to_string())],
             )));
         }
     };
@@ -599,8 +611,29 @@ fn run_system_command(command: &ProcessCommand) -> Result<ProcessOutput, Transpo
         .map(String::as_str)
         .unwrap_or_default()
         .to_string();
+    let mut child = spawn_system_process(command, &program_text)?;
+    let mut threads = start_process_io_threads(command, &mut child);
+    let deadline = command
+        .timeout_seconds
+        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
+    let status =
+        wait_for_process_status(&mut child, deadline, &program_text, command.timeout_seconds)?;
+    collect_process_output(
+        status,
+        &mut threads,
+        deadline,
+        &program_text,
+        command.timeout_seconds,
+    )
+}
+
+/// Spawns the child process for one runner command.
+fn spawn_system_process(
+    command: &ProcessCommand,
+    program_text: &str,
+) -> Result<std::process::Child, TransportError> {
     let Some((program, arguments)) = command.argv.split_first() else {
-        return Err(build_spawn_error(&program_text, "empty argv"));
+        return Err(build_spawn_error(program_text, "empty argv"));
     };
     let mut process = Command::new(program);
     process.args(arguments);
@@ -617,10 +650,27 @@ fn run_system_command(command: &ProcessCommand) -> Result<ProcessOutput, Transpo
     if let Some(working_directory) = &command.working_directory {
         process.current_dir(working_directory);
     }
-    let mut child = match process.spawn() {
-        Ok(child) => child,
-        Err(error) => return Err(build_spawn_error(&program_text, &error.to_string())),
-    };
+    match process.spawn() {
+        Ok(child) => Ok(child),
+        Err(error) => Err(build_spawn_error(program_text, &error.to_string())),
+    }
+}
+
+/// Handle set for the three IO threads of one running child.
+struct ProcessIoThreads {
+    /// Thread writing the child stdin.
+    stdin_handle: Option<std::thread::JoinHandle<()>>,
+    /// Thread reading the child stdout.
+    stdout_handle: Option<std::thread::JoinHandle<Vec<u8>>>,
+    /// Thread reading the child stderr.
+    stderr_handle: Option<std::thread::JoinHandle<Vec<u8>>>,
+}
+
+/// Starts the stdin writer and stdout/stderr reader threads for one child.
+fn start_process_io_threads(
+    command: &ProcessCommand,
+    child: &mut std::process::Child,
+) -> ProcessIoThreads {
     let stdin_handle = match (&command.stdin_bytes, child.stdin.take()) {
         (Some(bytes), Some(mut stdin)) => {
             let owned = bytes.clone();
@@ -644,39 +694,122 @@ fn run_system_command(command: &ProcessCommand) -> Result<ProcessOutput, Transpo
             buffer
         })
     });
-    let deadline = command
-        .timeout_seconds
-        .map(|seconds| Instant::now() + Duration::from_secs(seconds));
-    let status = loop {
+    ProcessIoThreads {
+        stdin_handle,
+        stdout_handle,
+        stderr_handle,
+    }
+}
+
+/// Builds the timeout failure for one process.
+fn build_timeout_error(program_text: &str, timeout_seconds: Option<u64>) -> TransportError {
+    TransportError::new(build_templated_text(
+        keys::PROCESS_TIMEOUT_MESSAGE,
+        &[
+            (keys::PROGRAM_PLACEHOLDER, program_text),
+            (
+                keys::SECONDS_PLACEHOLDER,
+                &timeout_seconds.unwrap_or_default().to_string(),
+            ),
+        ],
+    ))
+}
+
+/// Waits for one child to exit, killing it at the deadline.
+fn wait_for_process_status(
+    child: &mut std::process::Child,
+    deadline: Option<Instant>,
+    program_text: &str,
+    timeout_seconds: Option<u64>,
+) -> Result<ExitStatus, TransportError> {
+    loop {
         match child.try_wait() {
-            Ok(Some(status)) => break status,
+            Ok(Some(status)) => return Ok(status),
             Ok(None) => {
                 if deadline.is_some_and(|limit| Instant::now() >= limit) {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(TransportError::new(build_templated_text(
-                        keys::PROCESS_TIMEOUT_MESSAGE,
-                        &[
-                            ("{program}", &program_text),
-                            (
-                                "{seconds}",
-                                &command.timeout_seconds.unwrap_or_default().to_string(),
-                            ),
-                        ],
-                    )));
+                    return Err(build_timeout_error(program_text, timeout_seconds));
                 }
                 std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
             }
-            Err(error) => return Err(build_spawn_error(&program_text, &error.to_string())),
+            Err(error) => return Err(build_spawn_error(program_text, &error.to_string())),
         }
-    };
-    if let Some(handle) = stdin_handle {
+    }
+}
+
+/// Returns whether one thread finished before the deadline.
+fn wait_for_thread<T>(handle: &std::thread::JoinHandle<T>, deadline: Option<Instant>) -> bool {
+    match deadline {
+        None => true,
+        Some(limit) => loop {
+            if handle.is_finished() {
+                return true;
+            }
+            if Instant::now() >= limit {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
+        },
+    }
+}
+
+/// Fails with the timeout error when one thread outlives the deadline.
+fn ensure_thread_finished<T>(
+    handle: &Option<std::thread::JoinHandle<T>>,
+    deadline: Option<Instant>,
+    program_text: &str,
+    timeout_seconds: Option<u64>,
+) -> Result<(), TransportError> {
+    match handle {
+        Some(handle) if !wait_for_thread(handle, deadline) => {
+            Err(build_timeout_error(program_text, timeout_seconds))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Collects one finished child's output, honouring the deadline throughout.
+///
+/// A descendant that inherited an output pipe can outlive the child and
+/// keep a reader thread blocked past EOF; the join therefore stops at the
+/// deadline instead of waiting forever, matching subprocess timeouts.
+fn collect_process_output(
+    status: ExitStatus,
+    threads: &mut ProcessIoThreads,
+    deadline: Option<Instant>,
+    program_text: &str,
+    timeout_seconds: Option<u64>,
+) -> Result<ProcessOutput, TransportError> {
+    ensure_thread_finished(
+        &threads.stdin_handle,
+        deadline,
+        program_text,
+        timeout_seconds,
+    )?;
+    if let Some(handle) = threads.stdin_handle.take() {
         let _ = handle.join();
     }
-    let stdout = stdout_handle
+    ensure_thread_finished(
+        &threads.stdout_handle,
+        deadline,
+        program_text,
+        timeout_seconds,
+    )?;
+    ensure_thread_finished(
+        &threads.stderr_handle,
+        deadline,
+        program_text,
+        timeout_seconds,
+    )?;
+    let stdout = threads
+        .stdout_handle
+        .take()
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
-    let stderr = stderr_handle
+    let stderr = threads
+        .stderr_handle
+        .take()
         .and_then(|handle| handle.join().ok())
         .unwrap_or_default();
     Ok(ProcessOutput {
@@ -690,7 +823,10 @@ fn run_system_command(command: &ProcessCommand) -> Result<ProcessOutput, Transpo
 fn build_spawn_error(program: &str, error: &str) -> TransportError {
     TransportError::new(build_templated_text(
         keys::PROCESS_SPAWN_ERROR_MESSAGE,
-        &[("{program}", program), ("{error}", error)],
+        &[
+            (keys::PROGRAM_PLACEHOLDER, program),
+            (keys::ERROR_PLACEHOLDER, error),
+        ],
     ))
 }
 
@@ -794,7 +930,7 @@ fn validate_remote_file_mode(mode: &str) -> Result<String, TransportError> {
         true => Ok(mode.to_string()),
         false => Err(TransportError::new(build_templated_text(
             keys::INVALID_REMOTE_FILE_MODE_MESSAGE,
-            &[("{mode}", mode)],
+            &[(keys::MODE_PLACEHOLDER, mode)],
         ))),
     }
 }
@@ -825,7 +961,7 @@ fn validate_managed_path(relative_path: &str) -> Result<String, TransportError> 
     {
         return Err(TransportError::new(build_templated_text(
             keys::MANAGED_MANIFEST_UNSAFE_MESSAGE,
-            &[("{path}", relative_path)],
+            &[(keys::PATH_PLACEHOLDER, relative_path)],
         )));
     }
     Ok(relative_path.to_string())
@@ -848,12 +984,12 @@ fn sanitize_error_detail(text: &str, redact_values: &HashSet<String>) -> String 
         detail = detail.replace(value.as_str(), keys::REDACTED_TEXT);
     }
     detail = get_authorization_bearer_cache()
-        .replace(&detail, |captures: &regex::Captures| {
+        .replace_all(&detail, |captures: &regex::Captures| {
             format!("{}{}", &captures[1], keys::REDACTED_TEXT)
         })
         .into_owned();
     detail = get_secret_assignment_cache()
-        .replace(&detail, |captures: &regex::Captures| {
+        .replace_all(&detail, |captures: &regex::Captures| {
             format!("{}{}", &captures[1], keys::REDACTED_TEXT)
         })
         .into_owned();
@@ -972,7 +1108,7 @@ enum TarHeaderError {
 
 impl TarHeaderError {
     /// Returns the CPython message text of this header error.
-    fn message(&self) -> String {
+    fn get_message(&self) -> String {
         match self {
             TarHeaderError::Empty => keys::TAR_EMPTY_HEADER_MESSAGE.to_string(),
             TarHeaderError::EndOfFile => keys::TAR_END_OF_FILE_MESSAGE.to_string(),
@@ -984,7 +1120,7 @@ impl TarHeaderError {
     }
 
     /// Builds an invalid-header error with the standard message.
-    fn invalid() -> Self {
+    fn build_invalid_header_error() -> Self {
         TarHeaderError::Invalid(keys::TAR_INVALID_HEADER_MESSAGE.to_string())
     }
 }
@@ -1032,7 +1168,7 @@ impl<'a> TarReader<'a> {
             Err(TarHeaderError::EndOfFile) => Ok(None),
             Err(TarHeaderError::Subsequent(message)) => Err(message),
             Err(error) => match self.offset == 0 {
-                true => Err(error.message()),
+                true => Err(error.get_message()),
                 false => Ok(None),
             },
         }
@@ -1069,19 +1205,15 @@ impl<'a> TarReader<'a> {
 
     /// Dispatches on the member type like CPython `_proc_member`.
     fn process_member(&mut self, member: TarMember) -> Result<TarMember, TarHeaderError> {
-        if member.type_flag == keys::TAR_TYPE_GNU_LONGNAME
-            || member.type_flag == keys::TAR_TYPE_GNU_LONGLINK
-        {
-            self.process_gnu_long(member)
-        } else if member.type_flag == keys::TAR_TYPE_GNU_SPARSE {
-            self.process_sparse(member)
-        } else if member.type_flag == keys::TAR_TYPE_PAX
-            || member.type_flag == keys::TAR_TYPE_PAX_GLOBAL
-            || member.type_flag == keys::TAR_TYPE_PAX_SOLARIS
-        {
-            self.process_pax(member)
-        } else {
-            self.process_builtin(member)
+        match member.type_flag {
+            keys::TAR_TYPE_GNU_LONGNAME | keys::TAR_TYPE_GNU_LONGLINK => {
+                self.process_gnu_long(member)
+            }
+            keys::TAR_TYPE_GNU_SPARSE => self.process_sparse(member),
+            keys::TAR_TYPE_PAX | keys::TAR_TYPE_PAX_GLOBAL | keys::TAR_TYPE_PAX_SOLARIS => {
+                self.process_pax(member)
+            }
+            _ => self.process_builtin(member),
         }
     }
 
@@ -1109,7 +1241,7 @@ impl<'a> TarReader<'a> {
         let buffer = self.read_padded_blocks(member.size);
         let mut next = self
             .read_member()
-            .map_err(|error| TarHeaderError::Subsequent(error.message()))?;
+            .map_err(|error| TarHeaderError::Subsequent(error.get_message()))?;
         if member.type_flag == keys::TAR_TYPE_GNU_LONGNAME {
             next.name = decode_tar_cstring(buffer);
         }
@@ -1128,7 +1260,7 @@ impl<'a> TarReader<'a> {
             let block = &self.data[self.position..self.position + taken];
             self.position += taken;
             if block.len() < keys::TAR_BLOCK_SIZE {
-                return Err(TarHeaderError::invalid());
+                return Err(TarHeaderError::build_invalid_header_error());
             }
             let mut field_position = 0;
             for _ in 0..keys::TAR_SPARSE_EXTENSION_STRUCT_COUNT {
@@ -1167,7 +1299,7 @@ impl<'a> TarReader<'a> {
         }
         let mut next = self
             .read_member()
-            .map_err(|error| TarHeaderError::Subsequent(error.message()))?;
+            .map_err(|error| TarHeaderError::Subsequent(error.get_message()))?;
         process_pax_sparse_headers(&mut next, &headers, &records, self)?;
         if !is_global {
             apply_pax_headers(&mut next, &headers)?;
@@ -1193,12 +1325,12 @@ impl<'a> TarReader<'a> {
                 buffer.extend_from_slice(&self.data[self.position..self.position + taken]);
                 self.position += taken;
                 if taken == 0 && needed.is_none() {
-                    return Err(TarHeaderError::invalid());
+                    return Err(TarHeaderError::build_invalid_header_error());
                 }
             }
             let Some(newline_index) = buffer.iter().position(|byte| *byte == b'\n') else {
                 if self.position >= self.data.len() {
-                    return Err(TarHeaderError::invalid());
+                    return Err(TarHeaderError::build_invalid_header_error());
                 }
                 let taken = keys::TAR_BLOCK_SIZE.min(self.data.len() - self.position);
                 buffer.extend_from_slice(&self.data[self.position..self.position + taken]);
@@ -1207,7 +1339,8 @@ impl<'a> TarReader<'a> {
             };
             let line: Vec<u8> = buffer.drain(..=newline_index).collect();
             let text = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
-            let number = parse_python_integer(&text).ok_or_else(TarHeaderError::invalid)?;
+            let number = parse_python_integer(&text)
+                .ok_or_else(TarHeaderError::build_invalid_header_error)?;
             match needed {
                 None => needed = Some(number),
                 Some(count) => {
@@ -1327,7 +1460,10 @@ fn process_pax_sparse_headers(
     if let Some(map) = find_pax_header(headers, keys::TAR_PAX_SPARSE_MAP_KEYWORD.as_bytes()) {
         let mut numbers = Vec::new();
         for part in map.split(',') {
-            numbers.push(parse_python_integer(part).ok_or_else(TarHeaderError::invalid)?);
+            numbers.push(
+                parse_python_integer(part)
+                    .ok_or_else(TarHeaderError::build_invalid_header_error)?,
+            );
         }
         next.sparse_segments = Some(
             numbers
@@ -1341,10 +1477,15 @@ fn process_pax_sparse_headers(
         let mut numbytes_values = Vec::new();
         for (keyword, value) in records {
             if keyword == keys::TAR_PAX_SPARSE_OFFSET_KEYWORD {
-                offsets.push(parse_python_integer(value).ok_or_else(TarHeaderError::invalid)?);
+                offsets.push(
+                    parse_python_integer(value)
+                        .ok_or_else(TarHeaderError::build_invalid_header_error)?,
+                );
             } else if keyword == keys::TAR_PAX_SPARSE_NUMBYTES_KEYWORD {
-                numbytes_values
-                    .push(parse_python_integer(value).ok_or_else(TarHeaderError::invalid)?);
+                numbytes_values.push(
+                    parse_python_integer(value)
+                        .ok_or_else(TarHeaderError::build_invalid_header_error)?,
+                );
             }
         }
         next.sparse_segments = Some(
@@ -1376,7 +1517,8 @@ fn apply_pax_headers(
         } else if keyword == keys::TAR_PAX_SPARSE_SIZE_KEYWORD
             || keyword == keys::TAR_PAX_SPARSE_REALSIZE_KEYWORD
         {
-            member.size = parse_python_integer(value).ok_or_else(TarHeaderError::invalid)?;
+            member.size = parse_python_integer(value)
+                .ok_or_else(TarHeaderError::build_invalid_header_error)?;
         } else if keyword == keys::PATH_KEY {
             member.name = value.trim_end_matches(keys::PATH_SEPARATOR).to_string();
         } else if keyword.as_bytes() == keys::TAR_PAX_SIZE_KEYWORD {
@@ -1408,10 +1550,19 @@ fn find_pax_header<'a>(headers: &'a [(String, String)], keyword: &[u8]) -> Optio
 /// Extracts one member's logical file bytes from the archive.
 fn extract_tar_member(data: &[u8], member: &TarMember) -> Vec<u8> {
     if let Some(segments) = &member.sparse_segments {
-        if member.size <= 0 || member.size > usize::MAX as i128 {
+        // The declared logical size is untrusted: an absurd value must fail
+        // closed (empty extraction) instead of aborting on allocation.
+        let Ok(logical_size) = usize::try_from(member.size) else {
+            return Vec::new();
+        };
+        if logical_size == 0 || logical_size > isize::MAX as usize {
             return Vec::new();
         }
-        let mut output = vec![0u8; member.size as usize];
+        let mut output: Vec<u8> = Vec::new();
+        if output.try_reserve_exact(logical_size).is_err() {
+            return Vec::new();
+        }
+        output.resize(logical_size, 0);
         let mut stored_position = member.offset_data;
         for (segment_offset, segment_size) in segments {
             let available = if stored_position < data.len() {
@@ -1492,7 +1643,7 @@ fn tar_checksum(block: &[u8], signed: bool) -> i128 {
 /// Parses one tar numeric field like CPython `nti`.
 fn parse_tar_number(field: &[u8]) -> Result<i128, TarHeaderError> {
     if field.is_empty() {
-        return Err(TarHeaderError::invalid());
+        return Err(TarHeaderError::build_invalid_header_error());
     }
     if field[0] == keys::TAR_BASE256_POSITIVE_MARKER
         || field[0] == keys::TAR_BASE256_NEGATIVE_MARKER
@@ -1513,15 +1664,16 @@ fn parse_tar_number(field: &[u8]) -> Result<i128, TarHeaderError> {
         .unwrap_or(field.len());
     let bytes = &field[..end];
     if bytes.iter().any(|byte| *byte > 0x7f) {
-        return Err(TarHeaderError::invalid());
+        return Err(TarHeaderError::build_invalid_header_error());
     }
-    let text = std::str::from_utf8(bytes).map_err(|_| TarHeaderError::invalid())?;
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| TarHeaderError::build_invalid_header_error())?;
     if strip_python_whitespace(text).is_empty() {
         return Ok(0);
     }
     match parse_python_integer_radix(text, 8) {
         Some(number) => Ok(number),
-        None => Err(TarHeaderError::invalid()),
+        None => Err(TarHeaderError::build_invalid_header_error()),
     }
 }
 
@@ -1594,27 +1746,29 @@ fn parse_pax_records(data: &[u8]) -> Result<Vec<(String, String)>, TarHeaderErro
             || position >= data.len()
             || data[position] != b' '
         {
-            return Err(TarHeaderError::invalid());
+            return Err(TarHeaderError::build_invalid_header_error());
         }
         let length_text = std::str::from_utf8(&data[digit_start..position])
-            .map_err(|_| TarHeaderError::invalid())?;
-        let record_length: usize = length_text.parse().map_err(|_| TarHeaderError::invalid())?;
+            .map_err(|_| TarHeaderError::build_invalid_header_error())?;
+        let record_length: usize = length_text
+            .parse()
+            .map_err(|_| TarHeaderError::build_invalid_header_error())?;
         if record_length < keys::TAR_PAX_MIN_RECORD_LENGTH
             || digit_start + record_length > data.len()
         {
-            return Err(TarHeaderError::invalid());
+            return Err(TarHeaderError::build_invalid_header_error());
         }
         let record_start = position + 1;
         let record_end = digit_start + record_length;
         if data[record_end - 1] != b'\n' {
-            return Err(TarHeaderError::invalid());
+            return Err(TarHeaderError::build_invalid_header_error());
         }
         let body = &data[record_start..record_end - 1];
         let Some(equals_index) = body.iter().position(|byte| *byte == b'=') else {
-            return Err(TarHeaderError::invalid());
+            return Err(TarHeaderError::build_invalid_header_error());
         };
         if equals_index == 0 {
-            return Err(TarHeaderError::invalid());
+            return Err(TarHeaderError::build_invalid_header_error());
         }
         records.push((
             String::from_utf8_lossy(&body[..equals_index]).into_owned(),
