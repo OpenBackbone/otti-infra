@@ -6,14 +6,16 @@
 //! read scope for topology/validate/diff/status, write scope for apply,
 //! teardown and drift sweeps.
 
-use crate::apply::get_strerror_text;
-use crate::config::Config;
+use crate::apply::{get_strerror_text, get_target_label};
+use crate::config::{Config, load_config};
 use crate::constant as keys;
+use crate::diff::unified_file_diff;
+use crate::drift::fetch_graph_nodes;
 use crate::error::ServeError;
 use crate::git_sync::GitSync;
 use crate::op_log::OpLog;
-use crate::otti_client::HttpResponse;
-use crate::render_emitters::build_templated_text;
+use crate::otti_client::{HttpResponse, UreqHttpRequester};
+use crate::render_emitters::{RenderedOutputs, build_templated_text, render_all};
 use crate::teardown::DataDisposition;
 use crate::topology::{Target, TargetSelection, resolve_targets};
 use crate::workflow::WorkflowDispatcher;
@@ -22,7 +24,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Settings of one service process.
 #[derive(Clone, Default)]
@@ -240,6 +242,14 @@ fn route_request(state: &ServeState, request: &ServeHttpRequest) -> HttpResponse
             true => build_validate_response(state),
             false => build_method_not_allowed_response(),
         },
+        keys::SERVE_STATUS_PATH => match request.method == keys::HTTP_METHOD_GET {
+            true => build_status_response(state),
+            false => build_method_not_allowed_response(),
+        },
+        keys::SERVE_DIFF_PATH => match request.method == keys::HTTP_METHOD_GET {
+            true => build_diff_response(state, request),
+            false => build_method_not_allowed_response(),
+        },
         _ => build_error_response(keys::SERVE_HTTP_NOT_FOUND, keys::SERVE_NOT_FOUND_MESSAGE),
     }
 }
@@ -254,16 +264,27 @@ fn build_health_response() -> HttpResponse {
     build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
 }
 
+/// Resolves every declared target, or the error response naming the failure.
+fn get_declared_targets(state: &ServeState) -> Result<Vec<Target>, HttpResponse> {
+    match resolve_targets(&state.config, &build_declared_selection()) {
+        Ok(targets) => Ok(targets),
+        Err(error) => Err(build_error_response(
+            keys::HTTP_ERROR_STATUS_MINIMUM,
+            &error.0,
+        )),
+    }
+}
+
 /// Builds the declared topology response from the served config.
 fn build_topology_response(state: &ServeState) -> HttpResponse {
-    match resolve_targets(&state.config, &build_declared_selection()) {
+    match get_declared_targets(state) {
         Ok(targets) => {
             let listed: Vec<Value> = targets.iter().map(Target::convert_to_json).collect();
             let mut body = Map::new();
             body.insert(keys::TARGETS_KEY.to_string(), Value::Array(listed));
             build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
         }
-        Err(error) => build_error_response(keys::HTTP_ERROR_STATUS_MINIMUM, &error.0),
+        Err(response) => response,
     }
 }
 
@@ -281,6 +302,249 @@ fn build_validate_response(state: &ServeState) -> HttpResponse {
             body.insert(keys::ERROR_KEY.to_string(), Value::String(error.0.clone()));
             build_json_response(keys::HTTP_ERROR_STATUS_MINIMUM, Value::Object(body))
         }
+    }
+}
+
+/// Builds one JSON array of strings.
+fn build_string_array(values: &[String]) -> Value {
+    Value::Array(
+        values
+            .iter()
+            .map(|value| Value::String(value.clone()))
+            .collect(),
+    )
+}
+
+/// Builds the declared-versus-live status response.
+///
+/// Declared-only operation keeps working with Otti down: an unset or
+/// unreachable Otti server reports `otti_available` false with empty
+/// alive and stopped lists instead of failing the request.
+fn build_status_response(state: &ServeState) -> HttpResponse {
+    match get_declared_targets(state) {
+        Ok(targets) => {
+            let declared: Vec<String> = targets.iter().map(get_target_label).collect();
+            let applied: Vec<String> = state.applied_labels.iter().cloned().collect();
+            let pending: Vec<String> = declared
+                .iter()
+                .filter(|label| !state.applied_labels.contains(*label))
+                .cloned()
+                .collect();
+            let declared_set: BTreeSet<&String> = declared.iter().collect();
+            let orphaned: Vec<String> = applied
+                .iter()
+                .filter(|label| !declared_set.contains(label))
+                .cloned()
+                .collect();
+            let (alive, stopped, otti_available) = get_live_labels(state, &targets);
+            let mut body = Map::new();
+            body.insert(
+                keys::SERVE_DECLARED_KEY.to_string(),
+                build_string_array(&declared),
+            );
+            body.insert(
+                keys::SERVE_APPLIED_KEY.to_string(),
+                build_string_array(&applied),
+            );
+            body.insert(
+                keys::SERVE_PENDING_KEY.to_string(),
+                build_string_array(&pending),
+            );
+            body.insert(
+                keys::SERVE_ORPHANED_KEY.to_string(),
+                build_string_array(&orphaned),
+            );
+            body.insert(
+                keys::SERVE_ALIVE_KEY.to_string(),
+                build_string_array(&alive),
+            );
+            body.insert(
+                keys::SERVE_STOPPED_KEY.to_string(),
+                build_string_array(&stopped),
+            );
+            body.insert(
+                keys::SERVE_OTTI_AVAILABLE_KEY.to_string(),
+                Value::Bool(otti_available),
+            );
+            build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
+        }
+        Err(response) => response,
+    }
+}
+
+/// Returns the alive and stopped labels of the declared targets, plus
+/// whether the Otti graph could be read at all.
+fn get_live_labels(state: &ServeState, targets: &[Target]) -> (Vec<String>, Vec<String>, bool) {
+    let empty = (Vec::new(), Vec::new(), false);
+    let server = match &state.arguments.otti_server {
+        Some(server) if !state.arguments.otti_read_token.is_empty() => server,
+        _ => return empty,
+    };
+    let nodes =
+        match fetch_graph_nodes(&UreqHttpRequester, server, &state.arguments.otti_read_token) {
+            Ok(nodes) => nodes,
+            Err(_error) => return empty,
+        };
+    let mut alive = Vec::new();
+    let mut stopped = Vec::new();
+    for target in targets {
+        let label = get_target_label(target);
+        let mut target_alive = false;
+        let mut target_stopped = false;
+        for node in &nodes {
+            match (node_matches_target(node, target), node.state.as_str()) {
+                (true, keys::GRAPH_NODE_STATE_ALIVE) => target_alive = true,
+                (true, keys::GRAPH_NODE_STATE_STOPPED) => target_stopped = true,
+                _ => {}
+            }
+        }
+        match (target_alive, target_stopped) {
+            (true, _) => alive.push(label),
+            (false, true) => stopped.push(label),
+            (false, false) => {}
+        }
+    }
+    (alive, stopped, true)
+}
+
+/// Returns whether one graph node belongs to one declared target.
+///
+/// Container nodes are identified by `host/project/service` public ids;
+/// the service segment is not part of the declared identity.
+fn node_matches_target(node: &crate::drift::GraphNode, target: &Target) -> bool {
+    match node.kind == keys::GRAPH_NODE_KIND_CONTAINER {
+        false => false,
+        true => {
+            let mut segments = node.public_id.split(keys::PATH_SEPARATOR);
+            match (segments.next(), segments.next()) {
+                (Some(host_id), Some(project)) => {
+                    host_id == target.host_id && project == target.name
+                }
+                _ => false,
+            }
+        }
+    }
+}
+
+/// Builds the reference-versus-reference diff response.
+fn build_diff_response(state: &ServeState, request: &ServeHttpRequest) -> HttpResponse {
+    let from_reference = match get_required_diff_reference(request, keys::SERVE_FROM_KEY) {
+        Ok(reference) => reference,
+        Err(response) => return response,
+    };
+    let to_reference = match get_required_diff_reference(request, keys::SERVE_TO_KEY) {
+        Ok(reference) => reference,
+        Err(response) => return response,
+    };
+    match build_diff_body(state, &from_reference, &to_reference) {
+        Ok(body) => build_json_response(keys::HTTP_OK_STATUS, body),
+        Err(message) => build_error_response(keys::HTTP_ERROR_STATUS_MINIMUM, &message),
+    }
+}
+
+/// Returns one required diff reference parameter, percent-decoded.
+fn get_required_diff_reference(
+    request: &ServeHttpRequest,
+    key: &str,
+) -> Result<String, HttpResponse> {
+    match request.query.get(key) {
+        Some(value) if !value.is_empty() => Ok(percent_decode_query_value(value)),
+        _ => Err(build_error_response(
+            keys::HTTP_ERROR_STATUS_MINIMUM,
+            keys::SERVE_DIFF_PARAMETERS_MESSAGE,
+        )),
+    }
+}
+
+/// Builds the diff document comparing the renders of two references.
+fn build_diff_body(
+    state: &ServeState,
+    from_reference: &str,
+    to_reference: &str,
+) -> Result<Value, String> {
+    state
+        .git_sync
+        .ensure_repository()
+        .map_err(|error| error.0)?;
+    let from_sha = state
+        .git_sync
+        .resolve_reference(from_reference)
+        .map_err(|error| error.0)?;
+    let to_sha = state
+        .git_sync
+        .resolve_reference(to_reference)
+        .map_err(|error| error.0)?;
+    let from_outputs = render_reference(state, &from_sha)?;
+    let to_outputs = render_reference(state, &to_sha)?;
+    let mut paths = BTreeSet::new();
+    paths.extend(from_outputs.keys().cloned());
+    paths.extend(to_outputs.keys().cloned());
+    let mut changed_files = Vec::new();
+    let mut diff_text = String::new();
+    for path in &paths {
+        let old_output = from_outputs.get(path);
+        let new_output = to_outputs.get(path);
+        match old_output == new_output {
+            true => {}
+            false => {
+                changed_files.push(path.clone());
+                diff_text.push_str(&unified_file_diff(
+                    path,
+                    old_output.map(|text| text.as_bytes()),
+                    new_output.map(|text| text.as_bytes()),
+                ));
+            }
+        }
+    }
+    let mut body = Map::new();
+    body.insert(keys::SERVE_FROM_KEY.to_string(), Value::String(from_sha));
+    body.insert(keys::SERVE_TO_KEY.to_string(), Value::String(to_sha));
+    body.insert(
+        keys::SERVE_CHANGED_FILES_KEY.to_string(),
+        build_string_array(&changed_files),
+    );
+    body.insert(keys::SERVE_DIFF_KEY.to_string(), Value::String(diff_text));
+    Ok(Value::Object(body))
+}
+
+/// Renders the outputs of one resolved commit from its checkout.
+fn render_reference(state: &ServeState, sha: &str) -> Result<RenderedOutputs, String> {
+    let checkout = get_checkout_directory(state, sha);
+    match checkout.join(keys::GIT_REPOSITORY_MARKER).exists() {
+        true => {}
+        false => {
+            state
+                .git_sync
+                .checkout_reference(sha, &checkout)
+                .map_err(|error| error.0)?;
+        }
+    }
+    let config_directory = get_checkout_config_directory(&checkout)?;
+    let config = load_config(&config_directory).map_err(|error| error.0)?;
+    render_all(&config, &checkout).map_err(|error| error.to_string())
+}
+
+/// Returns the scratch checkout directory of one commit.
+fn get_checkout_directory(state: &ServeState, sha: &str) -> PathBuf {
+    state
+        .arguments
+        .state_directory
+        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
+        .join(sha)
+}
+
+/// Returns the config directory inside one checkout.
+fn get_checkout_config_directory(checkout: &Path) -> Result<PathBuf, String> {
+    let nested = checkout.join(keys::SERVE_CONFIG_DIRECTORY_NAME);
+    match nested.join(keys::INSTANCE_FILE).is_file() {
+        true => Ok(nested),
+        false => match checkout.join(keys::INSTANCE_FILE).is_file() {
+            true => Ok(checkout.to_path_buf()),
+            false => Err(build_templated_text(
+                keys::SERVE_DIFF_NO_INSTANCE_MESSAGE,
+                &[(keys::PATH_PLACEHOLDER, &checkout.display().to_string())],
+            )),
+        },
     }
 }
 
@@ -529,6 +793,54 @@ fn parse_request_head(head: &str) -> Result<RequestHead, ()> {
 }
 
 /// Splits one request target into its path and query parameters.
+/// Percent-decodes one diff query parameter value.
+///
+/// Only `%XX` escapes decode; a `+` stays literal because git
+/// references may contain plus signs, and an invalid escape stays
+/// literal instead of failing the whole request.
+fn percent_decode_query_value(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' => match get_percent_escaped_byte(bytes, index) {
+                Some((byte, consumed)) => {
+                    decoded.push(byte);
+                    index += consumed;
+                }
+                None => {
+                    decoded.push(bytes[index]);
+                    index += 1;
+                }
+            },
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// Returns the byte and width of the percent escape starting at an index.
+fn get_percent_escaped_byte(bytes: &[u8], index: usize) -> Option<(u8, usize)> {
+    let high = get_hex_digit_value(*bytes.get(index + 1)?)?;
+    let low = get_hex_digit_value(*bytes.get(index + 2)?)?;
+    let byte = high * keys::JSON_HEX_BASE + low;
+    Some((byte as u8, 3))
+}
+
+/// Returns the value of one hexadecimal digit byte.
+fn get_hex_digit_value(byte: u8) -> Option<u32> {
+    match byte {
+        b'0'..=b'9' => Some(u32::from(byte - b'0')),
+        b'a'..=b'f' => Some(u32::from(byte - b'a') + keys::JSON_HEX_LETTER_OFFSET),
+        b'A'..=b'F' => Some(u32::from(byte - b'A') + keys::JSON_HEX_LETTER_OFFSET),
+        _ => None,
+    }
+}
+
 fn parse_request_target(target: &str) -> (String, BTreeMap<String, String>) {
     let (path, query_text) = match target.split_once(keys::SERVE_QUERY_SEPARATOR) {
         Some((path, query)) => (path.to_string(), query),
