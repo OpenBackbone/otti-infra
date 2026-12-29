@@ -8,12 +8,15 @@ use otti_infra::config::{Config, load_config};
 use otti_infra::error::{OttiError, TransportError};
 use otti_infra::otti_client::{HttpRequest, HttpRequester, HttpResponse, OttiClient};
 use otti_infra::render_emitters::RenderedOutputs;
-use otti_infra::ssh_transport::{RemoteResult, RemoteTransport};
+use otti_infra::ssh_transport::{
+    ProcessCommand, ProcessOutput, ProcessRunner, RemoteResult, RemoteTransport,
+};
 use otti_infra::topology::Target;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Copies the example config into a fresh temp directory, then overlays the
 /// variant's files (paths relative to the config root) when one is named.
@@ -416,4 +419,60 @@ pub fn build_scripted_otti_factory(
         requests,
         Box::new(factory) as Box<OttiClientFactory<'static>>,
     )
+}
+
+/// Records commands and replays programmed outputs, instead of running processes.
+pub struct FakeProcessRunner {
+    /// Shared recorder behind the runner.
+    pub state: Arc<Mutex<FakeProcessState>>,
+}
+
+/// Mutable recorder behind one fake process runner.
+pub struct FakeProcessState {
+    /// Commands received, in order.
+    pub commands: Vec<ProcessCommand>,
+    /// Outputs replayed in order.
+    pub outputs: VecDeque<Result<ProcessOutput, String>>,
+}
+
+impl ProcessRunner for FakeProcessRunner {
+    fn run_command(&self, command: &ProcessCommand) -> Result<ProcessOutput, TransportError> {
+        let mut state = self.state.lock().expect("fake state locks");
+        state.commands.push(command.clone());
+        match state.outputs.pop_front() {
+            Some(Ok(output)) => Ok(output),
+            Some(Err(message)) => Err(TransportError::new(message)),
+            None => Ok(build_process_output(0, b"", b"")),
+        }
+    }
+}
+
+/// Locks one fake runner's recorded state.
+pub fn lock_fake_state(
+    state: &Arc<Mutex<FakeProcessState>>,
+) -> std::sync::MutexGuard<'_, FakeProcessState> {
+    state.lock().expect("fake state locks")
+}
+
+/// Builds one raw process output.
+pub fn build_process_output(returncode: i32, stdout: &[u8], stderr: &[u8]) -> ProcessOutput {
+    ProcessOutput {
+        returncode,
+        stdout: stdout.to_vec(),
+        stderr: stderr.to_vec(),
+    }
+}
+
+/// Builds a fake process runner holding the given outputs.
+pub fn build_fake_process_runner(
+    outputs: Vec<Result<ProcessOutput, String>>,
+) -> (FakeProcessRunner, Arc<Mutex<FakeProcessState>>) {
+    let state = Arc::new(Mutex::new(FakeProcessState {
+        commands: Vec::new(),
+        outputs: outputs.into_iter().collect(),
+    }));
+    let runner = FakeProcessRunner {
+        state: Arc::clone(&state),
+    };
+    (runner, state)
 }
