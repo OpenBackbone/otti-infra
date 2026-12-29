@@ -3,9 +3,9 @@
 use super::{
     ApplyArguments, OttiClientFactory, read_otti_token, resolve_actor, resolve_otti_server_url,
 };
-use crate::bundle::split_env_lines;
 use crate::config::Config;
 use crate::constant as keys;
+use crate::env_file::split_env_lines;
 use crate::error::ApplyError;
 use crate::otti_client::OttiClient;
 use crate::text::build_templated_text;

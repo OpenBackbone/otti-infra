@@ -12,6 +12,7 @@ pub mod constant;
 pub mod diff;
 /// Tiered drift detection between declared topology and the Otti graph.
 pub mod drift;
+mod env_file;
 /// Operator-facing config errors.
 pub mod error;
 /// Git synchronization of the instance repository the service operates on.

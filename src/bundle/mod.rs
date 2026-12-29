@@ -2,21 +2,22 @@
 //!
 //! Ported from otti-platform `platform/apply/bundle.py` (Apache-2.0).
 
+mod tar;
+
 use crate::config::Config;
 use crate::constant as keys;
-use crate::error::{BundleError, EnvError};
+use crate::error::BundleError;
 use crate::otti_client::is_json_value_truthy;
 use crate::render::output::RenderedOutputs;
 use crate::render_workloads::{blueprint_service, render_workload_env};
-use crate::text::{
-    build_python_string_repr, build_templated_text, is_python_whitespace, strip_python_whitespace,
-    trim_end_python_whitespace, trim_start_python_whitespace,
-};
+use crate::text::{build_python_string_repr, build_templated_text};
 use crate::topology::Target;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+
+pub use crate::env_file::{merge_env, parse_env, validate_env_keys};
 
 /// Files and manifest for one target's deployment directory.
 #[derive(Debug, Clone)]
@@ -142,37 +143,7 @@ impl Bundle {
 
     /// Returns a deterministic tar archive including the new manifest.
     pub fn build_tar_bytes(&self) -> Vec<u8> {
-        let manifest_text = self.get_manifest_text();
-        let mut entries: Vec<(&str, &[u8], u32)> = self
-            .files
-            .iter()
-            .map(|(path, data)| {
-                (
-                    path.as_str(),
-                    data.as_slice(),
-                    self.modes
-                        .get(path)
-                        .copied()
-                        .unwrap_or(keys::BUNDLE_FILE_MODE),
-                )
-            })
-            .collect();
-        entries.push((
-            keys::MANAGED_MANIFEST_STAGE_NAME,
-            manifest_text.as_bytes(),
-            keys::BUNDLE_FILE_MODE,
-        ));
-        entries.sort_by(|left, right| left.0.cmp(right.0));
-        let mut archive: Vec<u8> = Vec::new();
-        for (path, data, mode) in entries {
-            append_tar_entry(&mut archive, path, data, mode);
-        }
-        archive.resize(archive.len() + 2 * keys::TAR_BLOCK_SIZE, 0);
-        let remainder = archive.len() % keys::TAR_RECORD_SIZE;
-        if remainder > 0 {
-            archive.resize(archive.len() + (keys::TAR_RECORD_SIZE - remainder), 0);
-        }
-        archive
+        tar::build_tar_bytes(self)
     }
 }
 
@@ -294,90 +265,6 @@ pub fn get_hook_path(bundle: &Bundle, phase: &str) -> Result<Option<String>, Bun
             }
         }
     }
-}
-
-/// Parses `KEY=VALUE` env text, ignoring blank and comment lines.
-pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, EnvError> {
-    let mut values = BTreeMap::new();
-    if text.is_empty() {
-        return Ok(values);
-    }
-    let lines = split_env_lines(text);
-    let mut index = 0;
-    while index < lines.len() {
-        let line_number = index + 1;
-        let stripped = strip_python_whitespace(&lines[index]);
-        index += 1;
-        if stripped.is_empty() || stripped.starts_with('#') {
-            continue;
-        }
-        let Some(equals_index) = stripped.find(keys::ENV_EQUALS_SIGN) else {
-            return Err(EnvError::new(build_templated_text(
-                keys::ENV_LINE_MESSAGE,
-                &[("{line}", &line_number.to_string())],
-            )));
-        };
-        let key = strip_python_whitespace(&stripped[..equals_index]);
-        if !is_valid_env_key(key) {
-            return Err(EnvError::new(build_templated_text(
-                keys::ENV_KEY_MESSAGE,
-                &[("{line}", &line_number.to_string())],
-            )));
-        }
-        let mut value =
-            strip_python_whitespace(&stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..])
-                .to_string();
-        if !value.is_empty() && !is_quoted_value_terminated(&value) {
-            let mut parts = vec![value];
-            while !is_quoted_value_terminated(&parts.join(keys::LINE_ENDING)) {
-                if index >= lines.len() {
-                    return Err(EnvError::new(build_templated_text(
-                        keys::ENV_UNTERMINATED_MESSAGE,
-                        &[("{line}", &line_number.to_string())],
-                    )));
-                }
-                parts.push(lines[index].clone());
-                index += 1;
-            }
-            value = strip_python_whitespace(&parts.join(keys::LINE_ENDING)).to_string();
-        }
-        values.insert(key.to_string(), value);
-    }
-    Ok(values)
-}
-
-/// Merges rendered and host-only env text, with host keys winning.
-pub fn merge_env(rendered_text: &str, host_text: &str) -> Result<String, EnvError> {
-    let mut merged = parse_env(rendered_text)?;
-    merged.extend(parse_env(host_text)?);
-    let mut text = String::new();
-    for (key, value) in &merged {
-        text.push_str(key);
-        text.push_str(keys::ENV_EQUALS_SIGN);
-        text.push_str(value);
-        text.push_str(keys::LINE_ENDING);
-    }
-    Ok(text)
-}
-
-/// Fails when any required key is missing or empty in merged env values.
-pub fn validate_env_keys(
-    env_values: &BTreeMap<String, String>,
-    required_keys: &[String],
-) -> Result<(), EnvError> {
-    for key in required_keys {
-        let is_present = match env_values.get(key) {
-            Some(value) => !strip_python_whitespace(&unquote_env_value(value)).is_empty(),
-            None => false,
-        };
-        if !is_present {
-            return Err(EnvError::new(build_templated_text(
-                keys::ENV_REQUIRED_MESSAGE,
-                &[("{key}", key)],
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Loads one workload's blueprint directory and service document.
@@ -717,216 +604,4 @@ fn select_conventional_compose_file(bundle: &Bundle) -> Result<String, BundleErr
         keys::COMPOSE_MISSING_MESSAGE,
         &[("{target}", &bundle.target.name)],
     )))
-}
-
-/// Splits env text into lines on Python `splitlines` boundaries.
-pub(crate) fn split_env_lines(text: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut current = String::new();
-    let mut characters = text.chars().peekable();
-    while let Some(character) = characters.next() {
-        match character {
-            '\r' => {
-                if characters.peek() == Some(&'\n') {
-                    characters.next();
-                }
-                lines.push(std::mem::take(&mut current));
-            }
-            ch if keys::CHANGED_PATH_LINE_BREAKS.contains(&ch) => {
-                lines.push(std::mem::take(&mut current));
-            }
-            ch => current.push(ch),
-        }
-    }
-    if !current.is_empty() {
-        lines.push(current);
-    }
-    lines
-}
-
-/// Returns whether one env key matches the `KEY` pattern.
-fn is_valid_env_key(key: &str) -> bool {
-    let mut characters = key.chars();
-    match characters.next() {
-        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
-        _ => return false,
-    }
-    characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
-}
-
-/// Returns the byte offset of the matching closing quote, honoring `\"` escapes.
-fn find_closing_quote(text: &str, quote: char) -> Option<usize> {
-    let mut escaped = false;
-    for (index, character) in text.char_indices().skip(1) {
-        if quote == '"' && escaped {
-            escaped = false;
-            continue;
-        }
-        if quote == '"' && character == '\\' {
-            escaped = true;
-            continue;
-        }
-        if character == quote {
-            return Some(index);
-        }
-    }
-    None
-}
-
-/// Returns whether a quoted value beginning with its quote is closed.
-fn is_quoted_value_terminated(value: &str) -> bool {
-    let mut characters = value.chars();
-    let Some(quote) = characters.next() else {
-        return true;
-    };
-    if quote != '\'' && quote != '"' {
-        return true;
-    }
-    find_closing_quote(value, quote).is_some()
-}
-
-/// Returns an env value with quotes and inline comments stripped.
-pub(crate) fn unquote_env_value(value: &str) -> String {
-    let text = strip_python_whitespace(value);
-    let mut quoted_indices = text.char_indices();
-    if let Some((_, quote)) = quoted_indices.next()
-        && (quote == '\'' || quote == '"')
-    {
-        if let Some(index) = find_closing_quote(text, quote) {
-            let trailing = trim_start_python_whitespace(&text[index + quote.len_utf8()..]);
-            if trailing.is_empty() || trailing.starts_with('#') {
-                return text[quote.len_utf8()..index].to_string();
-            }
-        }
-        return text.to_string();
-    }
-    let mut previous: Option<char> = None;
-    for (index, character) in text.char_indices() {
-        if character == '#' && (index == 0 || previous.is_some_and(is_python_whitespace)) {
-            return trim_end_python_whitespace(&text[..index]).to_string();
-        }
-        previous = Some(character);
-    }
-    text.to_string()
-}
-
-/// Appends one file entry, with any PAX extended header, to a tar archive.
-fn append_tar_entry(archive: &mut Vec<u8>, path: &str, data: &[u8], mode: u32) {
-    let pax_data = build_pax_data(path, data.len());
-    if let Some(pax_data) = &pax_data {
-        archive.extend(build_tar_header(
-            keys::TAR_PAX_HEADER_NAME,
-            0,
-            pax_data.len(),
-            keys::TAR_TYPE_PAX,
-        ));
-        append_tar_data(archive, pax_data);
-    }
-    let header_size = if data.len() >= keys::TAR_PAX_SIZE_THRESHOLD {
-        0
-    } else {
-        data.len()
-    };
-    archive.extend(build_tar_header(
-        path,
-        mode,
-        header_size,
-        keys::TAR_TYPE_REGULAR,
-    ));
-    append_tar_data(archive, data);
-}
-
-/// Appends file data padded with zero bytes to a whole tar block.
-fn append_tar_data(archive: &mut Vec<u8>, data: &[u8]) {
-    archive.extend_from_slice(data);
-    let remainder = data.len() % keys::TAR_BLOCK_SIZE;
-    if remainder > 0 {
-        archive.resize(archive.len() + (keys::TAR_BLOCK_SIZE - remainder), 0);
-    }
-}
-
-/// Builds one 512-byte ustar header block for a tar entry.
-fn build_tar_header(name: &str, mode: u32, size: usize, typeflag: u8) -> Vec<u8> {
-    let mut block = vec![0u8; keys::TAR_BLOCK_SIZE];
-    let header_name = convert_to_tar_name(name);
-    let name_bytes = header_name.as_bytes();
-    let copied = name_bytes.len().min(keys::TAR_NAME_FIELD_SIZE);
-    block[..copied].copy_from_slice(&name_bytes[..copied]);
-    write_octal_field(&mut block, keys::TAR_MODE_OFFSET, &format!("{:07o}", mode));
-    write_octal_field(&mut block, keys::TAR_UID_OFFSET, &format!("{:07o}", 0));
-    write_octal_field(&mut block, keys::TAR_GID_OFFSET, &format!("{:07o}", 0));
-    write_octal_field(&mut block, keys::TAR_SIZE_OFFSET, &format!("{:011o}", size));
-    write_octal_field(&mut block, keys::TAR_MTIME_OFFSET, &format!("{:011o}", 0));
-    block[keys::TAR_TYPE_OFFSET] = typeflag;
-    let magic_start = keys::TAR_MAGIC_OFFSET;
-    block[magic_start..magic_start + keys::TAR_MAGIC.len()].copy_from_slice(keys::TAR_MAGIC);
-    let checksum_start = keys::TAR_CHECKSUM_OFFSET;
-    let checksum_end = checksum_start + keys::TAR_SHORT_FIELD_SIZE;
-    for byte in &mut block[checksum_start..checksum_end] {
-        *byte = b' ';
-    }
-    let checksum: u32 = block.iter().map(|byte| u32::from(*byte)).sum();
-    let checksum_text = format!("{:06o}", checksum);
-    block[checksum_start..checksum_start + checksum_text.len()]
-        .copy_from_slice(checksum_text.as_bytes());
-    block[checksum_start + checksum_text.len()] = 0;
-    block[checksum_start + checksum_text.len() + 1] = b' ';
-    block
-}
-
-/// Writes one formatted octal field into a tar header block.
-fn write_octal_field(block: &mut [u8], offset: usize, text: &str) {
-    block[offset..offset + text.len()].copy_from_slice(text.as_bytes());
-}
-
-/// Converts one entry name to the ASCII form stored in a ustar name field.
-fn convert_to_tar_name(name: &str) -> String {
-    name.chars()
-        .map(
-            |character| {
-                if character.is_ascii() { character } else { '?' }
-            },
-        )
-        .collect()
-}
-
-/// Builds PAX extended header data for one entry, when it cannot fit ustar.
-fn build_pax_data(path: &str, size: usize) -> Option<Vec<u8>> {
-    let path_needs_pax = path.chars().count() > keys::TAR_NAME_FIELD_SIZE || !path.is_ascii();
-    let size_needs_pax = size >= keys::TAR_PAX_SIZE_THRESHOLD;
-    if !path_needs_pax && !size_needs_pax {
-        return None;
-    }
-    let mut records: Vec<u8> = Vec::new();
-    if path_needs_pax {
-        append_pax_record(&mut records, keys::PATH_KEY.as_bytes(), path.as_bytes());
-    }
-    if size_needs_pax {
-        append_pax_record(
-            &mut records,
-            keys::TAR_PAX_SIZE_KEYWORD,
-            size.to_string().as_bytes(),
-        );
-    }
-    Some(records)
-}
-
-/// Appends one `len keyword=value` PAX record to extended header data.
-fn append_pax_record(records: &mut Vec<u8>, keyword: &[u8], value: &[u8]) {
-    let base_length = 1 + keyword.len() + 1 + value.len() + 1;
-    let mut digits = 1;
-    loop {
-        let total = base_length + digits;
-        let total_digits = total.to_string().len();
-        if total_digits == digits {
-            break;
-        }
-        digits = total_digits;
-    }
-    records.extend_from_slice((base_length + digits).to_string().as_bytes());
-    records.push(b' ');
-    records.extend_from_slice(keyword);
-    records.push(b'=');
-    records.extend_from_slice(value);
-    records.push(b'\n');
 }
