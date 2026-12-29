@@ -1611,7 +1611,7 @@ pub const TAR_SPARSE_VERSION_10_MAJOR: &str = "1";
 /// GNU sparse format 1.0 minor version text.
 pub const TAR_SPARSE_VERSION_10_MINOR: &str = "0";
 /// Default timeout in seconds for Otti API requests.
-pub const OTTI_DEFAULT_TIMEOUT_SECONDS: u64 = 30;
+pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30;
 /// Path of the Otti changes collection endpoint.
 pub const OTTI_CHANGES_PATH: &str = "/v1/changes";
 /// Suffix of the Otti change close endpoint path.
@@ -1701,9 +1701,9 @@ pub const JSON_SURROGATE_RANGE: u32 = 0x400;
 /// HTTP status code reporting an Otti change conflict.
 pub const OTTI_CONFLICT_STATUS: u16 = 409;
 /// First HTTP status code treated as a request failure.
-pub const OTTI_HTTP_ERROR_STATUS_MIN: u16 = 400;
+pub const HTTP_ERROR_STATUS_MINIMUM: u16 = 400;
 /// Last HTTP status code treated as a request failure.
-pub const OTTI_HTTP_ERROR_STATUS_MAX: u16 = 599;
+pub const HTTP_ERROR_STATUS_MAXIMUM: u16 = 599;
 /// Unsupported-method message template of the system HTTP requester.
 pub const OTTI_UNSUPPORTED_METHOD_MESSAGE: &str = "unsupported HTTP method `{method}`";
 /// Lowercase hex digits used by JSON unicode escapes.
@@ -2333,10 +2333,8 @@ pub const SERVE_METHOD_NOT_ALLOWED_MESSAGE: &str = "method not allowed";
 pub const SERVE_BAD_REQUEST_MESSAGE: &str = "bad request";
 /// Error message of a serve response that cannot be serialized.
 pub const SERVE_INTERNAL_ERROR_MESSAGE: &str = "internal error";
-/// HTTP status of a successful serve response.
-pub const SERVE_HTTP_OK: u16 = 200;
-/// HTTP status of a serve request the declared config rejects.
-pub const SERVE_HTTP_BAD_REQUEST: u16 = 400;
+/// HTTP status of a successful response.
+pub const HTTP_OK_STATUS: u16 = 200;
 /// HTTP status of an unauthenticated serve request.
 pub const SERVE_HTTP_UNAUTHORIZED: u16 = 401;
 /// HTTP status of an unknown serve route.
@@ -2379,12 +2377,8 @@ pub const SERVE_SOCKET_READ_CHUNK_BYTES: usize = 4096;
 pub const SERVE_MAX_REQUEST_HEADER_BYTES: usize = 65536;
 /// Largest serve request body accepted.
 pub const SERVE_MAX_REQUEST_BODY_BYTES: usize = 1048576;
-/// Seconds a serve socket read may block.
-pub const SERVE_READ_TIMEOUT_SECONDS: u64 = 30;
 /// Error template when the serve listener cannot bind.
 pub const SERVE_BIND_MESSAGE: &str = "{address}: cannot bind serve listener: {error}";
-/// Body of a serve response that cannot be serialized.
-pub const SERVE_SERIALIZE_FAILURE_BODY: &str = "{\"error\":\"internal error\"}";
 
 /// Separator between a serve request path and its query string.
 pub const SERVE_QUERY_SEPARATOR: &str = "?";
@@ -2392,3 +2386,12 @@ pub const SERVE_QUERY_SEPARATOR: &str = "?";
 pub const SERVE_QUERY_PARAMETER_SEPARATOR: &str = "&";
 /// Separator between a serve request query parameter name and value.
 pub const SERVE_QUERY_ASSIGNMENT: &str = "=";
+
+/// HTTP version token of HTTP/1.0 serve requests.
+pub const SERVE_HTTP_VERSION_10: &str = "HTTP/1.0";
+/// Lowercase name of the serve request transfer-encoding header.
+pub const SERVE_TRANSFER_ENCODING_HEADER_NAME: &str = "transfer-encoding";
+/// Error template when the serve listener cannot accept a connection.
+pub const SERVE_ACCEPT_MESSAGE: &str = "cannot accept serve connections: {error}";
+/// Milliseconds a finished serve connection drains leftover input.
+pub const SERVE_DRAIN_TIMEOUT_MILLIS: u64 = 250;

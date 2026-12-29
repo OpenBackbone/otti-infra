@@ -90,14 +90,14 @@ fn serve_get_read(state: &ServeState, path: &str) -> HttpResponse {
 /// Asserts the validate endpoint reports the declared config valid.
 fn assert_validate_ok(state: &ServeState) {
     let response = serve_get_read(state, keys::SERVE_VALIDATE_PATH);
-    assert_eq!(response.status, keys::SERVE_HTTP_OK);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
     let body = read_json(&response);
     assert_eq!(body.get(keys::SERVE_VALID_KEY), Some(&Value::Bool(true)));
 }
 
 /// Reads the targets array of one successful topology response.
 fn read_targets(response: &HttpResponse) -> Vec<Value> {
-    assert_eq!(response.status, keys::SERVE_HTTP_OK);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
     let body = read_json(response);
     body.get(keys::TARGETS_KEY)
         .and_then(Value::as_array)
@@ -144,7 +144,7 @@ fn health_requires_a_valid_token() {
         test_keys::SERVE_TEST_WRITE_TOKEN,
     ] {
         let response = serve_get(&state, keys::SERVE_HEALTH_PATH, Some(token));
-        assert_eq!(response.status, keys::SERVE_HTTP_OK);
+        assert_eq!(response.status, keys::HTTP_OK_STATUS);
         let body = read_json(&response);
         assert_eq!(
             body.get(keys::SERVE_STATUS_KEY).and_then(Value::as_str),
@@ -264,8 +264,145 @@ fn run_server_reports_a_bind_failure() {
     );
 }
 
+/// Builds one raw HTTP request text from a request line and extra headers.
+fn build_raw_request(request_line: &str, extra_headers: &[String]) -> String {
+    let bearer = format!(
+        "{}{}",
+        keys::HTTP_BEARER_PREFIX,
+        test_keys::SERVE_TEST_READ_TOKEN
+    );
+    let mut text = String::new();
+    text.push_str(request_line);
+    text.push_str(keys::SERVE_CRLF);
+    text.push_str(&format!(
+        "{}{}{}{}",
+        keys::HTTP_AUTHORIZATION_HEADER,
+        keys::COLON_SPACE,
+        bearer,
+        keys::SERVE_CRLF
+    ));
+    for header in extra_headers {
+        text.push_str(header);
+        text.push_str(keys::SERVE_CRLF);
+    }
+    text.push_str(keys::SERVE_CRLF);
+    text
+}
+
+/// Builds the GET health request line in one HTTP version.
+fn build_health_line(version: &str) -> String {
+    format!(
+        "{}{}{}{}{}",
+        keys::HTTP_METHOD_GET,
+        keys::DIFF_LINE_PREFIX_SPACE,
+        keys::SERVE_HEALTH_PATH,
+        keys::DIFF_LINE_PREFIX_SPACE,
+        version
+    )
+}
+
+/// Builds one health request whose header block totals one byte count.
+fn build_padded_health_request(target_bytes: usize) -> String {
+    let pad_header = format!(
+        "{}{}",
+        test_keys::SERVE_TEST_PAD_HEADER_NAME,
+        keys::COLON_SPACE
+    );
+    let empty = build_raw_request(
+        &build_health_line(keys::SERVE_HTTP_VERSION),
+        std::slice::from_ref(&pad_header),
+    );
+    let pad_length = target_bytes - empty.len();
+    let unit = keys::HTTP_METHOD_GET;
+    let mut pad = unit.repeat(pad_length / unit.len());
+    pad.push_str(
+        &unit
+            .chars()
+            .take(pad_length % unit.len())
+            .collect::<String>(),
+    );
+    let pad_line = format!("{}{}", pad_header, pad);
+    build_raw_request(&build_health_line(keys::SERVE_HTTP_VERSION), &[pad_line])
+}
+
+/// Exchanges one raw request with the server and returns the response text.
+fn exchange(port: u16, request_text: &str) -> String {
+    let mut last_error = None;
+    for _attempt in 0..test_keys::SERVE_TEST_CONNECT_ATTEMPTS {
+        match std::net::TcpStream::connect((test_keys::SERVE_TEST_LOOPBACK_HOST, port)) {
+            Ok(mut stream) => {
+                let timeout =
+                    std::time::Duration::from_secs(test_keys::SERVE_TEST_IO_TIMEOUT_SECONDS);
+                stream
+                    .set_read_timeout(Some(timeout))
+                    .expect("read timeout sets");
+                stream
+                    .set_write_timeout(Some(timeout))
+                    .expect("write timeout sets");
+                stream
+                    .write_all(request_text.as_bytes())
+                    .expect("request writes");
+                let mut text = String::new();
+                stream.read_to_string(&mut text).expect("response reads");
+                return text;
+            }
+            Err(error) => last_error = Some(error),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_RETRY_DELAY_MILLIS,
+        ));
+    }
+    panic!("socket never answered: {:?}", last_error);
+}
+
+/// Asserts one response head and returns its body text.
+///
+/// The status line must match exactly and a Content-Length header, when
+/// present, must equal the body byte count.
+fn assert_response_framing(text: &str, status: u16, reason: &str) -> String {
+    let terminator = format!("{}{}", keys::SERVE_CRLF, keys::SERVE_CRLF);
+    let (head, body) = text
+        .split_once(&terminator)
+        .expect("response head terminates");
+    let mut lines = head.split(keys::SERVE_CRLF);
+    let status_line = lines.next().expect("status line present");
+    assert_eq!(
+        status_line,
+        format!(
+            "{}{}{}{}{}",
+            keys::SERVE_HTTP_VERSION,
+            keys::DIFF_LINE_PREFIX_SPACE,
+            status,
+            keys::DIFF_LINE_PREFIX_SPACE,
+            reason
+        )
+    );
+    for line in lines {
+        match line.split_once(keys::COLON_SPACE) {
+            Some((name, value)) if name == keys::SERVE_CONTENT_LENGTH_HEADER => {
+                assert_eq!(
+                    value.trim().parse::<usize>().expect("length parses"),
+                    body.len()
+                );
+            }
+            _ => {}
+        }
+    }
+    body.to_string()
+}
+
+/// Asserts one raw request is answered with a framed 400 response.
+fn assert_bad_request(port: u16, request_text: &str) {
+    let text = exchange(port, request_text);
+    assert_response_framing(
+        &text,
+        keys::HTTP_ERROR_STATUS_MINIMUM,
+        keys::SERVE_REASON_BAD_REQUEST,
+    );
+}
+
 #[test]
-fn health_answers_over_a_real_socket() {
+fn server_answers_valid_and_rejects_malformed_requests() {
     let listener = std::net::TcpListener::bind((test_keys::SERVE_TEST_LOOPBACK_HOST, 0))
         .expect("ephemeral listener binds");
     let port = listener.local_addr().expect("listener address").port();
@@ -282,48 +419,66 @@ fn health_answers_over_a_real_socket() {
         let _ = run_server(state);
     });
 
-    let request_text = format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}",
+    let valid_line = build_health_line(keys::SERVE_HTTP_VERSION);
+    let valid_text = exchange(port, &build_raw_request(&valid_line, &[]));
+    let body = assert_response_framing(&valid_text, keys::HTTP_OK_STATUS, keys::SERVE_REASON_OK);
+    let parsed: Value = serde_json::from_str(&body).expect("health body parses");
+    assert_eq!(
+        parsed.get(keys::SERVE_STATUS_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_OK_VALUE)
+    );
+
+    let missing_version_line = format!(
+        "{}{}{}",
         keys::HTTP_METHOD_GET,
         keys::DIFF_LINE_PREFIX_SPACE,
-        keys::SERVE_HEALTH_PATH,
-        keys::DIFF_LINE_PREFIX_SPACE,
-        keys::SERVE_HTTP_VERSION,
-        keys::SERVE_CRLF,
-        keys::HTTP_AUTHORIZATION_HEADER,
-        keys::COLON_SPACE,
-        keys::HTTP_BEARER_PREFIX,
-        test_keys::SERVE_TEST_READ_TOKEN,
-        keys::SERVE_CRLF,
-        keys::SERVE_CRLF
+        keys::SERVE_HEALTH_PATH
     );
-    let mut last_error = None;
-    for _attempt in 0..50 {
-        match std::net::TcpStream::connect((test_keys::SERVE_TEST_LOOPBACK_HOST, port)) {
-            Ok(mut stream) => {
-                stream
-                    .set_read_timeout(Some(std::time::Duration::from_secs(2)))
-                    .expect("read timeout sets");
-                stream
-                    .write_all(request_text.as_bytes())
-                    .expect("request writes");
-                let mut text = String::new();
-                stream.read_to_string(&mut text).expect("response reads");
-                assert!(
-                    text.contains(&keys::SERVE_HTTP_OK.to_string()),
-                    "ok status answers: {}",
-                    text
-                );
-                assert!(
-                    text.contains(keys::SERVE_OK_VALUE),
-                    "ok body answers: {}",
-                    text
-                );
-                return;
-            }
-            Err(error) => last_error = Some(error),
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+    let extra_field_line = format!(
+        "{}{}{}",
+        valid_line,
+        keys::DIFF_LINE_PREFIX_SPACE,
+        test_keys::SERVE_TEST_EXTRA_REQUEST_FIELD
+    );
+    let malformed_lines = [
+        build_raw_request(&missing_version_line, &[]),
+        build_raw_request(
+            &build_health_line(test_keys::SERVE_TEST_UNSUPPORTED_VERSION),
+            &[],
+        ),
+        build_raw_request(&extra_field_line, &[]),
+    ];
+    for request_text in &malformed_lines {
+        assert_bad_request(port, request_text);
     }
-    panic!("socket never answered: {:?}", last_error);
+
+    let length_line = format!(
+        "{}{}{}",
+        keys::SERVE_CONTENT_LENGTH_HEADER,
+        keys::COLON_SPACE,
+        test_keys::SERVE_TEST_ZERO_TEXT
+    );
+    assert_bad_request(
+        port,
+        &build_raw_request(&valid_line, &[length_line.clone(), length_line]),
+    );
+    let transfer_line = format!(
+        "{}{}{}",
+        keys::SERVE_TRANSFER_ENCODING_HEADER_NAME,
+        keys::COLON_SPACE,
+        test_keys::SERVE_TEST_CHUNKED_VALUE
+    );
+    assert_bad_request(port, &build_raw_request(&valid_line, &[transfer_line]));
+
+    let at_cap_text = exchange(
+        port,
+        &build_padded_health_request(keys::SERVE_MAX_REQUEST_HEADER_BYTES),
+    );
+    assert_response_framing(&at_cap_text, keys::HTTP_OK_STATUS, keys::SERVE_REASON_OK);
+    assert_bad_request(
+        port,
+        &build_padded_health_request(
+            keys::SERVE_MAX_REQUEST_HEADER_BYTES + test_keys::SERVE_TEST_HEADER_OVERFLOW_BYTES,
+        ),
+    );
 }

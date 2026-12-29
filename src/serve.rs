@@ -173,9 +173,28 @@ pub fn run_server(state: ServeState) -> Result<(), ServeError> {
     loop {
         match listener.accept() {
             Ok((stream, _address)) => handle_connection(stream, &state),
-            Err(_error) => {}
+            Err(error) => match is_retryable_accept_error(&error) {
+                true => {}
+                false => {
+                    return Err(ServeError::new(build_templated_text(
+                        keys::SERVE_ACCEPT_MESSAGE,
+                        &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(&error))],
+                    )));
+                }
+            },
         }
     }
+}
+
+/// Returns whether one listener accept failure is worth retrying.
+fn is_retryable_accept_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::Interrupted
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::WouldBlock
+    )
 }
 
 /// Returns whether the request bearer token matches a configured token.
@@ -232,7 +251,7 @@ fn build_health_response() -> HttpResponse {
         keys::SERVE_STATUS_KEY.to_string(),
         Value::String(keys::SERVE_OK_VALUE.to_string()),
     );
-    build_json_response(keys::SERVE_HTTP_OK, Value::Object(body))
+    build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
 }
 
 /// Builds the declared topology response from the served config.
@@ -242,9 +261,9 @@ fn build_topology_response(state: &ServeState) -> HttpResponse {
             let listed: Vec<Value> = targets.iter().map(Target::convert_to_json).collect();
             let mut body = Map::new();
             body.insert(keys::TARGETS_KEY.to_string(), Value::Array(listed));
-            build_json_response(keys::SERVE_HTTP_OK, Value::Object(body))
+            build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
         }
-        Err(error) => build_error_response(keys::SERVE_HTTP_BAD_REQUEST, &error.0),
+        Err(error) => build_error_response(keys::HTTP_ERROR_STATUS_MINIMUM, &error.0),
     }
 }
 
@@ -254,13 +273,13 @@ fn build_validate_response(state: &ServeState) -> HttpResponse {
         Ok(_targets) => {
             let mut body = Map::new();
             body.insert(keys::SERVE_VALID_KEY.to_string(), Value::Bool(true));
-            build_json_response(keys::SERVE_HTTP_OK, Value::Object(body))
+            build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
         }
         Err(error) => {
             let mut body = Map::new();
             body.insert(keys::SERVE_VALID_KEY.to_string(), Value::Bool(false));
             body.insert(keys::ERROR_KEY.to_string(), Value::String(error.0.clone()));
-            build_json_response(keys::SERVE_HTTP_BAD_REQUEST, Value::Object(body))
+            build_json_response(keys::HTTP_ERROR_STATUS_MINIMUM, Value::Object(body))
         }
     }
 }
@@ -295,9 +314,9 @@ fn build_error_response(status: u16, message: &str) -> HttpResponse {
 
 /// Builds one JSON response with a JSON content type.
 fn build_json_response(status: u16, value: Value) -> HttpResponse {
-    let body = match serde_json::to_vec(&value) {
-        Ok(bytes) => bytes,
-        Err(_error) => keys::SERVE_SERIALIZE_FAILURE_BODY.as_bytes().to_vec(),
+    let (status, body) = match serde_json::to_vec(&value) {
+        Ok(bytes) => (status, bytes),
+        Err(_error) => (keys::SERVE_HTTP_INTERNAL_ERROR, build_internal_error_body()),
     };
     HttpResponse {
         status,
@@ -309,20 +328,58 @@ fn build_json_response(status: u16, value: Value) -> HttpResponse {
     }
 }
 
+/// Builds the fixed body of a serve internal-error response.
+fn build_internal_error_body() -> Vec<u8> {
+    let mut body = Map::new();
+    body.insert(
+        keys::ERROR_KEY.to_string(),
+        Value::String(keys::SERVE_INTERNAL_ERROR_MESSAGE.to_string()),
+    );
+    serde_json::to_vec(&Value::Object(body)).unwrap_or_default()
+}
+
 /// Handles one accepted connection: read one request, answer, close.
 fn handle_connection(mut stream: TcpStream, state: &ServeState) {
     match read_serve_request(&mut stream) {
         Ok(Some(request)) => {
             let response = handle_request(state, &request);
             write_serve_response(&mut stream, &response);
+            finish_connection(&mut stream);
         }
         Ok(None) => {}
         Err(()) => {
             let response = build_error_response(
-                keys::SERVE_HTTP_BAD_REQUEST,
+                keys::HTTP_ERROR_STATUS_MINIMUM,
                 keys::SERVE_BAD_REQUEST_MESSAGE,
             );
             write_serve_response(&mut stream, &response);
+            finish_connection(&mut stream);
+        }
+    }
+}
+
+/// Closes one answered connection without resetting the response.
+///
+/// Half-closes the write side, then briefly drains any input the client
+/// already sent (an oversized request head, for instance) so the close
+/// does not discard the response with a reset.
+fn finish_connection(stream: &mut TcpStream) {
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(
+        keys::SERVE_DRAIN_TIMEOUT_MILLIS,
+    )));
+    let mut chunk = [0u8; keys::SERVE_SOCKET_READ_CHUNK_BYTES];
+    let mut drained = 0usize;
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                drained += read;
+                if drained > keys::SERVE_MAX_REQUEST_HEADER_BYTES {
+                    break;
+                }
+            }
+            Err(_error) => break,
         }
     }
 }
@@ -332,24 +389,34 @@ fn handle_connection(mut stream: TcpStream, state: &ServeState) {
 /// Returns none only when the peer closed without sending anything;
 /// malformed or oversized requests are errors.
 fn read_serve_request(stream: &mut TcpStream) -> Result<Option<ServeHttpRequest>, ()> {
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(
-        keys::SERVE_READ_TIMEOUT_SECONDS,
-    )));
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(keys::DEFAULT_TIMEOUT_SECONDS);
+    set_remaining_read_timeout(stream, deadline)?;
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; keys::SERVE_SOCKET_READ_CHUNK_BYTES];
     let header_end = loop {
         match find_subslice(&buffer, keys::SERVE_HEADER_TERMINATOR) {
-            Some(end) => break end,
-            None => match buffer.len() > keys::SERVE_MAX_REQUEST_HEADER_BYTES {
+            Some(end) => {
+                match end + keys::SERVE_HEADER_TERMINATOR.len()
+                    > keys::SERVE_MAX_REQUEST_HEADER_BYTES
+                {
+                    true => return Err(()),
+                    false => break end,
+                }
+            }
+            None => match buffer.len() >= keys::SERVE_MAX_REQUEST_HEADER_BYTES {
                 true => return Err(()),
-                false => match stream.read(&mut chunk) {
-                    Ok(0) => match buffer.is_empty() {
-                        true => return Ok(None),
-                        false => return Err(()),
-                    },
-                    Ok(read) => buffer.extend_from_slice(&chunk[..read]),
-                    Err(_error) => return Err(()),
-                },
+                false => {
+                    set_remaining_read_timeout(stream, deadline)?;
+                    match stream.read(&mut chunk) {
+                        Ok(0) => match buffer.is_empty() {
+                            true => return Ok(None),
+                            false => return Err(()),
+                        },
+                        Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+                        Err(_error) => return Err(()),
+                    }
+                }
             },
         }
     };
@@ -365,6 +432,7 @@ fn read_serve_request(stream: &mut TcpStream) -> Result<Option<ServeHttpRequest>
     let body_start = header_end + keys::SERVE_HEADER_TERMINATOR.len();
     let mut body = buffer[body_start..].to_vec();
     while body.len() < content_length {
+        set_remaining_read_timeout(stream, deadline)?;
         match stream.read(&mut chunk) {
             Ok(0) => return Err(()),
             Ok(read) => body.extend_from_slice(&chunk[..read]),
@@ -379,6 +447,23 @@ fn read_serve_request(stream: &mut TcpStream) -> Result<Option<ServeHttpRequest>
         headers: head.headers,
         body,
     }))
+}
+
+/// Bounds the next socket read by the request deadline.
+///
+/// Fails when the deadline has passed or the timeout cannot be set, so a
+/// client trickling bytes cannot hold the sequential server indefinitely.
+fn set_remaining_read_timeout(
+    stream: &mut TcpStream,
+    deadline: std::time::Instant,
+) -> Result<(), ()> {
+    match deadline.checked_duration_since(std::time::Instant::now()) {
+        Some(remaining) => match stream.set_read_timeout(Some(remaining)) {
+            Ok(()) => Ok(()),
+            Err(_error) => Err(()),
+        },
+        None => Err(()),
+    }
 }
 
 /// The parsed request line and headers of one serve request.
@@ -409,12 +494,28 @@ fn parse_request_head(head: &str) -> Result<RequestHead, ()> {
         Some(target) => target.to_string(),
         None => return Err(()),
     };
+    let version = match parts.next() {
+        Some(version) => version,
+        None => return Err(()),
+    };
+    if version != keys::SERVE_HTTP_VERSION && version != keys::SERVE_HTTP_VERSION_10 {
+        return Err(());
+    }
+    if parts.next().is_some() {
+        return Err(());
+    }
     let (path, query) = parse_request_target(&target);
     let mut headers = BTreeMap::new();
     for line in lines {
         match line.split_once(keys::JSON_COMPACT_COLON_SEPARATOR) {
             Some((name, value)) => {
                 let name = name.trim().to_ascii_lowercase();
+                if name == keys::SERVE_TRANSFER_ENCODING_HEADER_NAME {
+                    return Err(());
+                }
+                if name == keys::SERVE_CONTENT_LENGTH_HEADER_NAME && headers.contains_key(&name) {
+                    return Err(());
+                }
                 headers.insert(name, value.trim().to_string());
             }
             None => return Err(()),
@@ -473,6 +574,9 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// Writes one response to a socket and closes the write side.
 fn write_serve_response(stream: &mut TcpStream, response: &HttpResponse) {
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(
+        keys::DEFAULT_TIMEOUT_SECONDS,
+    )));
     let mut text = String::new();
     text.push_str(&format!(
         "{}{}{}{}{}",
@@ -510,8 +614,8 @@ fn write_serve_response(stream: &mut TcpStream, response: &HttpResponse) {
 /// Returns the reason phrase of one HTTP status.
 fn get_reason_phrase(status: u16) -> &'static str {
     match status {
-        keys::SERVE_HTTP_OK => keys::SERVE_REASON_OK,
-        keys::SERVE_HTTP_BAD_REQUEST => keys::SERVE_REASON_BAD_REQUEST,
+        keys::HTTP_OK_STATUS => keys::SERVE_REASON_OK,
+        keys::HTTP_ERROR_STATUS_MINIMUM => keys::SERVE_REASON_BAD_REQUEST,
         keys::SERVE_HTTP_UNAUTHORIZED => keys::SERVE_REASON_UNAUTHORIZED,
         keys::SERVE_HTTP_NOT_FOUND => keys::SERVE_REASON_NOT_FOUND,
         keys::SERVE_HTTP_METHOD_NOT_ALLOWED => keys::SERVE_REASON_METHOD_NOT_ALLOWED,

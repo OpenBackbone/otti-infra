@@ -269,8 +269,6 @@ pub const APPLY_PS_NDJSON_FILE: &str = "compose_ps_ndjson.txt";
 pub const OTTI_OPEN_ID_FILE: &str = "open_id.json";
 /// File name of the Otti close-change success fixture.
 pub const OTTI_CLOSE_OK_FILE: &str = "close_ok.json";
-/// HTTP status of one successful scripted Otti response.
-pub const HTTP_SUCCESS_STATUS: u16 = 200;
 /// Bearer token of the scripted Otti server used by lifecycle tests.
 pub const SCRIPTED_OTTI_TOKEN: &str = "secret-token";
 /// Base URL of the scripted Otti server used by lifecycle tests.
@@ -346,3 +344,22 @@ pub const SERVE_TEST_INVALID_BIND_ADDRESS: &str = "127.0.0.1:99999";
 pub const SERVE_TEST_LOOPBACK_HOST: &str = "127.0.0.1";
 /// Path that matches no serve route.
 pub const SERVE_TEST_UNKNOWN_PATH: &str = "/nope";
+
+/// Socket connect attempts in the serve socket test.
+pub const SERVE_TEST_CONNECT_ATTEMPTS: usize = 50;
+/// Delay between socket connect attempts in the serve socket test.
+pub const SERVE_TEST_RETRY_DELAY_MILLIS: u64 = 20;
+/// Read and write timeout of serve socket test connections.
+pub const SERVE_TEST_IO_TIMEOUT_SECONDS: u64 = 2;
+/// HTTP version the serve socket test expects to be rejected.
+pub const SERVE_TEST_UNSUPPORTED_VERSION: &str = "HTTP/9.9";
+/// Extra request-line field the serve socket test expects rejected.
+pub const SERVE_TEST_EXTRA_REQUEST_FIELD: &str = "EXTRA";
+/// Content-Length value of the duplicated-header socket requests.
+pub const SERVE_TEST_ZERO_TEXT: &str = "0";
+/// Transfer-Encoding value the serve socket test expects rejected.
+pub const SERVE_TEST_CHUNKED_VALUE: &str = "chunked";
+/// Padding header name of the serve header-cap boundary requests.
+pub const SERVE_TEST_PAD_HEADER_NAME: &str = "X-Pad";
+/// Bytes by which the over-cap request exceeds the serve header cap.
+pub const SERVE_TEST_HEADER_OVERFLOW_BYTES: usize = 4;

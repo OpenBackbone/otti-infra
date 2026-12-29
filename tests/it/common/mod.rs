@@ -172,7 +172,7 @@ pub fn build_otti_outcomes(
         .iter()
         .map(|file_name| {
             build_http_response(
-                constant::HTTP_SUCCESS_STATUS,
+                otti_infra::constant::HTTP_OK_STATUS,
                 read_otti_client_case_bytes(file_name),
             )
         })
@@ -385,7 +385,7 @@ pub fn build_fake_otti_factory(
         OttiClient::with_requester(
             server_url,
             token,
-            otti_infra::constant::OTTI_DEFAULT_TIMEOUT_SECONDS,
+            otti_infra::constant::DEFAULT_TIMEOUT_SECONDS,
             Box::new(requester),
         )
     }

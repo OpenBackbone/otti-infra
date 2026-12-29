@@ -30,7 +30,7 @@ fn build_client(
 /// Builds one success response from a fixture file.
 fn ok_fixture(file_name: &str) -> Result<HttpResponse, String> {
     crate::common::build_http_response(
-        test_keys::HTTP_SUCCESS_STATUS,
+        otti_infra::constant::HTTP_OK_STATUS,
         crate::common::read_otti_client_case_bytes(file_name),
     )
 }
