@@ -210,7 +210,23 @@ pub fn build_bundle(
 ) -> Result<Bundle, BundleError> {
     match target.kind.as_str() {
         keys::TARGET_KIND_WORKLOAD => {
-            build_workload_bundle(config, repository_root, target, outputs)
+            let project = &target.name;
+            if !config.workloads.contains_key(project) {
+                return Err(BundleError::new(
+                    keys::UNKNOWN_WORKLOAD_MESSAGE.replace("{}", project),
+                ));
+            }
+            let (blueprint, service) = get_workload_blueprint(config, repository_root, project)?;
+            let mut bundle = Bundle {
+                target: target.clone(),
+                service,
+                files: BTreeMap::new(),
+                modes: BTreeMap::new(),
+            };
+            add_source_directory(&mut bundle, &blueprint)?;
+            add_workload_env_file(&mut bundle, config, repository_root, outputs)?;
+            add_workload_rendered_files(&mut bundle, outputs)?;
+            Ok(bundle)
         }
         keys::TARGET_KIND_INGRESS => build_ingress_bundle(repository_root, target, outputs),
         _ => Err(BundleError::new(build_templated_text(
@@ -364,32 +380,6 @@ pub fn validate_env_keys(
         }
     }
     Ok(())
-}
-
-/// Assembles one workload's blueprint files and rendered artifacts.
-fn build_workload_bundle(
-    config: &Config,
-    repository_root: &Path,
-    target: &Target,
-    outputs: &RenderedOutputs,
-) -> Result<Bundle, BundleError> {
-    let project = &target.name;
-    if !config.workloads.contains_key(project) {
-        return Err(BundleError::new(
-            keys::UNKNOWN_WORKLOAD_MESSAGE.replace("{}", project),
-        ));
-    }
-    let (blueprint, service) = get_workload_blueprint(config, repository_root, project)?;
-    let mut bundle = Bundle {
-        target: target.clone(),
-        service,
-        files: BTreeMap::new(),
-        modes: BTreeMap::new(),
-    };
-    add_source_directory(&mut bundle, &blueprint)?;
-    add_workload_env_file(&mut bundle, config, repository_root, outputs)?;
-    add_workload_rendered_files(&mut bundle, outputs)?;
-    Ok(bundle)
 }
 
 /// Loads one workload's blueprint directory and typed service document.

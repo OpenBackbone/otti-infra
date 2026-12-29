@@ -155,31 +155,58 @@ where
     })
 }
 
+/// Spawns a thread writing child stdin, polling on unix when non-blocking succeeds.
+#[cfg(unix)]
+fn spawn_stdin_writer(
+    stdin: std::process::ChildStdin,
+    bytes: Vec<u8>,
+    cancel_io: &Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    let cancelled = Arc::clone(cancel_io);
+    let sender = Sender::from(stdin);
+    let polled = sender.set_nonblocking(true).is_ok();
+    std::thread::spawn(move || {
+        if polled {
+            write_process_input_polled(sender, &bytes, &cancelled);
+        } else {
+            write_process_input_blocking(sender, &bytes, &cancelled);
+        }
+    })
+}
+
+/// Spawns a thread writing child stdin with blocking writes on non-unix targets.
+#[cfg(not(unix))]
+fn spawn_stdin_writer(
+    stdin: ChildStdin,
+    bytes: Vec<u8>,
+    cancel_io: &Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    let cancelled = Arc::clone(cancel_io);
+    std::thread::spawn(move || write_process_input(stdin, &bytes, &cancelled))
+}
+
+/// Spawns a thread reading one child pipe to EOF with blocking reads on non-unix targets.
+#[cfg(not(unix))]
+fn spawn_pipe_reader<P: Read + Send + 'static>(
+    pipe: P,
+    cancel_io: &Arc<AtomicBool>,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    let cancelled = Arc::clone(cancel_io);
+    std::thread::spawn(move || read_pipe_to_end(pipe, &cancelled))
+}
+
 /// Starts the stdin writer and stdout/stderr reader threads for one child.
 ///
 /// On unix the parent pipe ends are converted to mio ends and set
 /// non-blocking after spawn: only the parent descriptions change flags, so
 /// the child's pipe ends keep blocking semantics.
-#[cfg(unix)]
 fn start_process_io_threads(
     command: &ProcessCommand,
     child: &mut std::process::Child,
 ) -> ProcessIoThreads {
     let cancel_io = Arc::new(AtomicBool::new(false));
     let stdin_handle = match (&command.stdin_bytes, child.stdin.take()) {
-        (Some(bytes), Some(stdin)) => {
-            let owned = bytes.clone();
-            let cancelled = Arc::clone(&cancel_io);
-            let sender = Sender::from(stdin);
-            let polled = sender.set_nonblocking(true).is_ok();
-            Some(std::thread::spawn(move || {
-                if polled {
-                    write_process_input_polled(sender, &owned, &cancelled);
-                } else {
-                    write_process_input_blocking(sender, &owned, &cancelled);
-                }
-            }))
-        }
+        (Some(bytes), Some(stdin)) => Some(spawn_stdin_writer(stdin, bytes.clone(), &cancel_io)),
         _ => None,
     };
     let stdout_handle = child
@@ -190,41 +217,6 @@ fn start_process_io_threads(
         .stderr
         .take()
         .map(|stderr| spawn_pipe_reader(stderr, &cancel_io));
-    ProcessIoThreads {
-        stdin_handle,
-        stdout_handle,
-        stderr_handle,
-        cancel_io,
-    }
-}
-
-/// Starts the stdin writer and stdout/stderr reader threads for one child.
-#[cfg(not(unix))]
-fn start_process_io_threads(
-    command: &ProcessCommand,
-    child: &mut std::process::Child,
-) -> ProcessIoThreads {
-    let cancel_io = Arc::new(AtomicBool::new(false));
-    let stdin_handle = match (&command.stdin_bytes, child.stdin.take()) {
-        (Some(bytes), Some(stdin)) => {
-            let owned = bytes.clone();
-            let cancelled = Arc::clone(&cancel_io);
-            Some(std::thread::spawn(move || {
-                write_process_input(stdin, &owned, &cancelled);
-            }))
-        }
-        _ => None,
-    };
-    let stdout_cancelled = Arc::clone(&cancel_io);
-    let stdout_handle = child
-        .stdout
-        .take()
-        .map(|stdout| std::thread::spawn(move || read_pipe_to_end(stdout, &stdout_cancelled)));
-    let stderr_cancelled = Arc::clone(&cancel_io);
-    let stderr_handle = child
-        .stderr
-        .take()
-        .map(|stderr| std::thread::spawn(move || read_pipe_to_end(stderr, &stderr_cancelled)));
     ProcessIoThreads {
         stdin_handle,
         stdout_handle,
