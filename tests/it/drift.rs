@@ -56,8 +56,8 @@ fn assert_drift_report(
 /// Builds one graph document body carrying the given revision.
 fn build_graph_body(revision: &str) -> Vec<u8> {
     json!({
-        keys::GRAPH_REVISION_KEY: revision,
-        keys::GRAPH_NODES_KEY: [],
+        test_keys::GRAPH_REVISION_KEY: revision,
+        test_keys::GRAPH_NODES_KEY: [],
     })
     .to_string()
     .into_bytes()

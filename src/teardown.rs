@@ -10,7 +10,7 @@ use crate::apply::{
     close_change_after_apply, get_git_short_sha, get_or_create_transport, get_sorted_target_names,
     get_target_label, open_otti_change, report_open_change_after_failure,
 };
-use crate::config::Config;
+use crate::config::{Config, get_project_name_pattern};
 use crate::constant as keys;
 use crate::error::ApplyError;
 use crate::render_emitters::build_templated_text;
@@ -110,7 +110,7 @@ pub fn resolve_teardown_targets(
 
 /// Refuses ingress components, unknown kinds, unsafe names and `gitea`.
 fn refuse_teardown_targets(targets: &[Target]) -> Result<(), ApplyError> {
-    let project_pattern = regex::Regex::new(keys::PROJECT_NAME_PATTERN).expect("project pattern");
+    let project_pattern = get_project_name_pattern();
     for target in targets {
         if target.kind == keys::TARGET_KIND_INGRESS {
             return Err(ApplyError::new(build_templated_text(

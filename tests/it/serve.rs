@@ -36,9 +36,7 @@ fn build_test_serve_state(directory: &Path, config_directory: &Path) -> ServeSta
             reference: test_keys::OP_LOG_TEST_REFERENCE.to_string(),
             otti_server: None,
             otti_read_token: String::new(),
-            otti_write_token: String::new(),
             workflow: None,
-            auto_reconcile: false,
             poll_interval_seconds: 0,
             drift_watch_interval_seconds: 0,
         },
@@ -592,7 +590,7 @@ fn get_head_sha(origin: &Path) -> String {
 fn build_graph_node_document(public_id: String, state: &str) -> Value {
     let mut node = serde_json::Map::new();
     node.insert(
-        keys::GRAPH_NODE_PUBLIC_ID_KEY.to_string(),
+        test_keys::GRAPH_NODE_PUBLIC_ID_KEY.to_string(),
         Value::String(public_id),
     );
     node.insert(
@@ -600,7 +598,7 @@ fn build_graph_node_document(public_id: String, state: &str) -> Value {
         Value::String(keys::GRAPH_NODE_KIND_CONTAINER.to_string()),
     );
     node.insert(
-        keys::GRAPH_NODE_STATE_KEY.to_string(),
+        test_keys::GRAPH_NODE_STATE_KEY.to_string(),
         Value::String(state.to_string()),
     );
     Value::Object(node)
@@ -928,11 +926,11 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
     );
     let mut document = serde_json::Map::new();
     document.insert(
-        keys::GRAPH_REVISION_KEY.to_string(),
+        test_keys::GRAPH_REVISION_KEY.to_string(),
         Value::String(test_keys::SERVE_TEST_GRAPH_REVISION.to_string()),
     );
     document.insert(
-        keys::GRAPH_NODES_KEY.to_string(),
+        test_keys::GRAPH_NODES_KEY.to_string(),
         Value::Array(vec![
             build_target_graph_node(alive_target, keys::GRAPH_NODE_STATE_ALIVE),
             build_target_graph_node(stopped_target, keys::GRAPH_NODE_STATE_STOPPED),
@@ -1053,7 +1051,7 @@ fn build_diff_origin(edit_second_commit: fn(&Path)) -> (tempfile::TempDir, Strin
             .join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
         &origin.join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
     );
-    common::run_git_command(origin, &[keys::GIT_INIT_ARG.to_string()]);
+    common::run_git_command(origin, &[test_keys::GIT_INIT_ARG.to_string()]);
     common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
     let first_sha = get_head_sha(origin);
     edit_second_commit(origin);
@@ -1975,10 +1973,10 @@ fn applied_manual_workload_is_never_a_removal() {
 fn build_drift_graph_document(nodes: Vec<Value>) -> Value {
     let mut document = serde_json::Map::new();
     document.insert(
-        keys::GRAPH_REVISION_KEY.to_string(),
+        test_keys::GRAPH_REVISION_KEY.to_string(),
         Value::String(test_keys::SERVE_TEST_GRAPH_REVISION.to_string()),
     );
-    document.insert(keys::GRAPH_NODES_KEY.to_string(), Value::Array(nodes));
+    document.insert(test_keys::GRAPH_NODES_KEY.to_string(), Value::Array(nodes));
     Value::Object(document)
 }
 

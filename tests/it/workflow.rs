@@ -140,7 +140,7 @@ fn build_runs_body(run_ids: &[u64]) -> Vec<u8> {
         .iter()
         .map(|run_id| json!({ keys::ID_KEY: run_id }))
         .collect();
-    json!({ keys::WORKFLOW_RUNS_KEY: runs })
+    json!({ test_keys::WORKFLOW_RUNS_KEY: runs })
         .to_string()
         .into_bytes()
 }
@@ -150,7 +150,7 @@ fn build_run_body(status: &str, conclusion: &str) -> Vec<u8> {
     json!({
         keys::ID_KEY: test_keys::WORKFLOW_TEST_NEW_RUN_ID,
         keys::SERVE_STATUS_KEY: status,
-        keys::WORKFLOW_RUN_CONCLUSION_KEY: conclusion,
+        test_keys::WORKFLOW_RUN_CONCLUSION_KEY: conclusion,
     })
     .to_string()
     .into_bytes()

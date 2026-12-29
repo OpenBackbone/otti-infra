@@ -200,7 +200,7 @@ fn builds_retain_teardown_script() {
         &script,
         &format!(
             "{} {}",
-            otti_infra::constant::COMPOSE_DOWN_COMMAND,
+            test_keys::COMPOSE_DOWN_COMMAND,
             otti_infra::constant::COMPOSE_REMOVE_ORPHANS_FLAG
         ),
     );
@@ -630,7 +630,9 @@ fn assert_script_refused(result: (bool, String, String, String), expected: &str)
     assert!(!success);
     assert!(stderr.contains(expected), "{stderr}");
     assert!(
-        !docker_log.split('\n').any(|line| line == "down"),
+        !docker_log
+            .split('\n')
+            .any(|line| line == test_keys::COMPOSE_DOWN_COMMAND),
         "compose never ran: {docker_log}"
     );
 }
@@ -665,7 +667,9 @@ fn script_aborts_before_removal_when_compose_down_fails() {
     let (success, _stdout, _stderr, docker_log) = run_fixture_retain_teardown(&fixture, "1");
     assert!(!success);
     assert!(
-        docker_log.split('\n').any(|line| line == "down"),
+        docker_log
+            .split('\n')
+            .any(|line| line == test_keys::COMPOSE_DOWN_COMMAND),
         "compose down attempted: {docker_log}"
     );
     assert!(fixture.bundle.exists(), "bundle survives failed shutdown");

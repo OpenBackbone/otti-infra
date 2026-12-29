@@ -3,9 +3,8 @@
 //! One binary serves both modes. The HTTP core is a pure request handler
 //! over owned state, so tests drive it without sockets; `run_server` and
 //! the stoppable `start_serve_server` run the thin `TcpListener` loop
-//! around it. Bearer tokens gate every route:
-//! read scope for topology/validate/diff/status, write scope for apply,
-//! teardown and drift sweeps.
+//! around it. Bearer tokens gate every route: read scope for
+//! topology/validate/diff/status, write scope for apply.
 
 use crate::apply::{get_strerror_text, get_target_label};
 use crate::config::{Config, load_config};
@@ -53,12 +52,8 @@ pub struct ServeArguments {
     pub otti_server: Option<String>,
     /// Otti read token for graph watches and status projections.
     pub otti_read_token: String,
-    /// Otti write token the service uses to own change records.
-    pub otti_write_token: String,
     /// Deploy workflow name dispatched for applies, when configured.
     pub workflow: Option<String>,
-    /// Whether drift sweeps may auto-reconcile; off by default.
-    pub auto_reconcile: bool,
     /// Seconds between background run polls; zero polls without waiting.
     pub poll_interval_seconds: u64,
     /// Seconds between background drift watch polls; zero disables the watch.
@@ -78,9 +73,7 @@ impl fmt::Debug for ServeArguments {
             .field("reference", &self.reference)
             .field("otti_server", &self.otti_server)
             .field("otti_read_token", &crate::constant::REDACTED_TOKEN_TEXT)
-            .field("otti_write_token", &crate::constant::REDACTED_TOKEN_TEXT)
             .field("workflow", &self.workflow)
-            .field("auto_reconcile", &self.auto_reconcile)
             .field("poll_interval_seconds", &self.poll_interval_seconds)
             .field(
                 "drift_watch_interval_seconds",
@@ -2057,7 +2050,6 @@ fn parse_request_head(head: &str) -> Result<RequestHead, ()> {
     })
 }
 
-/// Splits one request target into its path and query parameters.
 /// Percent-decodes one diff query parameter value.
 ///
 /// Only `%XX` escapes decode; a `+` stays literal because git
@@ -2106,6 +2098,7 @@ fn get_hex_digit_value(byte: u8) -> Option<u32> {
     }
 }
 
+/// Splits one request target into its path and query parameters.
 fn parse_request_target(target: &str) -> (String, BTreeMap<String, String>) {
     let (path, query_text) = match target.split_once(keys::SERVE_QUERY_SEPARATOR) {
         Some((path, query)) => (path.to_string(), query),

@@ -34,20 +34,20 @@ pub fn run_git_command(directory: &Path, arguments: &[String]) -> String {
 pub fn run_git_commit_command(directory: &Path, arguments: &[String]) {
     let name = format!(
         "{}{}{}",
-        keys::GIT_USER_NAME_KEY,
+        constant::GIT_USER_NAME_KEY,
         keys::ENV_EQUALS_SIGN,
         constant::GIT_SYNC_TEST_USER_NAME
     );
     let email = format!(
         "{}{}{}",
-        keys::GIT_USER_EMAIL_KEY,
+        constant::GIT_USER_EMAIL_KEY,
         keys::ENV_EQUALS_SIGN,
         constant::GIT_SYNC_TEST_USER_EMAIL
     );
     let mut full_arguments = vec![
-        keys::GIT_CONFIG_FLAG.to_string(),
+        constant::GIT_CONFIG_FLAG.to_string(),
         name,
-        keys::GIT_CONFIG_FLAG.to_string(),
+        constant::GIT_CONFIG_FLAG.to_string(),
         email,
     ];
     full_arguments.extend(arguments.iter().cloned());
@@ -60,14 +60,14 @@ pub fn commit_all_changes(directory: &Path, message: &str) {
         directory,
         &[
             keys::GIT_ADD_ARG.to_string(),
-            keys::GIT_ALL_FLAG.to_string(),
+            constant::GIT_ALL_FLAG.to_string(),
         ],
     );
     run_git_commit_command(
         directory,
         &[
-            keys::GIT_COMMIT_ARG.to_string(),
-            keys::GIT_MESSAGE_ARG.to_string(),
+            constant::GIT_COMMIT_ARG.to_string(),
+            constant::GIT_MESSAGE_ARG.to_string(),
             message.to_string(),
         ],
     );
