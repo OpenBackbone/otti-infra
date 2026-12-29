@@ -2459,3 +2459,65 @@ pub const GIT_SYNC_CHECKOUT_FAILED_MESSAGE: &str =
 /// Error template when preparing a checkout destination fails.
 pub const GIT_SYNC_PREPARE_FAILED_MESSAGE: &str =
     "cannot prepare checkout directory `{path}`: {detail}";
+
+/// Path of the Otti graph read endpoint.
+pub const OTTI_GRAPH_PATH: &str = "/v1/graph";
+/// Node kind reported for managed containers.
+pub const GRAPH_NODE_KIND_CONTAINER: &str = "container";
+/// Node state of a running node.
+pub const GRAPH_NODE_STATE_ALIVE: &str = "alive";
+/// Node state of a node reported not running.
+pub const GRAPH_NODE_STATE_STOPPED: &str = "stopped";
+/// Error template when the Otti graph request cannot be sent.
+pub const DRIFT_GRAPH_FETCH_FAILED_MESSAGE: &str = "cannot fetch Otti graph at `{path}`: {detail}";
+/// Error template when the Otti graph endpoint answers with an error status.
+pub const DRIFT_GRAPH_STATUS_FAILED_MESSAGE: &str =
+    "cannot fetch Otti graph at `{path}`: HTTP {status}";
+/// Error template when the Otti graph body cannot be parsed.
+pub const DRIFT_GRAPH_PARSE_FAILED_MESSAGE: &str =
+    "cannot parse Otti graph from `{path}`: {detail}";
+/// Path of the declared-versus-live status endpoint.
+pub const SERVE_STATUS_PATH: &str = "/status";
+/// Path of the reference-versus-reference diff endpoint.
+pub const SERVE_DIFF_PATH: &str = "/diff";
+/// JSON key of the declared target labels in the status response.
+pub const SERVE_DECLARED_KEY: &str = "declared";
+/// JSON key of the applied target labels in the status response.
+pub const SERVE_APPLIED_KEY: &str = "applied";
+/// JSON key of declared labels not yet applied in the status response.
+pub const SERVE_PENDING_KEY: &str = "pending";
+/// JSON key of applied labels no longer declared in the status response.
+pub const SERVE_ORPHANED_KEY: &str = "orphaned";
+/// JSON key of labels with a live node in the status response.
+pub const SERVE_ALIVE_KEY: &str = "alive";
+/// JSON key of labels with a stopped node in the status response.
+pub const SERVE_STOPPED_KEY: &str = "stopped";
+/// JSON key of the Otti reachability flag in the status response.
+pub const SERVE_OTTI_AVAILABLE_KEY: &str = "otti_available";
+/// JSON key and query parameter of the source reference in the diff response.
+pub const SERVE_FROM_KEY: &str = "from";
+/// JSON key and query parameter of the target reference in the diff response.
+pub const SERVE_TO_KEY: &str = "to";
+/// JSON key of the changed output paths in the diff response.
+pub const SERVE_CHANGED_FILES_KEY: &str = "changed_files";
+/// JSON key of the unified diff text in the diff response.
+pub const SERVE_DIFF_KEY: &str = "diff";
+/// Error message when the diff endpoint lacks from or to parameters.
+pub const SERVE_DIFF_PARAMETERS_MESSAGE: &str = "diff requires from and to query parameters";
+/// Error template when a checkout holds no instance configuration.
+pub const SERVE_DIFF_NO_INSTANCE_MESSAGE: &str =
+    "checkout `{path}` has no instance.yaml in a config subdirectory or at its root";
+/// Subdirectory holding the instance configuration in a checkout.
+pub const SERVE_CONFIG_DIRECTORY_NAME: &str = "config";
+/// State subdirectory holding per-commit checkouts.
+pub const SERVE_CHECKOUTS_DIRECTORY_NAME: &str = "checkouts";
+/// Offset of hexadecimal letter digits (`a`/`A` = 10) in digit values.
+pub const JSON_HEX_LETTER_OFFSET: u32 = 10;
+/// Git subcommand reading the working tree status.
+pub const GIT_STATUS_ARG: &str = "status";
+/// Git flag rendering status as stable machine-readable lines.
+pub const GIT_PORCELAIN_FLAG: &str = "--porcelain";
+/// JSON key of the human id of one graph node document.
+pub const GRAPH_NODE_PUBLIC_ID_KEY: &str = "public_id";
+/// JSON key of the liveness state of one graph node document.
+pub const GRAPH_NODE_STATE_KEY: &str = "state";

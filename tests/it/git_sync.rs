@@ -315,67 +315,18 @@ fn checkout_reference_replaces_an_existing_destination() {
     assert_eq!(recorded.commands[3].argv[4], keys::GIT_ADD_ARG);
 }
 
-/// Runs one git command in one directory and asserts it succeeds.
-fn run_git_command(directory: &Path, arguments: &[String]) {
-    let status = std::process::Command::new(keys::GIT_PROGRAM)
-        .arg(keys::GIT_CWD_ARG)
-        .arg(directory)
-        .args(arguments)
-        .status()
-        .expect("git runs");
-    assert!(status.success(), "git command succeeds");
-}
-
-/// Runs one identity-carrying git command in one directory.
-fn run_git_commit_command(directory: &Path, arguments: &[String]) {
-    let name = format!(
-        "{}{}{}",
-        keys::GIT_USER_NAME_KEY,
-        keys::ENV_EQUALS_SIGN,
-        test_keys::GIT_SYNC_TEST_USER_NAME
-    );
-    let email = format!(
-        "{}{}{}",
-        keys::GIT_USER_EMAIL_KEY,
-        keys::ENV_EQUALS_SIGN,
-        test_keys::GIT_SYNC_TEST_USER_EMAIL
-    );
-    let mut full_arguments = vec![
-        keys::GIT_CONFIG_FLAG.to_string(),
-        name,
-        keys::GIT_CONFIG_FLAG.to_string(),
-        email,
-    ];
-    full_arguments.extend(arguments.iter().cloned());
-    run_git_command(directory, &full_arguments);
-}
-
 /// Commits the tracked file with one content in the origin repository.
 fn commit_tracked_file(origin: &Path, content: &str) {
     std::fs::write(origin.join(test_keys::GIT_SYNC_TEST_FILE_NAME), content)
         .expect("tracked file writes");
-    run_git_command(
-        origin,
-        &[
-            keys::GIT_ADD_ARG.to_string(),
-            keys::GIT_ALL_FLAG.to_string(),
-        ],
-    );
-    run_git_commit_command(
-        origin,
-        &[
-            keys::GIT_COMMIT_ARG.to_string(),
-            keys::GIT_MESSAGE_ARG.to_string(),
-            content.to_string(),
-        ],
-    );
+    common::commit_all_changes(origin, content);
 }
 
 #[test]
 fn syncs_and_checks_out_real_repositories() {
     let origin_root = tempfile::tempdir().expect("tempdir");
     let origin = origin_root.path();
-    run_git_command(origin, &[keys::GIT_INIT_ARG.to_string()]);
+    common::run_git_command(origin, &[keys::GIT_INIT_ARG.to_string()]);
     commit_tracked_file(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
 
     let clone_root = tempfile::tempdir().expect("tempdir");

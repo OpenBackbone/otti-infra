@@ -81,7 +81,7 @@ fn get_demo_and_ingress_names() -> Vec<String> {
 fn build_instance_repo() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
     let instance_root = tempfile::tempdir().expect("tempdir");
     let root_path = instance_root.path().canonicalize().expect("canonical root");
-    let config_directory = root_path.join(common::constant::CONFIG_DIRECTORY_NAME);
+    let config_directory = root_path.join(otti_infra::constant::SERVE_CONFIG_DIRECTORY_NAME);
     std::fs::create_dir(&config_directory).expect("create config dir");
     common::copy_directory(
         &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
@@ -362,7 +362,7 @@ fn resolves_changed_file_with_bare_relative_config() {
         &[
             otti_infra::constant::LIST_TARGETS_COMMAND,
             common::constant::CONFIG_ARGUMENT,
-            common::constant::CONFIG_DIRECTORY_NAME,
+            otti_infra::constant::SERVE_CONFIG_DIRECTORY_NAME,
             common::constant::CHANGED_FILE_ARGUMENT,
             &changed_text,
         ],
@@ -465,7 +465,7 @@ fn render_validate_prints_normalized_relative_config() {
     copy_platform_fixture(&root_path);
     let dotted_config = [
         otti_infra::constant::CURRENT_DIRECTORY_PREFIX,
-        common::constant::CONFIG_DIRECTORY_NAME,
+        otti_infra::constant::SERVE_CONFIG_DIRECTORY_NAME,
     ]
     .concat();
     let (success, stdout, stderr) = run_cli_in(
@@ -483,7 +483,7 @@ fn render_validate_prints_normalized_relative_config() {
         stdout,
         [
             "ok: validated ",
-            common::constant::CONFIG_DIRECTORY_NAME,
+            otti_infra::constant::SERVE_CONFIG_DIRECTORY_NAME,
             "\n"
         ]
         .concat()
@@ -497,7 +497,7 @@ fn render_wrote_lines_normalize_relative_out() {
     copy_platform_fixture(&root_path);
     let dotted_config = [
         otti_infra::constant::CURRENT_DIRECTORY_PREFIX,
-        common::constant::CONFIG_DIRECTORY_NAME,
+        otti_infra::constant::SERVE_CONFIG_DIRECTORY_NAME,
     ]
     .concat();
     let dotted_out = [otti_infra::constant::CURRENT_DIRECTORY_PREFIX, "out"].concat();

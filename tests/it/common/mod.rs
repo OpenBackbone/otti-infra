@@ -5,6 +5,7 @@ pub mod constant;
 use otti_infra::apply::OttiClientFactory;
 use otti_infra::bundle::Bundle;
 use otti_infra::config::{Config, load_config};
+use otti_infra::constant as keys;
 use otti_infra::error::{OttiError, TransportError};
 use otti_infra::otti_client::{HttpRequest, HttpRequester, HttpResponse, OttiClient};
 use otti_infra::render_emitters::RenderedOutputs;
@@ -17,6 +18,61 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+
+/// Runs one git command in one directory, asserts success, returns trimmed stdout.
+pub fn run_git_command(directory: &Path, arguments: &[String]) -> String {
+    let output = std::process::Command::new(keys::GIT_PROGRAM)
+        .arg(keys::GIT_CWD_ARG)
+        .arg(directory)
+        .args(arguments)
+        .output()
+        .expect("git runs");
+    assert!(output.status.success(), "git command succeeds");
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+/// Runs one identity-carrying git command in one directory.
+pub fn run_git_commit_command(directory: &Path, arguments: &[String]) {
+    let name = format!(
+        "{}{}{}",
+        keys::GIT_USER_NAME_KEY,
+        keys::ENV_EQUALS_SIGN,
+        constant::GIT_SYNC_TEST_USER_NAME
+    );
+    let email = format!(
+        "{}{}{}",
+        keys::GIT_USER_EMAIL_KEY,
+        keys::ENV_EQUALS_SIGN,
+        constant::GIT_SYNC_TEST_USER_EMAIL
+    );
+    let mut full_arguments = vec![
+        keys::GIT_CONFIG_FLAG.to_string(),
+        name,
+        keys::GIT_CONFIG_FLAG.to_string(),
+        email,
+    ];
+    full_arguments.extend(arguments.iter().cloned());
+    run_git_command(directory, &full_arguments);
+}
+
+/// Commits every change in one directory with one message.
+pub fn commit_all_changes(directory: &Path, message: &str) {
+    run_git_command(
+        directory,
+        &[
+            keys::GIT_ADD_ARG.to_string(),
+            keys::GIT_ALL_FLAG.to_string(),
+        ],
+    );
+    run_git_commit_command(
+        directory,
+        &[
+            keys::GIT_COMMIT_ARG.to_string(),
+            keys::GIT_MESSAGE_ARG.to_string(),
+            message.to_string(),
+        ],
+    );
+}
 
 /// Copies the example config into a fresh temp directory, then overlays the
 /// variant's files (paths relative to the config root) when one is named.

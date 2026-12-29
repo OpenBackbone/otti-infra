@@ -3,7 +3,8 @@
 use otti_infra::config::{Config, load_config};
 use otti_infra::constant::{
     CHANGED_HOSTS_PATH, CHANGED_PROBES_PATH, CHANGED_ROUTES_PATH, CHANGED_WORKLOADS_PREFIX,
-    INGRESS_COMPONENTS, INGRESS_GROUP_ALL, SCOPE_INGRESS, SCOPE_WORKLOADS, WORKLOADS_DIRECTORY,
+    INGRESS_COMPONENTS, INGRESS_GROUP_ALL, SCOPE_INGRESS, SCOPE_WORKLOADS,
+    SERVE_CONFIG_DIRECTORY_NAME, WORKLOADS_DIRECTORY,
 };
 use otti_infra::topology::{TargetSelection, resolve_targets};
 use std::path::Path;
@@ -366,7 +367,7 @@ fn resolve_repo_names(config: &Config, repository_root: &Path, changed_path: &st
 fn resolves_workload_directory_paths_through_overlay() {
     let directory = tempfile::tempdir().expect("tempdir");
     let repository_root = directory.path();
-    let config_directory = repository_root.join(common::constant::CONFIG_DIRECTORY_NAME);
+    let config_directory = repository_root.join(SERVE_CONFIG_DIRECTORY_NAME);
     common::copy_directory(
         &common::constant::fixture_directory(common::constant::EXAMPLE_CONFIG_NAME),
         &config_directory,
@@ -413,7 +414,7 @@ fn resolves_absolute_changed_path_with_relative_root() {
         std::path::PathBuf::from(common::constant::EXAMPLE_CONFIG_RELATIVE_DIRECTORY);
     let canonical_root = relative_root.canonicalize().expect("fixture root");
     let absolute = canonical_root
-        .join(common::constant::CONFIG_DIRECTORY_NAME)
+        .join(SERVE_CONFIG_DIRECTORY_NAME)
         .join(WORKLOADS_DIRECTORY)
         .join(common::constant::DEMO_WORKLOAD_FILE);
     let (_directory, config_directory) = common::build_example_config(None);

@@ -100,8 +100,6 @@ pub const INCLUDE_MANUAL_ARGUMENT: &str = "--include-manual";
 pub const CHANGED_FILE_ARGUMENT: &str = "--changed-file";
 /// CLI argument reading changed repository paths from stdin.
 pub const CHANGED_FILES_FROM_STDIN_ARGUMENT: &str = "--changed-files-from-stdin";
-/// Directory name of the instance config inside its repository root.
-pub const CONFIG_DIRECTORY_NAME: &str = "config";
 /// Relative config argument naming the parent directory's config directory.
 pub const PARENT_CONFIG_ARGUMENT: &str = "../config";
 /// Repository-relative changed path of the example config's `demo` workload.
@@ -385,3 +383,36 @@ pub const GIT_SYNC_TEST_SECOND_CONTENT: &str = "version-two";
 pub const GIT_SYNC_TEST_STALE_NAME: &str = "stale.txt";
 /// Checkout subdir name inside the git sync test destination roots.
 pub const GIT_SYNC_TEST_CHECKOUT_NAME: &str = "checkout";
+
+/// Otti read token configured in serve status tests.
+pub const SERVE_TEST_OTTI_READ_TOKEN: &str = "otti-read-token";
+/// Applied label no declared target accounts for, in serve status tests.
+pub const SERVE_TEST_ORPHAN_LABEL: &str = "workload:ghost";
+/// Unreachable Otti server url in serve status tests.
+pub const SERVE_TEST_UNREACHABLE_OTTI_URL: &str = "http://127.0.0.1:1";
+/// Host address before the edit in the serve diff test repository.
+pub const SERVE_TEST_HOST_ADDRESS_BEFORE: &str = "192.0.2.10";
+/// Host address after the edit in the serve diff test repository.
+pub const SERVE_TEST_HOST_ADDRESS_AFTER: &str = "192.0.2.11";
+/// Encoded tilde reference of the first commit in the serve diff test.
+pub const SERVE_TEST_ENCODED_PARENT_REFERENCE: &str = "HEAD%7E1";
+/// Graph revision served by the fake Otti graph server in status tests.
+pub const SERVE_TEST_GRAPH_REVISION: &str = "test-revision";
+/// Service segment of fake graph node public ids in status tests.
+pub const SERVE_TEST_GRAPH_SERVICE_NAME: &str = "svc-1";
+/// Project segment of the unrelated fake graph node in status tests.
+pub const SERVE_TEST_GRAPH_OTHER_PROJECT: &str = "other-project";
+/// Platform directory copied into the serve diff test repository.
+pub const SERVE_TEST_PLATFORM_DIRECTORY_NAME: &str = "platform";
+/// Ephemeral bind address of the fake graph server in serve tests.
+pub const SERVE_TEST_EPHEMERAL_BIND_ADDRESS: &str = "127.0.0.1:0";
+/// Read buffer size of the fake graph server in serve tests.
+pub const SERVE_TEST_GRAPH_BUFFER_BYTES: usize = 1024;
+/// Malformed graph body served in serve status tests.
+pub const SERVE_TEST_MALFORMED_GRAPH_BODY: &str = "not-a-graph";
+/// Broken instance document written by the serve diff render-failure test.
+pub const SERVE_TEST_BROKEN_INSTANCE_TEXT: &str = ":\n- [\n";
+/// Double-encoded parent reference in the serve diff test.
+pub const SERVE_TEST_DOUBLE_ENCODED_PARENT_REFERENCE: &str = "HEAD%257E1";
+/// Stale file content planted into a reused checkout in the serve diff test.
+pub const SERVE_TEST_STALE_CHECKOUT_CONTENT: &str = "stale";
