@@ -416,3 +416,23 @@ pub const SERVE_TEST_BROKEN_INSTANCE_TEXT: &str = ":\n- [\n";
 pub const SERVE_TEST_DOUBLE_ENCODED_PARENT_REFERENCE: &str = "HEAD%257E1";
 /// Stale file content planted into a reused checkout in the serve diff test.
 pub const SERVE_TEST_STALE_CHECKOUT_CONTENT: &str = "stale";
+/// Git host API base url in workflow dispatcher tests.
+pub const WORKFLOW_TEST_BASE_URL: &str = "https://gitea.example";
+/// Owner and repository in workflow dispatcher tests.
+pub const WORKFLOW_TEST_REPOSITORY: &str = "owner/repo";
+/// Repository without an owner separator in workflow dispatcher tests.
+pub const WORKFLOW_TEST_INVALID_REPOSITORY: &str = "noslash";
+/// Workflow file name in workflow dispatcher tests.
+pub const WORKFLOW_TEST_WORKFLOW_NAME: &str = "deploy.yml";
+/// Run id existing before a dispatch in workflow dispatcher tests.
+pub const WORKFLOW_TEST_EXISTING_RUN_ID: u64 = 41;
+/// Run id created by a dispatch in workflow dispatcher tests.
+pub const WORKFLOW_TEST_NEW_RUN_ID: u64 = 42;
+/// Transport failure text in workflow dispatcher tests.
+pub const WORKFLOW_TEST_TRANSPORT_ERROR: &str = "connection refused";
+/// HTTP status text expected in workflow dispatcher errors.
+pub const WORKFLOW_TEST_HTTP_STATUS_TEXT: &str = "500";
+/// HTTP error status answered in workflow dispatcher tests.
+pub const WORKFLOW_TEST_HTTP_ERROR_STATUS: u16 = 500;
+/// Unknown run status word in workflow dispatcher tests.
+pub const WORKFLOW_TEST_UNKNOWN_STATUS: &str = "mystery";

@@ -2521,3 +2521,88 @@ pub const GIT_PORCELAIN_FLAG: &str = "--porcelain";
 pub const GRAPH_NODE_PUBLIC_ID_KEY: &str = "public_id";
 /// JSON key of the liveness state of one graph node document.
 pub const GRAPH_NODE_STATE_KEY: &str = "state";
+/// HTTP status of a response without a body.
+pub const HTTP_NO_CONTENT_STATUS: u16 = 204;
+/// Path prefix of the repository endpoints of the git host API.
+pub const WORKFLOW_API_REPOSITORIES_PREFIX: &str = "/repos/";
+/// Path segment of the workflow endpoints below one repository.
+pub const WORKFLOW_API_WORKFLOWS_PATH: &str = "/actions/workflows/";
+/// Path suffix dispatching one workflow.
+pub const WORKFLOW_API_DISPATCHES_SUFFIX: &str = "/dispatches";
+/// Path suffix listing the runs of one workflow.
+pub const WORKFLOW_API_RUNS_SUFFIX: &str = "/runs";
+/// Path prefix of the single-run endpoint below one repository.
+pub const WORKFLOW_API_RUN_PREFIX: &str = "/actions/runs/";
+/// JSON key of the reference of one workflow dispatch request.
+pub const WORKFLOW_DISPATCH_REF_KEY: &str = "ref";
+/// JSON key of the inputs of one workflow dispatch request.
+pub const WORKFLOW_DISPATCH_INPUTS_KEY: &str = "inputs";
+/// JSON key of the run list of one workflow runs document.
+pub const WORKFLOW_RUNS_KEY: &str = "workflow_runs";
+/// JSON key of the conclusion of one workflow run document.
+pub const WORKFLOW_RUN_CONCLUSION_KEY: &str = "conclusion";
+/// JSON key of the plan id dispatch input.
+pub const WORKFLOW_INPUT_PROJECTS_KEY: &str = "projects";
+/// JSON key of the base reference dispatch input.
+pub const WORKFLOW_INPUT_BASE_REFERENCE_KEY: &str = "base_reference";
+/// JSON key of the dry-run dispatch input.
+pub const WORKFLOW_INPUT_DRY_RUN_KEY: &str = "dry_run";
+/// JSON key of the data disposition dispatch input.
+pub const WORKFLOW_INPUT_DATA_DISPOSITION_KEY: &str = "data_disposition";
+/// JSON key of the ingress group dispatch input.
+pub const WORKFLOW_INPUT_INGRESS_KEY: &str = "ingress";
+/// Run status word of a run accepted but not started yet.
+pub const WORKFLOW_RUN_STATUS_QUEUED: &str = "queued";
+/// Run status word of a run waiting on approval or capacity.
+pub const WORKFLOW_RUN_STATUS_PENDING: &str = "pending";
+/// Run status word of a run requested but not scheduled.
+pub const WORKFLOW_RUN_STATUS_REQUESTED: &str = "requested";
+/// Run status word of a run waiting before its first job.
+pub const WORKFLOW_RUN_STATUS_WAITING: &str = "waiting";
+/// Run status word of a run executing on a runner.
+pub const WORKFLOW_RUN_STATUS_IN_PROGRESS: &str = "in_progress";
+/// Run status word of a run that reached its conclusion.
+pub const WORKFLOW_RUN_STATUS_COMPLETED: &str = "completed";
+/// Run conclusion word of a successful run.
+pub const WORKFLOW_RUN_CONCLUSION_SUCCESS: &str = "success";
+/// Run conclusion word of a failed run.
+pub const WORKFLOW_RUN_CONCLUSION_FAILURE: &str = "failure";
+/// Run conclusion word of a cancelled run.
+pub const WORKFLOW_RUN_CONCLUSION_CANCELLED: &str = "cancelled";
+/// Run conclusion word of a run skipped by its conditions.
+pub const WORKFLOW_RUN_CONCLUSION_SKIPPED: &str = "skipped";
+/// Message placeholder of the workflow name in workflow errors.
+pub const WORKFLOW_PLACEHOLDER: &str = "{workflow}";
+/// Message placeholder of the repository in workflow errors.
+pub const REPOSITORY_PLACEHOLDER: &str = "{repository}";
+/// Message placeholder of the run conclusion in workflow errors.
+pub const CONCLUSION_PLACEHOLDER: &str = "{conclusion}";
+/// Error template when the configured repository is not `owner/repository`.
+pub const WORKFLOW_INVALID_REPOSITORY_MESSAGE: &str = "invalid workflow repository `{repository}`";
+/// Error template when a workflow dispatch request cannot be sent.
+pub const WORKFLOW_DISPATCH_FAILED_MESSAGE: &str =
+    "cannot dispatch workflow `{workflow}` at `{path}`: {detail}";
+/// Error template when a workflow dispatch answers with an error status.
+pub const WORKFLOW_DISPATCH_STATUS_FAILED_MESSAGE: &str =
+    "cannot dispatch workflow `{workflow}` at `{path}`: HTTP {status}";
+/// Error template when the runs list request cannot be sent.
+pub const WORKFLOW_RUNS_LIST_FAILED_MESSAGE: &str =
+    "cannot list workflow runs at `{path}`: {detail}";
+/// Error template when a workflow request answers with an error status.
+pub const WORKFLOW_REQUEST_STATUS_FAILED_MESSAGE: &str =
+    "workflow request at `{path}` failed: HTTP {status}";
+/// Error template when the runs list body cannot be parsed.
+pub const WORKFLOW_RUNS_PARSE_FAILED_MESSAGE: &str =
+    "cannot parse workflow runs from `{path}`: {detail}";
+/// Error template when a dispatch created no new run.
+pub const WORKFLOW_RUN_NOT_CREATED_MESSAGE: &str =
+    "dispatch of workflow `{workflow}` created no run at `{path}`";
+/// Error template when one run cannot be fetched.
+pub const WORKFLOW_RUN_STATUS_FAILED_MESSAGE: &str =
+    "cannot fetch workflow run at `{path}`: {detail}";
+/// Error template when one run body cannot be parsed.
+pub const WORKFLOW_RUN_PARSE_FAILED_MESSAGE: &str =
+    "cannot parse workflow run from `{path}`: {detail}";
+/// Error template when one run reports an unrecognized status.
+pub const WORKFLOW_RUN_UNKNOWN_STATUS_MESSAGE: &str =
+    "unknown workflow run status `{status}` with conclusion `{conclusion}` at `{path}`";

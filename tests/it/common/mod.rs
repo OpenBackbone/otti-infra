@@ -208,6 +208,41 @@ impl HttpRequester for FakeHttpRequester {
     }
 }
 
+/// A scripted HTTP requester that can cross threads, for dispatchers
+/// holding `Box<dyn HttpRequester + Send + Sync>`.
+pub struct SendFakeHttpRequester {
+    /// Recorded requests, shared with the owning test.
+    pub requests: Arc<Mutex<Vec<HttpRequest>>>,
+    /// Scripted outcomes to replay in order.
+    pub outcomes: Arc<Mutex<VecDeque<Result<HttpResponse, String>>>>,
+}
+
+impl HttpRequester for SendFakeHttpRequester {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.requests
+            .lock()
+            .expect("fake requests lock")
+            .push(request.clone());
+        self.outcomes
+            .lock()
+            .expect("fake outcomes lock")
+            .pop_front()
+            .unwrap_or_else(|| Err("no scripted response".to_string()))
+    }
+}
+
+/// Builds one thread-crossing fake requester with scripted outcomes.
+pub fn build_send_fake_http_requester(
+    outcomes: Vec<Result<HttpResponse, String>>,
+) -> (SendFakeHttpRequester, Arc<Mutex<Vec<HttpRequest>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let requester = SendFakeHttpRequester {
+        requests: Arc::clone(&requests),
+        outcomes: Arc::new(Mutex::new(VecDeque::from(outcomes))),
+    };
+    (requester, requests)
+}
+
 /// Builds one scripted HTTP response with a raw body.
 pub fn build_http_response(status: u16, body: Vec<u8>) -> Result<HttpResponse, String> {
     Ok(HttpResponse {

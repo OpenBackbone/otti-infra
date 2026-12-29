@@ -1133,7 +1133,7 @@ fn push_json_unicode_escape(output: &mut String, codepoint: u32) {
 }
 
 /// Percent-quotes one path segment like Python `quote(value, safe="")`.
-fn quote_path_segment(value: &str) -> String {
+pub(crate) fn quote_path_segment(value: &str) -> String {
     let mut quoted = String::new();
     for byte in value.bytes() {
         match byte {
