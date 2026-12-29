@@ -315,6 +315,55 @@ fn checkout_reference_replaces_an_existing_destination() {
     assert_eq!(recorded.commands[3].argv[4], keys::GIT_ADD_ARG);
 }
 
+#[test]
+fn prune_checkouts_removes_only_stale_commit_directories() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let checkouts = directory.path().join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME);
+    std::fs::create_dir(&checkouts).expect("checkouts directory creates");
+    let stale = checkouts.join(test_keys::GIT_SYNC_TEST_STALE_COMMIT_ID);
+    let kept = checkouts.join(test_keys::GIT_SYNC_TEST_KEPT_COMMIT_ID);
+    let commit_named_file = checkouts.join(test_keys::GIT_SYNC_TEST_FILE_COMMIT_ID);
+    let unrelated_file = checkouts.join(test_keys::GIT_SYNC_TEST_UNRELATED_FILE_NAME);
+    let unrelated_directory = checkouts.join(test_keys::GIT_SYNC_TEST_UNRELATED_DIRECTORY_NAME);
+    let nested_file = unrelated_directory.join(test_keys::GIT_SYNC_TEST_UNRELATED_FILE_NAME);
+    std::fs::create_dir(&stale).expect("stale checkout creates");
+    std::fs::write(
+        stale.join(test_keys::GIT_SYNC_TEST_UNRELATED_FILE_NAME),
+        test_keys::GIT_SYNC_TEST_UNRELATED_CONTENT,
+    )
+    .expect("stale file writes");
+    std::fs::create_dir(&kept).expect("kept checkout creates");
+    std::fs::write(
+        &commit_named_file,
+        test_keys::GIT_SYNC_TEST_UNRELATED_CONTENT,
+    )
+    .expect("commit-named file writes");
+    std::fs::write(&unrelated_file, test_keys::GIT_SYNC_TEST_UNRELATED_CONTENT)
+        .expect("unrelated file writes");
+    std::fs::create_dir(&unrelated_directory).expect("unrelated directory creates");
+    std::fs::write(&nested_file, test_keys::GIT_SYNC_TEST_UNRELATED_CONTENT)
+        .expect("nested file writes");
+
+    let (sync, state) =
+        build_fake_sync(directory.path(), vec![build_ok_output(), build_ok_output()]);
+    let keep_names = [test_keys::GIT_SYNC_TEST_KEPT_COMMIT_ID.to_string()];
+    sync.prune_checkouts(&checkouts, &keep_names)
+        .expect("checkouts prune");
+
+    assert!(!stale.exists(), "stale checkout removed");
+    assert!(kept.exists(), "kept checkout retained");
+    assert!(
+        commit_named_file.exists(),
+        "commit-named file survives prune"
+    );
+    assert!(unrelated_file.exists(), "unrelated file survives prune");
+    assert!(nested_file.exists(), "unrelated directory survives prune");
+    let recorded = common::lock_fake_state(&state);
+    assert_eq!(recorded.commands.len(), 2);
+    assert_eq!(recorded.commands[0].argv[4], keys::GIT_REMOVE_ARG);
+    assert_eq!(recorded.commands[1].argv[4], keys::GIT_PRUNE_ARG);
+}
+
 /// Commits the tracked file with one content in the origin repository.
 fn commit_tracked_file(origin: &Path, content: &str) {
     std::fs::write(origin.join(test_keys::GIT_SYNC_TEST_FILE_NAME), content)
