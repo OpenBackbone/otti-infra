@@ -100,8 +100,6 @@ pub const INCLUDE_MANUAL_ARGUMENT: &str = "--include-manual";
 pub const CHANGED_FILE_ARGUMENT: &str = "--changed-file";
 /// CLI argument reading changed repository paths from stdin.
 pub const CHANGED_FILES_FROM_STDIN_ARGUMENT: &str = "--changed-files-from-stdin";
-/// Directory name of the instance config inside its repository root.
-pub const CONFIG_DIRECTORY_NAME: &str = "config";
 /// Relative config argument naming the parent directory's config directory.
 pub const PARENT_CONFIG_ARGUMENT: &str = "../config";
 /// Repository-relative changed path of the example config's `demo` workload.
@@ -406,3 +404,17 @@ pub const SERVE_TEST_GRAPH_SERVICE_NAME: &str = "svc-1";
 pub const SERVE_TEST_GRAPH_OTHER_PROJECT: &str = "other-project";
 /// Platform directory copied into the serve diff test repository.
 pub const SERVE_TEST_PLATFORM_DIRECTORY_NAME: &str = "platform";
+/// Ephemeral bind address of the fake graph server in serve tests.
+pub const SERVE_TEST_EPHEMERAL_BIND_ADDRESS: &str = "127.0.0.1:0";
+/// Read buffer size of the fake graph server in serve tests.
+pub const SERVE_TEST_GRAPH_BUFFER_BYTES: usize = 1024;
+/// Malformed graph body served in serve status tests.
+pub const SERVE_TEST_MALFORMED_GRAPH_BODY: &str = "not-a-graph";
+/// Broken instance document written by the serve diff render-failure test.
+pub const SERVE_TEST_BROKEN_INSTANCE_TEXT: &str = ":\n- [\n";
+/// Double-encoded parent reference in the serve diff test.
+pub const SERVE_TEST_DOUBLE_ENCODED_PARENT_REFERENCE: &str = "HEAD%257E1";
+/// Stale file planted into a reused checkout in the serve diff test.
+pub const SERVE_TEST_STALE_CHECKOUT_FILENAME: &str = "stale.txt";
+/// Stale file content planted into a reused checkout in the serve diff test.
+pub const SERVE_TEST_STALE_CHECKOUT_CONTENT: &str = "stale";

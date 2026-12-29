@@ -2513,3 +2513,7 @@ pub const SERVE_CONFIG_DIRECTORY_NAME: &str = "config";
 pub const SERVE_CHECKOUTS_DIRECTORY_NAME: &str = "checkouts";
 /// Offset of hexadecimal letter digits (`a`/`A` = 10) in digit values.
 pub const JSON_HEX_LETTER_OFFSET: u32 = 10;
+/// Git subcommand reading the working tree status.
+pub const GIT_STATUS_ARG: &str = "status";
+/// Git flag rendering status as stable machine-readable lines.
+pub const GIT_PORCELAIN_FLAG: &str = "--porcelain";

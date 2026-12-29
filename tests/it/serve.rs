@@ -602,7 +602,13 @@ fn build_graph_node(host_id: &str, name: &str, state: &str) -> Value {
 /// Serves one graph document on an ephemeral port; returns its base url
 /// and the captured first request text.
 fn spawn_graph_server(document: Value) -> (String, Arc<Mutex<String>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").expect("graph listener binds");
+    spawn_graph_server_text(document.to_string())
+}
+
+/// Serves one raw graph body on an ephemeral port.
+fn spawn_graph_server_text(body_text: String) -> (String, Arc<Mutex<String>>) {
+    let listener = TcpListener::bind(test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS)
+        .expect("graph listener binds");
     let address = listener.local_addr().expect("graph address reads");
     let captured = Arc::new(Mutex::new(String::new()));
     let captured_in_thread = Arc::clone(&captured);
@@ -612,14 +618,15 @@ fn spawn_graph_server(document: Value) -> (String, Arc<Mutex<String>>) {
                 test_keys::SERVE_TEST_IO_TIMEOUT_SECONDS,
             )));
             let mut received: Vec<u8> = Vec::new();
-            let mut chunk = [0u8; 1024];
+            let mut chunk = [0u8; test_keys::SERVE_TEST_GRAPH_BUFFER_BYTES];
             loop {
                 match stream.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(read) => {
                         received.extend_from_slice(&chunk[..read]);
                         let text = String::from_utf8_lossy(&received).into_owned();
-                        if text.contains("\r\n\r\n") {
+                        let header_end = format!("{}{}", keys::SERVE_CRLF, keys::SERVE_CRLF);
+                        if text.contains(&header_end) {
                             break;
                         }
                     }
@@ -628,7 +635,7 @@ fn spawn_graph_server(document: Value) -> (String, Arc<Mutex<String>>) {
             }
             *captured_in_thread.lock().expect("capture locks") =
                 String::from_utf8_lossy(&received).into_owned();
-            let body = document.to_string();
+            let body = body_text;
             let mut head = String::new();
             head.push_str(keys::SERVE_HTTP_VERSION);
             head.push(' ');
@@ -727,6 +734,24 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
     assert!(targets.len() >= 2, "at least two declared targets");
     let alive_target = &targets[0];
     let stopped_target = &targets[1];
+    let mut two_segment = serde_json::Map::new();
+    two_segment.insert(
+        "public_id".to_string(),
+        Value::String(format!(
+            "{}{}{}",
+            read_target_field(stopped_target, keys::HOST_KEY),
+            keys::PATH_SEPARATOR,
+            read_target_field(stopped_target, keys::NAME_KEY)
+        )),
+    );
+    two_segment.insert(
+        keys::KIND_KEY.to_string(),
+        Value::String(keys::GRAPH_NODE_KIND_CONTAINER.to_string()),
+    );
+    two_segment.insert(
+        "state".to_string(),
+        Value::String(keys::GRAPH_NODE_STATE_ALIVE.to_string()),
+    );
     let mut document = serde_json::Map::new();
     document.insert(
         "revision".to_string(),
@@ -750,6 +775,7 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
                 test_keys::SERVE_TEST_GRAPH_OTHER_PROJECT,
                 keys::GRAPH_NODE_STATE_ALIVE,
             ),
+            Value::Object(two_segment),
         ]),
     );
     let (server_url, captured) = spawn_graph_server(Value::Object(document));
@@ -767,7 +793,12 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
     );
     assert_otti_available(&body, true);
     let request_text = captured.lock().expect("capture locks").clone();
-    let expected_target = format!("{} {}", keys::HTTP_METHOD_GET, keys::OTTI_GRAPH_PATH);
+    let expected_target = format!(
+        "{}{}{}",
+        keys::HTTP_METHOD_GET,
+        keys::DIFF_LINE_PREFIX_SPACE,
+        keys::OTTI_GRAPH_PATH
+    );
     assert!(
         request_text.contains(&expected_target),
         "graph requested: {request_text}"
@@ -796,22 +827,25 @@ fn status_with_unreachable_otti_reports_unavailable() {
     assert_otti_available(&body, false);
 }
 
-/// Builds one origin repository with two commits differing in one host address.
-fn build_diff_origin() -> (tempfile::TempDir, String, String) {
-    let origin_root = tempfile::tempdir().expect("tempdir");
-    let origin = origin_root.path();
-    common::copy_directory(
-        &common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME),
-        &origin.join(keys::SERVE_CONFIG_DIRECTORY_NAME),
+#[test]
+fn status_with_malformed_graph_reports_unavailable() {
+    let (_directory, mut state) = build_example_state();
+    let (server_url, _captured) =
+        spawn_graph_server_text(test_keys::SERVE_TEST_MALFORMED_GRAPH_BODY.to_string());
+    state.arguments.otti_server = Some(server_url);
+    state.arguments.otti_read_token = test_keys::SERVE_TEST_OTTI_READ_TOKEN.to_string();
+
+    let body = serve_status_body(&state);
+    assert!(!read_string_array(&body, keys::SERVE_DECLARED_KEY).is_empty());
+    assert_otti_available(&body, false);
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_ALIVE_KEY),
+        Vec::<String>::new()
     );
-    common::copy_directory(
-        &common::constant::fixture_directory(test_keys::REPOSITORY_EXAMPLE_NAME)
-            .join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
-        &origin.join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
-    );
-    common::run_git_command(origin, &[keys::GIT_INIT_ARG.to_string()]);
-    common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
-    let first_sha = get_head_sha(origin);
+}
+
+/// Edits the second commit of one diff origin by replacing one host address.
+fn edit_host_address(origin: &Path) {
     let hosts_path = origin
         .join(keys::SERVE_CONFIG_DIRECTORY_NAME)
         .join(keys::HOSTS_FILE);
@@ -828,27 +862,60 @@ fn build_diff_origin() -> (tempfile::TempDir, String, String) {
         ),
     )
     .expect("hosts file writes");
+}
+
+/// Edits the second commit of one diff origin by breaking its instance document.
+fn break_instance_config(origin: &Path) {
+    let instance_path = origin
+        .join(keys::SERVE_CONFIG_DIRECTORY_NAME)
+        .join(keys::INSTANCE_FILE);
+    std::fs::write(&instance_path, test_keys::SERVE_TEST_BROKEN_INSTANCE_TEXT)
+        .expect("instance file writes");
+}
+
+/// Builds one origin repository with two commits; the second commit is
+/// produced by the given edit applied to the repository root.
+fn build_diff_origin(edit_second_commit: fn(&Path)) -> (tempfile::TempDir, String, String) {
+    let origin_root = tempfile::tempdir().expect("tempdir");
+    let origin = origin_root.path();
+    common::copy_directory(
+        &common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME),
+        &origin.join(keys::SERVE_CONFIG_DIRECTORY_NAME),
+    );
+    common::copy_directory(
+        &common::constant::fixture_directory(test_keys::REPOSITORY_EXAMPLE_NAME)
+            .join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
+        &origin.join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
+    );
+    common::run_git_command(origin, &[keys::GIT_INIT_ARG.to_string()]);
+    common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
+    let first_sha = get_head_sha(origin);
+    edit_second_commit(origin);
     common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_SECOND_CONTENT);
     let second_sha = get_head_sha(origin);
     assert_ne!(first_sha, second_sha);
     (origin_root, first_sha, second_sha)
 }
 
-#[test]
-fn diff_between_references_reports_changed_files_and_unified_diff() {
-    let (origin_root, first_sha, second_sha) = build_diff_origin();
-    let origin = origin_root.path();
-    let state_root = tempfile::tempdir().expect("tempdir");
-    let mut state = build_serve_state(
-        state_root.path(),
-        &origin.join(keys::SERVE_CONFIG_DIRECTORY_NAME),
-    );
+/// Builds one serve state whose git sync clones the given origin repository.
+fn build_diff_state(origin: &Path, state_root: &Path) -> (ServeState, tempfile::TempDir) {
+    let config_directory = common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME);
+    let mut state = build_serve_state(state_root, &config_directory);
     let clone_root = tempfile::tempdir().expect("tempdir");
     state.git_sync = GitSync::new(
         Box::new(SystemProcessRunner),
         clone_root.path().to_path_buf(),
         origin.display().to_string(),
     );
+    (state, clone_root)
+}
+
+#[test]
+fn diff_between_references_reports_changed_files_and_unified_diff() {
+    let (origin_root, first_sha, second_sha) = build_diff_origin(edit_host_address);
+    let origin = origin_root.path();
+    let state_root = tempfile::tempdir().expect("tempdir");
+    let (state, _clone_root) = build_diff_state(origin, state_root.path());
 
     let query = build_query(&[
         (keys::SERVE_FROM_KEY, first_sha.as_str()),
@@ -919,4 +986,61 @@ fn diff_between_references_reports_changed_files_and_unified_diff() {
         unknown_error.contains("cannot resolve reference"),
         "unknown reference reported: {unknown_error}"
     );
+
+    let double_encoded_query = build_query(&[
+        (
+            keys::SERVE_FROM_KEY,
+            test_keys::SERVE_TEST_DOUBLE_ENCODED_PARENT_REFERENCE,
+        ),
+        (keys::SERVE_TO_KEY, keys::GIT_HEAD_ARG),
+    ]);
+    let double_encoded = serve_get_with_query(&state, keys::SERVE_DIFF_PATH, &double_encoded_query);
+    assert_eq!(double_encoded.status, keys::HTTP_ERROR_STATUS_MINIMUM);
+
+    let checkout = state
+        .arguments
+        .state_directory
+        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
+        .join(&first_sha);
+    let stale_path = checkout.join(test_keys::SERVE_TEST_STALE_CHECKOUT_FILENAME);
+    std::fs::write(&stale_path, test_keys::SERVE_TEST_STALE_CHECKOUT_CONTENT)
+        .expect("stale file writes");
+    let tracked_path = checkout
+        .join(keys::SERVE_CONFIG_DIRECTORY_NAME)
+        .join(keys::HOSTS_FILE);
+    let tracked_text = std::fs::read_to_string(&tracked_path).expect("tracked file reads");
+    std::fs::write(
+        &tracked_path,
+        format!(
+            "{}{}",
+            tracked_text,
+            test_keys::SERVE_TEST_STALE_CHECKOUT_CONTENT
+        ),
+    )
+    .expect("tracked file writes");
+    let repeated = serve_get_with_query(&state, keys::SERVE_DIFF_PATH, &query);
+    assert_eq!(repeated.status, keys::HTTP_OK_STATUS);
+    assert_diff_references(&read_json(&repeated), &first_sha, &second_sha);
+    assert!(!stale_path.exists(), "dirty checkout replaced before reuse");
+}
+
+#[test]
+fn diff_with_broken_instance_reports_bad_request() {
+    let (origin_root, first_sha, second_sha) = build_diff_origin(break_instance_config);
+    let origin = origin_root.path();
+    let state_root = tempfile::tempdir().expect("tempdir");
+    let (state, _clone_root) = build_diff_state(origin, state_root.path());
+    let query = build_query(&[
+        (keys::SERVE_FROM_KEY, first_sha.as_str()),
+        (keys::SERVE_TO_KEY, second_sha.as_str()),
+    ]);
+
+    let response = serve_get_with_query(&state, keys::SERVE_DIFF_PATH, &query);
+    assert_eq!(response.status, keys::HTTP_ERROR_STATUS_MINIMUM);
+    let body = read_json(&response);
+    let message = body
+        .get(keys::ERROR_KEY)
+        .and_then(Value::as_str)
+        .expect("error message present");
+    assert!(!message.is_empty(), "render failure reported");
 }

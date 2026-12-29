@@ -209,11 +209,15 @@ impl GitSync {
 
     /// Builds one git argument list run against the local checkout.
     fn build_repository_arguments(&self, tail: Vec<String>) -> Vec<String> {
-        let mut arguments = vec![
-            keys::GIT_PROGRAM.to_string(),
-            keys::GIT_CWD_ARG.to_string(),
-            self.repository_directory.display().to_string(),
-        ];
+        self.build_directory_arguments(&self.repository_directory.clone(), tail)
+    }
+
+    /// Builds one git argument list run against one directory.
+    fn build_directory_arguments(&self, directory: &Path, tail: Vec<String>) -> Vec<String> {
+        let mut arguments = Vec::with_capacity(tail.len() + 3);
+        arguments.push(keys::GIT_PROGRAM.to_string());
+        arguments.push(keys::GIT_CWD_ARG.to_string());
+        arguments.push(directory.display().to_string());
         arguments.extend(tail);
         arguments
     }
@@ -235,6 +239,47 @@ impl GitSync {
                 _ => Err(build_error(&get_output_detail(&output))),
             },
             Err(detail) => Err(build_error(&detail)),
+        }
+    }
+
+    /// Returns whether one checkout sits cleanly at one commit.
+    ///
+    /// A checkout is reused only when its HEAD is the requested commit
+    /// and its working tree is clean; anything else is replaced.
+    pub fn is_checkout_at(&self, directory: &Path, sha: &str) -> bool {
+        let head = self.run_git_checked(
+            self.build_directory_arguments(
+                directory,
+                vec![
+                    keys::GIT_REV_PARSE_ARG.to_string(),
+                    keys::GIT_HEAD_ARG.to_string(),
+                ],
+            ),
+            None,
+            keys::GIT_SYNC_TIMEOUT_SECONDS,
+            |detail| build_resolve_error(sha, detail),
+        );
+        let status = self.run_git_checked(
+            self.build_directory_arguments(
+                directory,
+                vec![
+                    keys::GIT_STATUS_ARG.to_string(),
+                    keys::GIT_PORCELAIN_FLAG.to_string(),
+                ],
+            ),
+            None,
+            keys::GIT_SYNC_TIMEOUT_SECONDS,
+            |detail| build_resolve_error(sha, detail),
+        );
+        match (head, status) {
+            (Ok(head_output), Ok(status_output)) => {
+                let head_owned = String::from_utf8_lossy(&head_output.stdout).into_owned();
+                let head_text = strip_python_whitespace(&head_owned);
+                let status_owned = String::from_utf8_lossy(&status_output.stdout).into_owned();
+                let status_text = strip_python_whitespace(&status_owned);
+                head_text == sha && status_text.is_empty()
+            }
+            _ => false,
         }
     }
 

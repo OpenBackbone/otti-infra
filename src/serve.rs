@@ -415,10 +415,10 @@ fn node_matches_target(node: &crate::drift::GraphNode, target: &Target) -> bool 
     match node.kind == keys::GRAPH_NODE_KIND_CONTAINER {
         false => false,
         true => {
-            let mut segments = node.public_id.split(keys::PATH_SEPARATOR);
-            match (segments.next(), segments.next()) {
-                (Some(host_id), Some(project)) => {
-                    host_id == target.host_id && project == target.name
+            let segments: Vec<&str> = node.public_id.split(keys::PATH_SEPARATOR).collect();
+            match segments.as_slice() {
+                [host_id, project, service] => {
+                    !service.is_empty() && *host_id == target.host_id && *project == target.name
                 }
                 _ => false,
             }
@@ -510,7 +510,7 @@ fn build_diff_body(
 /// Renders the outputs of one resolved commit from its checkout.
 fn render_reference(state: &ServeState, sha: &str) -> Result<RenderedOutputs, String> {
     let checkout = get_checkout_directory(state, sha);
-    match checkout.join(keys::GIT_REPOSITORY_MARKER).exists() {
+    match state.git_sync.is_checkout_at(&checkout, sha) {
         true => {}
         false => {
             state
