@@ -106,6 +106,12 @@ impl OttiClient {
         let Some(id_value) = change_id else {
             return Err(OttiError::new(keys::OTTI_OPEN_MISSING_ID_MESSAGE));
         };
+        if let Value::Number(number) = id_value
+            && number.as_i64().is_none()
+            && number.as_u64().is_none()
+        {
+            return Err(OttiError::new(keys::OTTI_OPEN_UNSUPPORTED_ID_MESSAGE));
+        }
         let id_text = convert_json_value_to_text(id_value);
         if strip_python_whitespace(&id_text).is_empty() {
             return Err(OttiError::new(keys::OTTI_OPEN_MISSING_ID_MESSAGE));
@@ -253,11 +259,5 @@ pub(crate) fn convert_json_value_to_text(value: &Value) -> String {
 
 /// Returns the text truncated to at most `limit` Unicode scalar values.
 fn truncate_characters(text: &str, limit: usize) -> String {
-    let mut characters = text.chars();
-    let prefix: String = characters.by_ref().take(limit).collect();
-    if characters.next().is_some() {
-        prefix
-    } else {
-        text.to_string()
-    }
+    text.chars().take(limit).collect()
 }

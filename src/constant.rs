@@ -1576,6 +1576,9 @@ pub const OTTI_OPEN_NOT_OBJECT_MESSAGE: &str = "Otti open change response must b
 /// Open-change missing-id message of the Otti client.
 pub const OTTI_OPEN_MISSING_ID_MESSAGE: &str =
     "Otti open change response did not include a change id";
+/// Open-change unsupported numeric id message of the Otti client.
+pub const OTTI_OPEN_UNSUPPORTED_ID_MESSAGE: &str =
+    "Otti open change response id must be a string or an exact 64-bit integer";
 /// Description of an empty HTTP response body.
 pub const EMPTY_RESPONSE_BODY_MESSAGE: &str = "empty response body";
 /// Description of a non-JSON HTTP response body.

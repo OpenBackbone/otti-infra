@@ -135,38 +135,51 @@ fn rejects_bom_prefixed_body_like_python() {
     assert_invalid_json_fixture("bom_open.json");
 }
 
-/// Rejects non-RFC-8259 numeric literals and parses large integers as floats.
+/// Asserts a 200 fixture body is rejected as an unsupported numeric change id.
+fn assert_unsupported_id_fixture(file_name: &str) {
+    let (client, _requests) = build_client(vec![ok_fixture(file_name)]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("unsupported numeric id rejected");
+    assert_eq!(
+        error.message,
+        otti_infra::constant::OTTI_OPEN_UNSUPPORTED_ID_MESSAGE,
+        "case {file_name}"
+    );
+}
+
+/// Rejects non-RFC-8259 numeric literals and lossy/out-of-range numeric ids.
 #[test]
 fn opens_python_numeric_ids() {
     for file_name in ["open_nan_id.json", "open_infinity_id.json"] {
         assert_invalid_json_fixture(file_name);
     }
-
-    let (client, _requests) = build_client(vec![ok_fixture("open_bigint_id.json")]);
-    let id = client
-        .open_change("intent", "actor", &[])
-        .expect("large integer parsed as float by serde_json");
-    assert_eq!(id, "1.2345678901234568e+29");
+    assert_unsupported_id_fixture("open_bigint_id.json");
 }
 
-/// Renders a float id via `serde_json`.
+/// Rejects a floating-point id instead of sending a rounded identifier.
 #[test]
 fn opens_tie_float_id_like_python() {
-    let (client, _requests) = build_client(vec![ok_fixture("open_tie_float_id.json")]);
-    let id = client
-        .open_change("intent", "actor", &[])
-        .expect("open succeeds");
-    assert_eq!(id, "1000000000000000.4");
+    assert_unsupported_id_fixture("open_tie_float_id.json");
 }
 
-/// Renders a power-of-two float id via `serde_json`.
+/// Rejects a power-of-two float id instead of sending a rounded identifier.
 #[test]
 fn opens_power_of_two_id_like_python() {
-    let (client, _requests) = build_client(vec![ok_fixture("open_power_of_two_id.json")]);
+    assert_unsupported_id_fixture("open_power_of_two_id.json");
+}
+
+/// Accepts an exact 64-bit integer change id without loss of precision.
+#[test]
+fn opens_exact_integer_id() {
+    let (client, _requests) = build_client(vec![crate::common::build_http_response(
+        otti_infra::constant::HTTP_OK_STATUS,
+        br#"{"id": 9007199254740993}"#.to_vec(),
+    )]);
     let id = client
         .open_change("intent", "actor", &[])
-        .expect("open succeeds");
-    assert_eq!(id, "5.960464477539063e-8");
+        .expect("exact integer id accepted");
+    assert_eq!(id, "9007199254740993");
 }
 
 /// Rejects an oversized integer via `serde_json`.
