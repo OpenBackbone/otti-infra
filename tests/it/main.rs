@@ -6,6 +6,7 @@ mod cli;
 mod common;
 mod config;
 mod diff;
+mod drift;
 mod git_sync;
 mod op_log;
 mod otti_client;

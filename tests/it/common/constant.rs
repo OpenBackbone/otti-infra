@@ -402,6 +402,8 @@ pub const SERVE_TEST_GRAPH_REVISION: &str = "test-revision";
 pub const SERVE_TEST_GRAPH_SERVICE_NAME: &str = "svc-1";
 /// Project segment of the unrelated fake graph node in status tests.
 pub const SERVE_TEST_GRAPH_OTHER_PROJECT: &str = "other-project";
+pub const SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID: &str = "ghost-host/other-project/svc-1";
+pub const SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS: u64 = 1;
 /// Platform directory copied into the serve diff test repository.
 pub const SERVE_TEST_PLATFORM_DIRECTORY_NAME: &str = "platform";
 /// Ephemeral bind address of the fake graph server in serve tests.
@@ -424,6 +426,12 @@ pub const WORKFLOW_TEST_REPOSITORY: &str = "owner/repo";
 pub const WORKFLOW_TEST_INVALID_REPOSITORY: &str = "noslash";
 /// Workflow file name in workflow dispatcher tests.
 pub const WORKFLOW_TEST_WORKFLOW_NAME: &str = "deploy.yml";
+pub const DRIFT_TEST_LABEL_ALPHA: &str = "workload:alpha";
+pub const DRIFT_TEST_LABEL_BETA: &str = "workload:beta";
+pub const DRIFT_TEST_LABEL_GAMMA: &str = "workload:gamma";
+pub const DRIFT_TEST_WATCHED_ETAG: &str = "rev-1";
+pub const DRIFT_TEST_CURRENT_ETAG: &str = "rev-2";
+pub const DRIFT_TEST_SERVER_URL: &str = "https://otti.example";
 pub const WORKFLOW_TEST_EXCLUDED_PROJECT: &str = "legacy";
 /// Run id existing before a dispatch in workflow dispatcher tests.
 pub const WORKFLOW_TEST_EXISTING_RUN_ID: u64 = 41;

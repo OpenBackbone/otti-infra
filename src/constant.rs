@@ -2707,8 +2707,7 @@ pub const SERVE_REASON_UNPROCESSABLE_ENTITY: &str = "Unprocessable Entity";
 /// Error when an apply executes while another apply owns the lifecycle.
 pub const SERVE_APPLY_IN_PROGRESS_MESSAGE: &str = "an apply is already in progress";
 /// Message naming a post-dispatch op log append failure.
-pub const SERVE_APPLY_RECORD_FAILED_MESSAGE: &str =
-    "cannot record apply outcome in op log: {error}";
+pub const SERVE_OP_LOG_RECORD_FAILED_MESSAGE: &str = "cannot record outcome in op log: {error}";
 /// Months in one five-month block of the civil calendar conversion.
 pub const SERVE_TIMESTAMP_MONTH_BLOCK_MONTHS: u64 = 5;
 /// Offset of the month-block step of the civil calendar conversion.
@@ -2721,3 +2720,23 @@ pub const SERVE_TIMESTAMP_CENTURY_YEARS: u64 = 100;
 pub const SERVE_TIMESTAMP_MONTH_PRIME_YEAR_END_OFFSET: u64 = 9;
 /// Months from a March-based month prime to its calendar month.
 pub const SERVE_TIMESTAMP_MONTH_PRIME_OFFSET: u64 = 3;
+/// HTTP status of a conditional request whose watched revision is current.
+pub const HTTP_NOT_MODIFIED_STATUS: u16 = 304;
+/// Request header carrying the watched graph revision etag.
+pub const HTTP_IF_NONE_MATCH_HEADER: &str = "If-None-Match";
+/// Response header name of the current graph revision etag, lowercased.
+pub const HTTP_ETAG_HEADER_NAME: &str = "etag";
+/// JSON key of the revision of one graph document.
+pub const GRAPH_REVISION_KEY: &str = "revision";
+/// JSON key of the nodes of one graph document.
+pub const GRAPH_NODES_KEY: &str = "nodes";
+/// Path of the report-only drift sweep endpoint.
+pub const SERVE_DRIFT_PATH: &str = "/drift";
+/// JSON key of the missing labels of a drift report.
+pub const SERVE_MISSING_KEY: &str = "missing";
+/// Op log operation name of a detected drift change.
+pub const SERVE_DRIFT_OPERATION: &str = "drift";
+/// Op log result word of a detected drift change.
+pub const SERVE_DRIFT_RESULT_DETECTED: &str = "detected";
+/// Seconds between background graph watch polls.
+pub const SERVE_DRIFT_WATCH_INTERVAL_SECONDS: u64 = 45;
