@@ -2,13 +2,14 @@
 
 [advisories]
 # Every RustSec advisory fails the check, including unmaintained and yanked crates.
+yanked = "deny"
 ignore = []
 
 [licenses]
 # Permissive licences compatible with Apache-2.0. Add one only with the crate
 # that needs it, and name that crate in the PR.
-# BSD-3-Clause: encoding_rs / regex-related transitive deps.
-# CDLA-Permissive-2.0: webpki-root-certs / webpki-roots (via ureq rustls verifier).
+# BSD-3-Clause: aws-lc-sys and subtle (via ureq rustls verifier).
+# CDLA-Permissive-2.0: webpki-roots (via ureq rustls verifier).
 # ISC: aws-lc-rs / rustls-webpki / untrusted (via ureq rustls verifier).
 # MIT-0: borrow-or-share (via fluent-uri -> referencing -> jsonschema).
 # Unicode-3.0: unicode-ident (proc-macro dependency via serde / thiserror).
