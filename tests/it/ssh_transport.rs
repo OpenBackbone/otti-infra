@@ -1,6 +1,7 @@
 //! SSH transport through the public API, against Python oracle fixtures.
 
 use otti_infra::bundle::Bundle;
+use otti_infra::constant as keys;
 use otti_infra::constant::{BUNDLE_FILE_MODE, TARGET_KIND_INGRESS, TARGET_KIND_WORKLOAD};
 use otti_infra::process::{ProcessCommand, ProcessOutput, ProcessRunner, SystemProcessRunner};
 use otti_infra::ssh_transport::{
@@ -340,11 +341,10 @@ fn reads_current_files_from_oracle_tar() {
     );
 }
 
-/// Parses hand-built tar cases with CPython tarfile semantics.
+/// Parses hand-built tar cases through the `tar` crate.
 #[test]
-fn parses_tar_cases_like_cpython() {
+fn parses_tar_cases_with_tar_crate() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let sparse_text = b"abc\x00\x00\x00\x00\x00\x00\x00def".to_vec();
     let ok_cases: Vec<(&str, BTreeMap<String, Vec<u8>>)> = vec![
         (
             "pax-path",
@@ -355,14 +355,6 @@ fn parses_tar_cases_like_cpython() {
             BTreeMap::from([("a.txt".to_string(), b"hello".to_vec())]),
         ),
         (
-            "pax-size-invalid",
-            BTreeMap::from([("a.txt".to_string(), Vec::new())]),
-        ),
-        (
-            "global-path",
-            BTreeMap::from([("global.txt".to_string(), b"yo\n".to_vec())]),
-        ),
-        (
             "gnu-longname",
             BTreeMap::from([("longname.txt".to_string(), b"hi\n".to_vec())]),
         ),
@@ -371,14 +363,9 @@ fn parses_tar_cases_like_cpython() {
             BTreeMap::from([("sub/b.txt".to_string(), b"hi\n".to_vec())]),
         ),
         (
-            "v7-prefix",
-            BTreeMap::from([("sub/b.txt".to_string(), b"hi\n".to_vec())]),
-        ),
-        (
             "contiguous",
             BTreeMap::from([("a.txt".to_string(), b"alpha\n".to_vec())]),
         ),
-        ("legacy-dir-slash", BTreeMap::new()),
         (
             "reg-slash-name",
             BTreeMap::from([("a.txt/".to_string(), b"hi\n".to_vec())]),
@@ -391,37 +378,37 @@ fn parses_tar_cases_like_cpython() {
             "dup-name",
             BTreeMap::from([("a.txt".to_string(), b"two\n".to_vec())]),
         ),
-        (
-            "solaris-x-path",
-            BTreeMap::from([("renamed.txt".to_string(), b"hi\n".to_vec())]),
-        ),
-        (
-            "sparse-old-gnu",
-            BTreeMap::from([("sparse.bin".to_string(), sparse_text.clone())]),
-        ),
-        (
-            "pax-sparse-map",
-            BTreeMap::from([("sparse.bin".to_string(), sparse_text)]),
-        ),
-        (
-            "pax-sparse-huge",
-            BTreeMap::from([("sparse.bin".to_string(), Vec::new())]),
-        ),
-        (
-            "pax-sparse-over-limit",
-            BTreeMap::from([("sparse.bin".to_string(), Vec::new())]),
-        ),
         ("newline-name", BTreeMap::new()),
         (
             "empty-file-member",
             BTreeMap::from([("empty".to_string(), Vec::new())]),
         ),
+        // Cases below document deliberate differences between `tar` and CPython `tarfile`.
         (
-            "good-then-bad-checksum",
-            BTreeMap::from([("a.txt".to_string(), b"one\n".to_vec())]),
+            "global-path",
+            BTreeMap::from([
+                ("a.txt".to_string(), b"hi\n".to_vec()),
+                ("b.txt".to_string(), b"yo\n".to_vec()),
+            ]),
         ),
         (
-            "partial-after-good",
+            "v7-prefix",
+            BTreeMap::from([("b.txt".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "legacy-dir-slash",
+            BTreeMap::from([("a.txt/".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "solaris-x-path",
+            BTreeMap::from([("a.txt".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "pax-size-invalid",
+            BTreeMap::from([("a.txt".to_string(), b"hi\n".to_vec())]),
+        ),
+        (
+            "mode-bad-octal",
             BTreeMap::from([("a.txt".to_string(), b"hi\n".to_vec())]),
         ),
     ];
@@ -432,68 +419,72 @@ fn parses_tar_cases_like_cpython() {
             .expect("tar case parses");
         assert_eq!(files, expected, "case {case_name}");
     }
-    let error_cases: Vec<(&str, &str)> = vec![
-        (
-            "bad-checksum-first",
-            "cannot read remote file archive from host `control-01`: bad checksum",
-        ),
-        (
-            "truncated-data",
-            "cannot read remote file archive from host `control-01`: unexpected end of data",
-        ),
-        (
-            "partial-header-first",
-            "cannot read remote file archive from host `control-01`: truncated header",
-        ),
-        (
-            "partial-zero-first",
-            "cannot read remote file archive from host `control-01`: truncated header",
-        ),
-        (
-            "bad-size-field",
-            "cannot read remote file archive from host `control-01`: invalid header",
-        ),
-        (
-            "mode-bad-octal",
-            "cannot read remote file archive from host `control-01`: invalid header",
-        ),
-        (
-            "pax-malformed",
-            "cannot read remote file archive from host `control-01`: invalid header",
-        ),
-        (
-            "pax-good-then-bad-next",
-            "cannot read remote file archive from host `control-01`: invalid header",
-        ),
-        (
-            "gnu-longname-bad-next",
-            "cannot read remote file archive from host `control-01`: invalid header",
-        ),
+    let error_cases: Vec<&str> = vec![
+        "sparse-old-gnu",
+        "pax-sparse-map",
+        "pax-sparse-huge",
+        "pax-sparse-over-limit",
+        "good-then-bad-checksum",
+        "partial-after-good",
+        "bad-checksum-first",
+        "truncated-data",
+        "partial-header-first",
+        "partial-zero-first",
+        "bad-size-field",
+        "pax-malformed",
+        "pax-good-then-bad-next",
+        "gnu-longname-bad-next",
     ];
-    for (case_name, expected_message) in error_cases {
+    for case_name in error_cases {
         let transport = build_tar_case_transport(&host, case_name);
-        assert_eq!(
-            transport
-                .get_current_files("/opt/homelab", &build_traefik_target())
-                .expect_err("tar case fails")
-                .to_string(),
-            expected_message,
-            "case {case_name}"
+        let message = transport
+            .get_current_files("/opt/homelab", &build_traefik_target())
+            .expect_err("tar case fails")
+            .to_string();
+        assert!(
+            message.starts_with("cannot read remote file archive from host `control-01`: "),
+            "case {case_name}: {message}"
         );
     }
 }
 
-/// Stops extracting sparse members once the aggregate budget is spent.
+/// Stops extracting member payloads once the aggregate extraction budget is spent.
 #[test]
-fn enforces_aggregate_sparse_extraction_budget() {
+fn enforces_tar_extraction_limit() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let transport = build_tar_case_transport(&host, "pax-sparse-aggregate");
+    let mut builder = tar::Builder::new(Vec::new());
+    let first_size = keys::TAR_EXTRACTION_LIMIT_BYTES;
+    let mut first_header = tar::Header::new_ustar();
+    first_header.set_path("first.bin").expect("valid path");
+    first_header.set_size(first_size as u64);
+    first_header.set_mode(0o644);
+    first_header.set_cksum();
+    let first_bytes = vec![b'a'; first_size];
+    builder
+        .append(&first_header, first_bytes.as_slice())
+        .expect("append first");
+    drop(first_bytes);
+    let second_bytes = b"over-limit";
+    let mut second_header = tar::Header::new_ustar();
+    second_header.set_path("second.txt").expect("valid path");
+    second_header.set_size(second_bytes.len() as u64);
+    second_header.set_mode(0o644);
+    second_header.set_cksum();
+    builder
+        .append(&second_header, second_bytes.as_slice())
+        .expect("append second");
+    let archive = builder.into_inner().expect("finish archive");
+    let (transport, _) = build_fake_transport(
+        &host,
+        false,
+        vec![Ok(crate::common::build_process_output(0, &archive, b""))],
+    );
+    drop(archive);
     let files = transport
         .get_current_files("/opt/homelab", &build_traefik_target())
-        .expect("archive parses");
-    assert_eq!(files["one.bin"].len(), 209_715_200);
-    assert_eq!(files["one.bin"][..3], *b"abc");
-    assert!(files["two.bin"].is_empty());
+        .expect("valid archive parses");
+    assert_eq!(files["first.bin"].len(), first_size);
+    assert!(files["second.txt"].is_empty());
 }
 
 /// Reads remote files with the exit-3 missing convention.

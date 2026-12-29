@@ -178,6 +178,18 @@ impl SshTransport {
             ],
         )
     }
+
+    /// Builds one target-scoped remote script from a preamble + directory template.
+    fn build_directory_script(&self, template: &str, remote_dir: &str, target: &Target) -> String {
+        let directory = get_target_directory(remote_dir, target);
+        build_templated_text(
+            template,
+            &[
+                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
+                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
+            ],
+        )
+    }
 }
 
 impl RemoteTransport for SshTransport {
@@ -230,14 +242,8 @@ impl RemoteTransport for SshTransport {
         target: &Target,
         bundle: &Bundle,
     ) -> Result<(), TransportError> {
-        let directory = get_target_directory(remote_dir, target);
-        let script = build_templated_text(
-            keys::STAGE_BUNDLE_SCRIPT_TEMPLATE,
-            &[
-                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
-                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
-            ],
-        );
+        let script =
+            self.build_directory_script(keys::STAGE_BUNDLE_SCRIPT_TEMPLATE, remote_dir, target);
         let tar_bytes = bundle.build_tar_bytes();
         let output = self.run_process(&script, Some(&tar_bytes))?;
         if output.returncode != 0 {
@@ -256,13 +262,10 @@ impl RemoteTransport for SshTransport {
         remote_dir: &str,
         target: &Target,
     ) -> Result<BTreeMap<String, Vec<u8>>, TransportError> {
-        let directory = get_target_directory(remote_dir, target);
-        let script = build_templated_text(
+        let script = self.build_directory_script(
             keys::READ_CURRENT_FILES_SCRIPT_TEMPLATE,
-            &[
-                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
-                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
-            ],
+            remote_dir,
+            target,
         );
         let output = self.run_process(&script, None)?;
         if output.returncode != 0 {
@@ -497,14 +500,9 @@ pub fn get_env_redact_values(content: &[u8], all_values: bool) -> Vec<String> {
     let pattern = get_secret_key_name_cache();
     let mut ordered_keys: Vec<&String> = Vec::new();
     for raw_line in split_env_lines(&text) {
-        let stripped = strip_python_whitespace(&raw_line);
-        if stripped.is_empty() || stripped.starts_with('#') {
-            continue;
-        }
-        let Some(equals_index) = stripped.find(keys::ENV_EQUALS_SIGN) else {
+        let Some((key, _)) = split_env_assignment(&raw_line) else {
             continue;
         };
-        let key = strip_python_whitespace(&stripped[..equals_index]);
         if let Some(parsed_key) = parsed.keys().find(|candidate| candidate.as_str() == key)
             && !ordered_keys.contains(&parsed_key)
         {
@@ -691,33 +689,38 @@ fn sanitize_error_detail(text: &str, redact_values: &HashSet<String>) -> String 
     for value in sorted {
         detail = detail.replace(value.as_str(), keys::REDACTED_TEXT);
     }
-    detail = get_authorization_bearer_cache()
+    detail = redact_regex_matches(detail, get_authorization_bearer_cache());
+    redact_regex_matches(detail, get_secret_assignment_cache())
+}
+
+/// Replaces capture group 1's suffix for every match of `pattern` with the redaction marker.
+fn redact_regex_matches(detail: String, pattern: &regex::Regex) -> String {
+    pattern
         .replace_all(&detail, |captures: &regex::Captures| {
             format!("{}{}", &captures[1], keys::REDACTED_TEXT)
         })
-        .into_owned();
-    detail = get_secret_assignment_cache()
-        .replace_all(&detail, |captures: &regex::Captures| {
-            format!("{}{}", &captures[1], keys::REDACTED_TEXT)
-        })
-        .into_owned();
-    detail
+        .into_owned()
+}
+
+/// Splits one non-comment env line into trimmed `(key, value)` parts.
+fn split_env_assignment(raw_line: &str) -> Option<(&str, &str)> {
+    let stripped = strip_python_whitespace(raw_line);
+    if stripped.is_empty() || stripped.starts_with('#') {
+        return None;
+    }
+    let equals_index = stripped.find(keys::ENV_EQUALS_SIGN)?;
+    let key = strip_python_whitespace(&stripped[..equals_index]);
+    let value = strip_python_whitespace(&stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..]);
+    Some((key, value))
 }
 
 /// Parses env text line by line, for content `parse_env` rejects.
 fn parse_env_fallback(text: &str) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for raw_line in split_env_lines(text) {
-        let stripped = strip_python_whitespace(&raw_line);
-        if stripped.is_empty() || stripped.starts_with('#') {
-            continue;
-        }
-        let Some(equals_index) = stripped.find(keys::ENV_EQUALS_SIGN) else {
+        let Some((key, value)) = split_env_assignment(&raw_line) else {
             continue;
         };
-        let key = strip_python_whitespace(&stripped[..equals_index]);
-        let value =
-            strip_python_whitespace(&stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..]);
         values.insert(key.to_string(), value.to_string());
     }
     values
@@ -748,590 +751,55 @@ fn parse_remote_tar(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
     if data.is_empty() {
         return Err(keys::TAR_EMPTY_FILE_MESSAGE.to_string());
     }
-    let mut reader = TarReader::new(data);
+    let mut archive = tar::Archive::new(data);
+    let entries = archive.entries().map_err(|error| error.to_string())?;
     let mut files = BTreeMap::new();
     let mut extracted_total: usize = 0;
-    loop {
-        match reader.next_member() {
-            Ok(Some(member)) => {
-                if !is_regular_tar_type(member.type_flag) {
-                    continue;
-                }
-                if let Some(processed) = process_remote_file_name(&member.name) {
-                    let remaining_budget = keys::TAR_EXTRACTION_LIMIT_BYTES - extracted_total;
-                    let content = extract_tar_member(data, &member, remaining_budget);
-                    match extracted_total.checked_add(content.len()) {
-                        Some(total) if total <= keys::TAR_EXTRACTION_LIMIT_BYTES => {
-                            extracted_total = total;
-                            files.insert(processed, content);
-                        }
-                        _ => {
-                            files.entry(processed).or_default();
-                        }
-                    }
+    for entry in entries {
+        let mut entry = entry.map_err(|error| error.to_string())?;
+        let entry_type = entry.header().entry_type();
+        if entry_type == tar::EntryType::GNUSparse {
+            return Err(keys::TAR_SPARSE_UNSUPPORTED_MESSAGE.to_string());
+        }
+        if !matches!(
+            entry_type,
+            tar::EntryType::Regular | tar::EntryType::Continuous
+        ) {
+            continue;
+        }
+        if let Some(extensions) = entry.pax_extensions().map_err(|error| error.to_string())? {
+            for extension in extensions {
+                let extension = extension.map_err(|error| error.to_string())?;
+                if extension
+                    .key_bytes()
+                    .starts_with(keys::TAR_PAX_SPARSE_PREFIX)
+                {
+                    return Err(keys::TAR_SPARSE_UNSUPPORTED_MESSAGE.to_string());
                 }
             }
-            Ok(None) => break,
-            Err(error) => return Err(error),
         }
+        let name = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+        let Some(processed) = process_remote_file_name(&name) else {
+            continue;
+        };
+        let remaining_budget = keys::TAR_EXTRACTION_LIMIT_BYTES - extracted_total;
+        let declared_size = entry.size();
+        if declared_size > remaining_budget as u64 {
+            files.entry(processed).or_default();
+            continue;
+        }
+        let mut content = Vec::new();
+        let limit = (remaining_budget as u64).saturating_add(1);
+        std::io::Read::read_to_end(&mut std::io::Read::take(entry, limit), &mut content)
+            .map_err(|error| error.to_string())?;
+        if content.len() > remaining_budget {
+            files.entry(processed).or_default();
+            continue;
+        }
+        extracted_total += content.len();
+        files.insert(processed, content);
     }
     Ok(files)
-}
-
-/// Returns whether one tar type flag denotes a regular file member.
-fn is_regular_tar_type(type_flag: u8) -> bool {
-    type_flag == keys::TAR_TYPE_REGULAR
-        || type_flag == keys::TAR_TYPE_LEGACY_REGULAR
-        || type_flag == keys::TAR_TYPE_CONTIGUOUS
-        || type_flag == keys::TAR_TYPE_GNU_SPARSE
-}
-
-/// Returns whether one tar type flag is in CPython's supported set.
-fn is_supported_tar_type(type_flag: u8) -> bool {
-    keys::TAR_SUPPORTED_TYPE_FLAGS.contains(&type_flag)
-}
-
-/// One tar member collected from an archive, before name filtering.
-struct TarMember {
-    /// Member name after prefix, GNU longname and PAX processing.
-    name: String,
-    /// Type flag byte of the member.
-    type_flag: u8,
-    /// Logical member size after PAX and sparse processing.
-    size: i128,
-    /// Byte offset of the member data in the archive.
-    offset_data: usize,
-    /// Sparse segments `(offset, byte_count)`, when the member is sparse.
-    sparse_segments: Option<Vec<(i128, i128)>>,
-    /// Old GNU sparse structures collected from the header block.
-    sparse_structs: Vec<(i128, i128)>,
-    /// Whether sparse structures continue in extension blocks.
-    sparse_is_extended: bool,
-    /// Original (real) size recorded by an old GNU sparse header.
-    sparse_original_size: i128,
-}
-
-/// Ways reading one tar header can fail, mirroring CPython tarfile errors.
-enum TarHeaderError {
-    /// Read returned no bytes at all.
-    Empty,
-    /// Read returned an all-zero end-of-archive block.
-    EndOfFile,
-    /// Read returned a partial header block.
-    Truncated,
-    /// Header content is invalid; carries the CPython message text.
-    Invalid(String),
-    /// A following header after a PAX or GNU longname header is invalid.
-    Subsequent(String),
-}
-
-impl TarHeaderError {
-    /// Returns the CPython message text of this header error.
-    fn get_message(&self) -> String {
-        match self {
-            TarHeaderError::Empty => keys::TAR_EMPTY_HEADER_MESSAGE.to_string(),
-            TarHeaderError::EndOfFile => keys::TAR_END_OF_FILE_MESSAGE.to_string(),
-            TarHeaderError::Truncated => keys::TAR_TRUNCATED_HEADER_MESSAGE.to_string(),
-            TarHeaderError::Invalid(message) | TarHeaderError::Subsequent(message) => {
-                message.clone()
-            }
-        }
-    }
-
-    /// Builds an invalid-header error with the standard message.
-    fn build_invalid_header_error() -> Self {
-        TarHeaderError::Invalid(keys::TAR_INVALID_HEADER_MESSAGE.to_string())
-    }
-}
-
-/// Sequential tar reader mirroring CPython `TarFile.next()` behavior.
-struct TarReader<'a> {
-    /// Whole archive bytes.
-    data: &'a [u8],
-    /// Position of the next unread byte.
-    position: usize,
-    /// Byte offset where the next member header starts, as CPython tracks it.
-    offset: i128,
-    /// Global PAX headers applied to every following member.
-    global_headers: Vec<(String, String)>,
-}
-
-impl<'a> TarReader<'a> {
-    /// Creates a reader over one archive's bytes.
-    fn new(data: &'a [u8]) -> Self {
-        Self {
-            data,
-            position: 0,
-            offset: 0,
-            global_headers: Vec::new(),
-        }
-    }
-
-    /// Returns the next member, or `None` when the archive ends.
-    ///
-    /// Header failures raise only before the first member, exactly like
-    /// CPython: later failures end the archive silently, except failures
-    /// of a header following a PAX or GNU longname header.
-    fn next_member(&mut self) -> Result<Option<TarMember>, String> {
-        if self.offset != self.position as i128 {
-            if self.offset == 0 {
-                return Ok(None);
-            }
-            if self.offset < 0 || self.offset > self.data.len() as i128 {
-                return Err(keys::TAR_TRUNCATED_DATA_MESSAGE.to_string());
-            }
-            self.position = self.offset as usize;
-        }
-        match self.read_member() {
-            Ok(member) => Ok(Some(member)),
-            Err(TarHeaderError::EndOfFile) => Ok(None),
-            Err(TarHeaderError::Subsequent(message)) => Err(message),
-            Err(error) => match self.offset == 0 {
-                true => Err(error.get_message()),
-                false => Ok(None),
-            },
-        }
-    }
-
-    /// Reads blocks for `size` bytes, advancing past what was read.
-    fn read_padded_blocks(&mut self, size: i128) -> &'a [u8] {
-        let start = self.position;
-        let available = &self.data[start..];
-        if size < 0 {
-            self.position = self.data.len();
-            return available;
-        }
-        let padded = block_tar_size(size);
-        let taken = match padded >= available.len() as i128 {
-            true => available.len(),
-            false => padded as usize,
-        };
-        self.position = start + taken;
-        &available[..taken]
-    }
-
-    /// Reads one member starting at the current position (`fromtarfile`).
-    fn read_member(&mut self) -> Result<TarMember, TarHeaderError> {
-        let start = self.position;
-        let available = &self.data[start..];
-        let taken = keys::TAR_BLOCK_SIZE.min(available.len());
-        let block = &available[..taken];
-        let mut member = parse_tar_header_block(block)?;
-        self.position = start + taken;
-        member.offset_data = self.position;
-        self.process_member(member)
-    }
-
-    /// Dispatches on the member type like CPython `_proc_member`.
-    fn process_member(&mut self, member: TarMember) -> Result<TarMember, TarHeaderError> {
-        match member.type_flag {
-            keys::TAR_TYPE_GNU_LONGNAME | keys::TAR_TYPE_GNU_LONGLINK => {
-                self.process_gnu_long(member)
-            }
-            keys::TAR_TYPE_GNU_SPARSE => self.process_sparse(member),
-            keys::TAR_TYPE_PAX | keys::TAR_TYPE_PAX_GLOBAL | keys::TAR_TYPE_PAX_SOLARIS => {
-                self.process_pax(member)
-            }
-            _ => self.process_builtin(member),
-        }
-    }
-
-    /// Handles a builtin (or unknown) member like CPython `_proc_builtin`.
-    fn process_builtin(&mut self, mut member: TarMember) -> Result<TarMember, TarHeaderError> {
-        member.offset_data = self.position;
-        if is_regular_tar_type(member.type_flag) || !is_supported_tar_type(member.type_flag) {
-            self.offset = member.offset_data as i128 + block_tar_size(member.size);
-        } else {
-            self.offset = member.offset_data as i128;
-        }
-        let global_headers = self.global_headers.clone();
-        apply_pax_headers(&mut member, &global_headers)?;
-        if member.type_flag == keys::TAR_TYPE_DIRECTORY {
-            member.name = member
-                .name
-                .trim_end_matches(keys::PATH_SEPARATOR)
-                .to_string();
-        }
-        Ok(member)
-    }
-
-    /// Handles a GNU longname/longlink member like CPython `_proc_gnulong`.
-    fn process_gnu_long(&mut self, member: TarMember) -> Result<TarMember, TarHeaderError> {
-        let buffer = self.read_padded_blocks(member.size);
-        let mut next = self
-            .read_member()
-            .map_err(|error| TarHeaderError::Subsequent(error.get_message()))?;
-        if member.type_flag == keys::TAR_TYPE_GNU_LONGNAME {
-            next.name = decode_tar_cstring(buffer);
-        }
-        if next.type_flag == keys::TAR_TYPE_DIRECTORY && next.name.ends_with(keys::PATH_SEPARATOR) {
-            next.name.pop();
-        }
-        Ok(next)
-    }
-
-    /// Handles an old GNU sparse member like CPython `_proc_sparse`.
-    fn process_sparse(&mut self, mut member: TarMember) -> Result<TarMember, TarHeaderError> {
-        let mut structs = std::mem::take(&mut member.sparse_structs);
-        let mut is_extended = member.sparse_is_extended;
-        while is_extended {
-            let taken = keys::TAR_BLOCK_SIZE.min(self.data.len() - self.position);
-            let block = &self.data[self.position..self.position + taken];
-            self.position += taken;
-            if block.len() < keys::TAR_BLOCK_SIZE {
-                return Err(TarHeaderError::build_invalid_header_error());
-            }
-            let mut field_position = 0;
-            for _ in 0..keys::TAR_SPARSE_EXTENSION_STRUCT_COUNT {
-                let segment_offset = parse_tar_number(
-                    &block[field_position..field_position + 2 * keys::TAR_SPARSE_FIELD_SIZE],
-                )?;
-                let segment_size = parse_tar_number(
-                    &block[field_position + keys::TAR_SPARSE_FIELD_SIZE
-                        ..field_position + 2 * keys::TAR_SPARSE_FIELD_SIZE],
-                )?;
-                if segment_offset != 0 && segment_size != 0 {
-                    structs.push((segment_offset, segment_size));
-                }
-                field_position += 2 * keys::TAR_SPARSE_FIELD_SIZE;
-            }
-            is_extended = block[keys::TAR_SPARSE_EXTENSION_FLAG_OFFSET] != 0;
-        }
-        member.offset_data = self.position;
-        self.offset = member.offset_data as i128 + block_tar_size(member.size);
-        member.size = member.sparse_original_size;
-        member.sparse_segments = Some(structs);
-        Ok(member)
-    }
-
-    /// Handles PAX extended/global headers like CPython `_proc_pax`.
-    fn process_pax(&mut self, member: TarMember) -> Result<TarMember, TarHeaderError> {
-        let is_global = member.type_flag == keys::TAR_TYPE_PAX_GLOBAL;
-        let buffer = self.read_padded_blocks(member.size);
-        let records = parse_pax_records(buffer)?;
-        let mut headers = self.global_headers.clone();
-        for (keyword, value) in &records {
-            set_pax_header(&mut headers, keyword.clone(), value.clone());
-        }
-        if is_global {
-            self.global_headers = headers.clone();
-        }
-        let mut next = self
-            .read_member()
-            .map_err(|error| TarHeaderError::Subsequent(error.get_message()))?;
-        process_pax_sparse_headers(&mut next, &headers, &records, self)?;
-        if !is_global {
-            apply_pax_headers(&mut next, &headers)?;
-            if find_pax_header(&headers, keys::TAR_PAX_SIZE_KEYWORD).is_some() {
-                let mut offset = next.offset_data as i128;
-                if is_regular_tar_type(next.type_flag) || !is_supported_tar_type(next.type_flag) {
-                    offset += block_tar_size(next.size);
-                }
-                self.offset = offset;
-            }
-        }
-        Ok(next)
-    }
-
-    /// Reads the version 1.0 sparse map at the current position.
-    fn read_sparse_map_10(&mut self) -> Result<Vec<(i128, i128)>, TarHeaderError> {
-        let mut buffer: Vec<u8> = Vec::new();
-        let mut needed: Option<i128> = None;
-        let mut numbers: Vec<i128> = Vec::new();
-        loop {
-            if buffer.is_empty() {
-                let taken = keys::TAR_BLOCK_SIZE.min(self.data.len() - self.position);
-                buffer.extend_from_slice(&self.data[self.position..self.position + taken]);
-                self.position += taken;
-                if taken == 0 && needed.is_none() {
-                    return Err(TarHeaderError::build_invalid_header_error());
-                }
-            }
-            let Some(newline_index) = buffer.iter().position(|byte| *byte == b'\n') else {
-                if self.position >= self.data.len() {
-                    return Err(TarHeaderError::build_invalid_header_error());
-                }
-                let taken = keys::TAR_BLOCK_SIZE.min(self.data.len() - self.position);
-                buffer.extend_from_slice(&self.data[self.position..self.position + taken]);
-                self.position += taken;
-                continue;
-            };
-            let line: Vec<u8> = buffer.drain(..=newline_index).collect();
-            let text = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
-            let number = parse_python_integer(&text)
-                .ok_or_else(TarHeaderError::build_invalid_header_error)?;
-            match needed {
-                None => needed = Some(number),
-                Some(count) => {
-                    numbers.push(number);
-                    if numbers.len() as i128 >= count * 2 {
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(numbers
-            .chunks(2)
-            .filter(|pair| pair.len() == 2)
-            .map(|pair| (pair[0], pair[1]))
-            .collect())
-    }
-}
-
-/// Parses one 512-byte tar header block like CPython `TarInfo.frombuf`.
-fn parse_tar_header_block(block: &[u8]) -> Result<TarMember, TarHeaderError> {
-    if block.is_empty() {
-        return Err(TarHeaderError::Empty);
-    }
-    if block.len() != keys::TAR_BLOCK_SIZE {
-        return Err(TarHeaderError::Truncated);
-    }
-    if block.iter().all(|byte| *byte == 0) {
-        return Err(TarHeaderError::EndOfFile);
-    }
-    let checksum_field =
-        &block[keys::TAR_CHECKSUM_OFFSET..keys::TAR_CHECKSUM_OFFSET + keys::TAR_SHORT_FIELD_SIZE];
-    let stored_checksum = parse_tar_number(checksum_field)?;
-    if stored_checksum != tar_unsigned_checksum(block)
-        && stored_checksum != tar_signed_checksum(block)
-    {
-        return Err(TarHeaderError::Invalid(
-            keys::TAR_BAD_CHECKSUM_MESSAGE.to_string(),
-        ));
-    }
-    let mut name = decode_tar_cstring(&block[..keys::TAR_NAME_FIELD_SIZE]);
-    let _mode = parse_tar_number(
-        &block[keys::TAR_MODE_OFFSET..keys::TAR_MODE_OFFSET + keys::TAR_SHORT_FIELD_SIZE],
-    )?;
-    let _uid = parse_tar_number(
-        &block[keys::TAR_UID_OFFSET..keys::TAR_UID_OFFSET + keys::TAR_SHORT_FIELD_SIZE],
-    )?;
-    let _gid = parse_tar_number(
-        &block[keys::TAR_GID_OFFSET..keys::TAR_GID_OFFSET + keys::TAR_SHORT_FIELD_SIZE],
-    )?;
-    let size = parse_tar_number(
-        &block[keys::TAR_SIZE_OFFSET..keys::TAR_SIZE_OFFSET + keys::TAR_LONG_FIELD_SIZE],
-    )?;
-    let _mtime = parse_tar_number(
-        &block[keys::TAR_MTIME_OFFSET..keys::TAR_MTIME_OFFSET + keys::TAR_LONG_FIELD_SIZE],
-    )?;
-    let mut type_flag = block[keys::TAR_TYPE_OFFSET];
-    let _dev_major = parse_tar_number(
-        &block[keys::TAR_DEVMAJOR_OFFSET..keys::TAR_DEVMAJOR_OFFSET + keys::TAR_DEVICE_FIELD_SIZE],
-    )?;
-    let _dev_minor = parse_tar_number(
-        &block[keys::TAR_DEVMINOR_OFFSET..keys::TAR_DEVMINOR_OFFSET + keys::TAR_DEVICE_FIELD_SIZE],
-    )?;
-    let prefix = decode_tar_cstring(
-        &block[keys::TAR_PREFIX_OFFSET..keys::TAR_PREFIX_OFFSET + keys::TAR_PREFIX_FIELD_SIZE],
-    );
-    if type_flag == keys::TAR_TYPE_LEGACY_REGULAR && name.ends_with(keys::PATH_SEPARATOR) {
-        type_flag = keys::TAR_TYPE_DIRECTORY;
-    }
-    let mut sparse_structs = Vec::new();
-    let mut sparse_is_extended = false;
-    let mut sparse_original_size = 0;
-    if type_flag == keys::TAR_TYPE_GNU_SPARSE {
-        let mut field_position = keys::TAR_SPARSE_STRUCT_OFFSET;
-        for _ in 0..keys::TAR_SPARSE_STRUCT_COUNT {
-            let segment_offset = parse_tar_number(
-                &block[field_position..field_position + keys::TAR_SPARSE_FIELD_SIZE],
-            )?;
-            let segment_size = parse_tar_number(
-                &block[field_position + keys::TAR_SPARSE_FIELD_SIZE
-                    ..field_position + 2 * keys::TAR_SPARSE_FIELD_SIZE],
-            )?;
-            sparse_structs.push((segment_offset, segment_size));
-            field_position += 2 * keys::TAR_SPARSE_FIELD_SIZE;
-        }
-        sparse_is_extended = block[keys::TAR_SPARSE_EXTENDED_OFFSET] != 0;
-        sparse_original_size = parse_tar_number(
-            &block[keys::TAR_SPARSE_ORIGINAL_SIZE_OFFSET
-                ..keys::TAR_SPARSE_ORIGINAL_SIZE_OFFSET
-                    + keys::TAR_SPARSE_ORIGINAL_SIZE_FIELD_SIZE],
-        )?;
-    }
-    if type_flag == keys::TAR_TYPE_DIRECTORY {
-        name = name.trim_end_matches(keys::PATH_SEPARATOR).to_string();
-    }
-    if !prefix.is_empty() && !keys::TAR_GNU_TYPE_FLAGS.contains(&type_flag) {
-        name = format!("{}{}{}", prefix, keys::PATH_SEPARATOR, name);
-    }
-    Ok(TarMember {
-        name,
-        type_flag,
-        size,
-        offset_data: 0,
-        sparse_segments: None,
-        sparse_structs,
-        sparse_is_extended,
-        sparse_original_size,
-    })
-}
-
-/// Applies PAX sparse declarations to the following member, when present.
-fn process_pax_sparse_headers(
-    next: &mut TarMember,
-    headers: &[(String, String)],
-    records: &[(String, String)],
-    reader: &mut TarReader,
-) -> Result<(), TarHeaderError> {
-    if let Some(map) = find_pax_header(headers, keys::TAR_PAX_SPARSE_MAP_KEYWORD.as_bytes()) {
-        let mut numbers = Vec::new();
-        for part in map.split(',') {
-            numbers.push(
-                parse_python_integer(part)
-                    .ok_or_else(TarHeaderError::build_invalid_header_error)?,
-            );
-        }
-        next.sparse_segments = Some(
-            numbers
-                .chunks(2)
-                .filter(|pair| pair.len() == 2)
-                .map(|pair| (pair[0], pair[1]))
-                .collect(),
-        );
-        return Ok(());
-    }
-    let has_sparse_size =
-        find_pax_header(headers, keys::TAR_PAX_SPARSE_SIZE_KEYWORD.as_bytes()).is_some();
-    let is_sparse_10 = find_pax_header(headers, keys::TAR_PAX_SPARSE_MAJOR_KEYWORD.as_bytes())
-        == Some(keys::TAR_SPARSE_VERSION_10_MAJOR)
-        && find_pax_header(headers, keys::TAR_PAX_SPARSE_MINOR_KEYWORD.as_bytes())
-            == Some(keys::TAR_SPARSE_VERSION_10_MINOR);
-    if has_sparse_size {
-        let mut offsets = Vec::new();
-        let mut numbytes_values = Vec::new();
-        for (keyword, value) in records {
-            match keyword.as_str() {
-                keys::TAR_PAX_SPARSE_OFFSET_KEYWORD => {
-                    offsets.push(
-                        parse_python_integer(value)
-                            .ok_or_else(TarHeaderError::build_invalid_header_error)?,
-                    );
-                }
-                keys::TAR_PAX_SPARSE_NUMBYTES_KEYWORD => {
-                    numbytes_values.push(
-                        parse_python_integer(value)
-                            .ok_or_else(TarHeaderError::build_invalid_header_error)?,
-                    );
-                }
-                _ => {}
-            }
-        }
-        next.sparse_segments = Some(
-            offsets
-                .into_iter()
-                .zip(numbytes_values)
-                .map(|pair| (pair.0, pair.1))
-                .collect(),
-        );
-        return Ok(());
-    }
-    if is_sparse_10 {
-        next.sparse_segments = Some(reader.read_sparse_map_10()?);
-        next.offset_data = reader.position;
-    }
-    Ok(())
-}
-
-/// Applies PAX headers to one member like CPython `_apply_pax_info`.
-fn apply_pax_headers(
-    member: &mut TarMember,
-    headers: &[(String, String)],
-) -> Result<(), TarHeaderError> {
-    for (keyword, value) in headers {
-        match keyword.as_str() {
-            keys::TAR_PAX_SPARSE_NAME_KEYWORD => member.name = value.clone(),
-            keys::TAR_PAX_SPARSE_SIZE_KEYWORD | keys::TAR_PAX_SPARSE_REALSIZE_KEYWORD => {
-                member.size = parse_python_integer(value)
-                    .ok_or_else(TarHeaderError::build_invalid_header_error)?;
-            }
-            keys::PATH_KEY => {
-                member.name = value.trim_end_matches(keys::PATH_SEPARATOR).to_string();
-            }
-            _ if keyword.as_bytes() == keys::TAR_PAX_SIZE_KEYWORD => {
-                member.size = parse_python_integer(value).unwrap_or(0);
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Sets one PAX header, replacing any earlier value for the same keyword.
-fn set_pax_header(headers: &mut Vec<(String, String)>, keyword: String, value: String) {
-    for (existing_keyword, existing_value) in headers.iter_mut() {
-        if *existing_keyword == keyword {
-            *existing_value = value;
-            return;
-        }
-    }
-    headers.push((keyword, value));
-}
-
-/// Returns one PAX header value by keyword bytes, when present.
-fn find_pax_header<'a>(headers: &'a [(String, String)], keyword: &[u8]) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|(key, _)| key.as_bytes() == keyword)
-        .map(|(_, value)| value.as_str())
-}
-
-/// Extracts one member's logical file bytes from the archive.
-fn extract_tar_member(data: &[u8], member: &TarMember, remaining_budget: usize) -> Vec<u8> {
-    if let Some(segments) = &member.sparse_segments {
-        // The declared logical size is untrusted: an absurd value must fail
-        // closed (empty extraction) instead of aborting on allocation.
-        let Ok(logical_size) = usize::try_from(member.size) else {
-            return Vec::new();
-        };
-        if logical_size == 0 || logical_size > keys::TAR_EXTRACTION_LIMIT_BYTES {
-            return Vec::new();
-        }
-        // The aggregate budget is checked before allocation, so over-budget
-        // members never allocate their declared logical size.
-        if member.size > remaining_budget as i128 {
-            return Vec::new();
-        }
-        let mut output: Vec<u8> = Vec::new();
-        if output.try_reserve_exact(logical_size).is_err() {
-            return Vec::new();
-        }
-        output.resize(logical_size, 0);
-        let mut stored_position = member.offset_data;
-        for (segment_offset, segment_size) in segments {
-            let available = if stored_position < data.len() {
-                &data[stored_position..]
-            } else {
-                &[]
-            };
-            let count = (*segment_size).clamp(0, available.len() as i128) as usize;
-            if *segment_offset >= 0 && *segment_offset <= usize::MAX as i128 && *segment_size > 0 {
-                let destination = *segment_offset as usize;
-                if destination < output.len() {
-                    let writable = count.min(output.len() - destination);
-                    output[destination..destination + writable]
-                        .copy_from_slice(&available[..writable]);
-                }
-            }
-            let advance = (*segment_size).clamp(0, usize::MAX as i128) as usize;
-            stored_position = stored_position.saturating_add(advance);
-        }
-        return output;
-    }
-    if member.size <= 0 {
-        return Vec::new();
-    }
-    let start = member.offset_data.min(data.len());
-    let count = match member.size >= (data.len() - start) as i128 {
-        true => data.len() - start,
-        false => member.size as usize,
-    };
-    if count > remaining_budget {
-        return Vec::new();
-    }
-    data[start..start + count].to_vec()
 }
 
 /// Returns the managed path for one remote tar member name, when safe and kept.
@@ -1350,211 +818,4 @@ fn process_remote_file_name(name: &str) -> Option<String> {
         return None;
     }
     Some(candidate.to_string())
-}
-
-/// Returns the unsigned tar header checksum of one block.
-fn tar_unsigned_checksum(block: &[u8]) -> i128 {
-    tar_checksum(block, false)
-}
-
-/// Returns the signed tar header checksum of one block.
-fn tar_signed_checksum(block: &[u8]) -> i128 {
-    tar_checksum(block, true)
-}
-
-/// Computes one tar header checksum with the checksum field as spaces.
-fn tar_checksum(block: &[u8], signed: bool) -> i128 {
-    let checksum_range =
-        keys::TAR_CHECKSUM_OFFSET..keys::TAR_CHECKSUM_OFFSET + keys::TAR_SHORT_FIELD_SIZE;
-    let mut total: i128 = 0;
-    for (index, byte) in block.iter().enumerate() {
-        let contribution = match (checksum_range.contains(&index), signed) {
-            (true, _) => keys::TAR_CHECKSUM_SPACE_BYTE,
-            (false, true) => i128::from(*byte as i8),
-            (false, false) => i128::from(*byte),
-        };
-        total += contribution;
-    }
-    total
-}
-
-/// Parses one tar numeric field like CPython `nti`.
-fn parse_tar_number(field: &[u8]) -> Result<i128, TarHeaderError> {
-    if field.is_empty() {
-        return Err(TarHeaderError::build_invalid_header_error());
-    }
-    if field[0] == keys::TAR_BASE256_POSITIVE_MARKER
-        || field[0] == keys::TAR_BASE256_NEGATIVE_MARKER
-    {
-        let mut value: i128 = 0;
-        for byte in &field[1..] {
-            value = (value << 8) | i128::from(*byte);
-        }
-        if field[0] == keys::TAR_BASE256_NEGATIVE_MARKER {
-            let modulus = 1i128 << (8 * (field.len() - 1));
-            value = -(modulus - value);
-        }
-        return Ok(value);
-    }
-    let end = field
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(field.len());
-    let bytes = &field[..end];
-    if bytes.iter().any(|byte| *byte > 0x7f) {
-        return Err(TarHeaderError::build_invalid_header_error());
-    }
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return Err(TarHeaderError::build_invalid_header_error());
-    };
-    if strip_python_whitespace(text).is_empty() {
-        return Ok(0);
-    }
-    match parse_python_integer_radix(text, 8) {
-        Some(number) => Ok(number),
-        None => Err(TarHeaderError::build_invalid_header_error()),
-    }
-}
-
-/// Parses one base-10 Python integer string, underscores included.
-fn parse_python_integer(text: &str) -> Option<i128> {
-    parse_python_integer_radix(text, 10)
-}
-
-/// Parses one Python `int(text, radix)` string in radix 8 or 10.
-fn parse_python_integer_radix(text: &str, radix: u32) -> Option<i128> {
-    let (negative, digits) = parse_python_integer_digits(text, radix)?;
-    let mut value: i128 = 0;
-    for digit in digits {
-        value = value
-            .checked_mul(i128::from(radix))?
-            .checked_add(i128::from(digit))?;
-    }
-    if negative { Some(-value) } else { Some(value) }
-}
-
-/// Parses one Python `int()` string into a sign and its digit values.
-///
-/// Digit values are the integer values of each character, so callers keep
-/// arbitrary precision instead of a machine integer. Python's `int()` trims
-/// Unicode whitespace except U+001C through U+001F, which `str.strip()` but
-/// not `int()` treats as whitespace. Decimal digits may be any Unicode
-/// category Nd character, not only ASCII.
-pub(crate) fn parse_python_integer_digits(text: &str, radix: u32) -> Option<(bool, Vec<u8>)> {
-    let stripped = text.trim_matches(is_python_int_whitespace);
-    if stripped.is_empty() {
-        return None;
-    }
-    let (negative, digits) = match stripped.strip_prefix(keys::NEGATIVE_SIGN) {
-        Some(rest) => (true, rest),
-        None => match stripped.strip_prefix(keys::POSITIVE_SIGN) {
-            Some(rest) => (false, rest),
-            None => (false, stripped),
-        },
-    };
-    if digits.is_empty()
-        || digits.starts_with('_')
-        || digits.ends_with('_')
-        || digits.contains("__")
-    {
-        return None;
-    }
-    let mut values: Vec<u8> = Vec::new();
-    for character in digits.chars() {
-        if character == '_' {
-            continue;
-        }
-        let digit = get_unicode_decimal_digit(character)?;
-        if digit >= radix {
-            return None;
-        }
-        values.push(digit as u8);
-    }
-    if values.is_empty() {
-        return None;
-    }
-    Some((negative, values))
-}
-
-/// Returns whether one character is trimmed by Python `int()` parsing.
-fn is_python_int_whitespace(character: char) -> bool {
-    character.is_whitespace() && !matches!(character, '\u{1c}'..='\u{1f}')
-}
-
-/// Returns the Unicode decimal digit value of one character, when it is one.
-fn get_unicode_decimal_digit(character: char) -> Option<u32> {
-    let codepoint = character as u32;
-    for start in keys::UNICODE_DECIMAL_DIGIT_ZERO_STARTS {
-        if (start..start + 10).contains(&codepoint) {
-            return Some(codepoint - start);
-        }
-    }
-    None
-}
-
-/// Returns the byte count CPython `_block` computes for one size.
-fn block_tar_size(size: i128) -> i128 {
-    let mut blocks = size.div_euclid(keys::TAR_BLOCK_SIZE as i128);
-    if size.rem_euclid(keys::TAR_BLOCK_SIZE as i128) != 0 {
-        blocks += 1;
-    }
-    blocks * keys::TAR_BLOCK_SIZE as i128
-}
-
-/// Decodes one NUL-terminated tar string field.
-fn decode_tar_cstring(field: &[u8]) -> String {
-    let end = field
-        .iter()
-        .position(|byte| *byte == 0)
-        .unwrap_or(field.len());
-    String::from_utf8_lossy(&field[..end]).into_owned()
-}
-
-/// Parses the records of one PAX extended header data block.
-fn parse_pax_records(data: &[u8]) -> Result<Vec<(String, String)>, TarHeaderError> {
-    let mut records = Vec::new();
-    let mut position = 0;
-    while position < data.len() && data[position] != 0 {
-        let digit_start = position;
-        while position < data.len() && data[position].is_ascii_digit() {
-            position += 1;
-        }
-        let digit_count = position - digit_start;
-        if digit_count == 0
-            || digit_count > keys::TAR_PAX_LENGTH_MAX_DIGITS
-            || position >= data.len()
-            || data[position] != b' '
-        {
-            return Err(TarHeaderError::build_invalid_header_error());
-        }
-        let Ok(length_text) = std::str::from_utf8(&data[digit_start..position]) else {
-            return Err(TarHeaderError::build_invalid_header_error());
-        };
-        let Ok(record_length) = length_text.parse::<usize>() else {
-            return Err(TarHeaderError::build_invalid_header_error());
-        };
-        if record_length < keys::TAR_PAX_MIN_RECORD_LENGTH
-            || digit_start + record_length > data.len()
-        {
-            return Err(TarHeaderError::build_invalid_header_error());
-        }
-        let record_start = position + 1;
-        let record_end = digit_start + record_length;
-        if data[record_end - 1] != b'\n' {
-            return Err(TarHeaderError::build_invalid_header_error());
-        }
-        let body = &data[record_start..record_end - 1];
-        let Some(equals_index) = body.iter().position(|byte| *byte == b'=') else {
-            return Err(TarHeaderError::build_invalid_header_error());
-        };
-        if equals_index == 0 {
-            return Err(TarHeaderError::build_invalid_header_error());
-        }
-        records.push((
-            String::from_utf8_lossy(&body[..equals_index]).into_owned(),
-            String::from_utf8_lossy(&body[equals_index + 1..]).into_owned(),
-        ));
-        position = record_end;
-    }
-    Ok(records)
 }
