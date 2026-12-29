@@ -1,6 +1,7 @@
 //! Integration tests for the Otti HTTP client.
 
 use crate::common::constant as test_keys;
+
 use otti_infra::otti_client::{
     HttpRequest, HttpRequester, HttpResponse, OttiClient, UreqHttpRequester,
 };
@@ -18,7 +19,7 @@ fn build_client(
     };
     let client = OttiClient::with_requester(
         "https://otti.example/",
-        "secret-token",
+        test_keys::SCRIPTED_OTTI_TOKEN,
         30,
         Box::new(requester),
     )
@@ -85,7 +86,7 @@ fn opens_change_with_python_json_body() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].method, "POST");
     assert_eq!(sent[0].url, "https://otti.example/v1/changes");
-    assert_eq!(sent[0].token, "secret-token");
+    assert_eq!(sent[0].token, test_keys::SCRIPTED_OTTI_TOKEN);
     assert_eq!(sent[0].timeout_seconds, 30);
     assert_eq!(
         String::from_utf8(sent[0].body.clone()).expect("body is text"),
@@ -491,7 +492,10 @@ fn redacts_token_before_truncation() {
 fn redacts_token_in_debug() {
     let (client, _requests) = build_client(vec![ok_fixture("close_ok.json")]);
     let rendered = format!("{client:?}");
-    assert!(!rendered.contains("secret-token"), "debug: {rendered}");
+    assert!(
+        !rendered.contains(test_keys::SCRIPTED_OTTI_TOKEN),
+        "debug: {rendered}"
+    );
     assert!(rendered.contains("<redacted>"), "debug: {rendered}");
 }
 

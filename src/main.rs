@@ -13,15 +13,23 @@ struct Arguments {
     command: Command,
 }
 
-/// Target selection flags shared by `list-targets` and `apply`.
+/// Project and host flags shared by selection and teardown commands.
 #[derive(Debug, clap::Args)]
-struct SelectionArguments {
+struct ProjectHostArguments {
     /// Workload project names to deploy (repeatable).
     #[arg(long = otti_infra::constant::PROJECT_FLAG, num_args = 1.., value_name = otti_infra::constant::NAME_VALUE_NAME)]
     projects: Vec<String>,
     /// Host id or alias limiting the targets (repeatable).
     #[arg(long = otti_infra::constant::HOST_FLAG, num_args = 1.., value_name = otti_infra::constant::HOST_VALUE_NAME)]
     hosts: Vec<String>,
+}
+
+/// Target selection flags shared by `list-targets` and `apply`.
+#[derive(Debug, clap::Args)]
+struct SelectionArguments {
+    /// Project and host selection flags.
+    #[command(flatten)]
+    project_host: ProjectHostArguments,
     /// Ingress group to deploy (`routing`, `edge` or `all`).
     #[arg(long = otti_infra::constant::INGRESS_FLAG, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::INGRESS_GROUP_VALUES), value_name = otti_infra::constant::GROUP_VALUE_NAME)]
     ingress: Option<String>,
@@ -133,6 +141,46 @@ enum Command {
         #[arg(long = otti_infra::constant::LIST_TARGETS_COMMAND)]
         list_targets: bool,
     },
+    /// Tear down deployed workloads and remove their bundle directories.
+    #[command(name = otti_infra::constant::TEARDOWN_COMMAND)]
+    Teardown {
+        /// Instance config directory (`instance.yaml`, `hosts.yaml`, ...).
+        #[arg(long = otti_infra::constant::CONFIG_FLAG)]
+        config: PathBuf,
+        /// Project and host selection flags.
+        #[command(flatten)]
+        project_host: ProjectHostArguments,
+        /// What happens to the workload data directory (required).
+        #[arg(long = otti_infra::constant::DATA_DISPOSITION_FLAG, required = true, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::DATA_DISPOSITION_VALUES), value_name = otti_infra::constant::DISPOSITION_VALUE_NAME)]
+        data_disposition: String,
+        /// Remote bundle root directory.
+        #[arg(long = otti_infra::constant::REMOTE_DIR_FLAG, default_value = otti_infra::constant::DEFAULT_REMOTE_DIR)]
+        remote_dir: String,
+        /// Otti server base URL override.
+        #[arg(long = otti_infra::constant::OTTI_SERVER_PROJECT)]
+        otti_server: Option<String>,
+        /// File containing the Otti write token.
+        #[arg(long = otti_infra::constant::OTTI_TOKEN_FILE_FLAG)]
+        otti_token_file: Option<PathBuf>,
+        /// Otti change actor name override.
+        #[arg(long = otti_infra::constant::OTTI_ACTOR_FLAG)]
+        otti_actor: Option<String>,
+        /// Skip opening and closing an Otti change.
+        #[arg(long = otti_infra::constant::NO_OTTI_FLAG)]
+        no_otti: bool,
+        /// Close an open Otti change when teardown fails.
+        #[arg(long = otti_infra::constant::CLOSE_ON_ERROR_FLAG)]
+        close_on_error: bool,
+        /// SSH private key path overriding the host config.
+        #[arg(long = otti_infra::constant::SSH_KEY_FLAG)]
+        ssh_key: Option<String>,
+        /// Extra ssh `-o` options (repeatable).
+        #[arg(long = otti_infra::constant::SSH_OPTION_CLI_FLAG, num_args = 1.., value_name = otti_infra::constant::OPT_VALUE_NAME)]
+        ssh_options: Vec<String>,
+        /// Force sudo docker for non-root remote teardowns.
+        #[arg(long = otti_infra::constant::SUDO_FLAG)]
+        sudo: bool,
+    },
 }
 
 /// Runs one command and prints its outcome.
@@ -181,8 +229,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
             list_targets,
         } => {
             let SelectionArguments {
-                projects,
-                hosts,
+                project_host,
                 ingress,
                 all_workloads,
                 exclude_projects,
@@ -191,6 +238,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 changed_files_from_stdin,
                 changed_files,
             } = selection;
+            let ProjectHostArguments { projects, hosts } = project_host;
             run_apply_command(otti_infra::apply::ApplyArguments {
                 config,
                 projects,
@@ -219,6 +267,39 @@ fn run(arguments: Arguments) -> Result<(), String> {
                 list_targets,
             })
         }
+        Command::Teardown {
+            config,
+            project_host,
+            data_disposition,
+            remote_dir,
+            otti_server,
+            otti_token_file,
+            otti_actor,
+            no_otti,
+            close_on_error,
+            ssh_key,
+            ssh_options,
+            sudo,
+        } => run_teardown_command(otti_infra::teardown::TeardownArguments {
+            config,
+            projects: project_host.projects,
+            hosts: project_host.hosts,
+            remote_dir,
+            data_disposition: Some(match data_disposition.as_str() {
+                value if value == otti_infra::constant::RETAIN_VALUE => {
+                    otti_infra::teardown::DataDisposition::Retain
+                }
+                _ => otti_infra::teardown::DataDisposition::Purge,
+            }),
+            otti_server,
+            otti_token_file,
+            otti_actor,
+            no_otti,
+            close_on_error,
+            ssh_key,
+            ssh_options,
+            sudo,
+        }),
     }
 }
 
@@ -237,8 +318,8 @@ fn load_and_resolve_targets(
     let loaded = otti_infra::config::load_config(config).map_err(|error| error.0)?;
     let repository_root = get_repository_root(config);
     let target_selection = otti_infra::topology::TargetSelection {
-        projects: selection.projects,
-        hosts: selection.hosts,
+        projects: selection.project_host.projects,
+        hosts: selection.project_host.hosts,
         ingress: selection.ingress,
         all_workloads: selection.all_workloads,
         exclude_projects: selection.exclude_projects,
@@ -295,8 +376,10 @@ fn run_apply_command(arguments: otti_infra::apply::ApplyArguments) -> Result<(),
         collect_root.as_deref(),
     );
     let selection = SelectionArguments {
-        projects: arguments.projects.clone(),
-        hosts: arguments.hosts.clone(),
+        project_host: ProjectHostArguments {
+            projects: arguments.projects.clone(),
+            hosts: arguments.hosts.clone(),
+        },
         ingress: arguments.ingress.clone(),
         all_workloads: arguments.all_workloads,
         exclude_projects: arguments.exclude_projects.clone(),
@@ -338,6 +421,29 @@ fn run_apply_command(arguments: otti_infra::apply::ApplyArguments) -> Result<(),
         None,
     )
     .map_err(|error| error.0)
+}
+
+/// Executes the `teardown` command: resolve targets, then tear them down.
+fn run_teardown_command(arguments: otti_infra::teardown::TeardownArguments) -> Result<(), String> {
+    let loaded = otti_infra::config::load_config(&arguments.config).map_err(|error| error.0)?;
+    let targets = otti_infra::teardown::resolve_teardown_targets(&loaded, &arguments)
+        .map_err(|error| error.0)?;
+    if targets.is_empty() {
+        println!("{}", otti_infra::constant::OK_NO_TARGETS_MESSAGE);
+        return Ok(());
+    }
+    let apply_arguments = otti_infra::apply::ApplyArguments {
+        ssh_key: arguments.ssh_key.clone(),
+        ssh_options: arguments.ssh_options.clone(),
+        sudo: arguments.sudo,
+        ..otti_infra::apply::ApplyArguments::default()
+    };
+    let mut transport_factory: Box<otti_infra::apply::TransportFactory<'_>> =
+        Box::new(|host: &serde_json::Value| {
+            otti_infra::apply::create_transport(host, &apply_arguments)
+        });
+    otti_infra::teardown::run_teardown(&loaded, &targets, &arguments, &mut transport_factory, None)
+        .map_err(|error| error.0)
 }
 
 /// Prints the validate-only success line of the Python engine.

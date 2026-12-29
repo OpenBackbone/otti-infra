@@ -586,3 +586,49 @@ fn apply_rejects_diff_with_dry_run() {
         "{stderr}"
     );
 }
+
+/// Rejects `teardown` without the required `--data-disposition`.
+#[test]
+fn teardown_requires_data_disposition() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, _stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::TEARDOWN_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::PROJECT_ARGUMENT,
+            common::constant::DEMO_PROJECT,
+        ],
+        None,
+    );
+    assert!(!success);
+    assert!(
+        stderr.contains(&format!(
+            "--{}",
+            otti_infra::constant::DATA_DISPOSITION_FLAG
+        )),
+        "{stderr}"
+    );
+}
+
+/// Rejects an unknown `--data-disposition` value.
+#[test]
+fn teardown_rejects_unknown_data_disposition() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, _stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::TEARDOWN_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::PROJECT_ARGUMENT,
+            common::constant::DEMO_PROJECT,
+            &format!("--{}", otti_infra::constant::DATA_DISPOSITION_FLAG),
+            "bogus",
+        ],
+        None,
+    );
+    assert!(!success);
+    assert!(stderr.contains("bogus"), "{stderr}");
+}

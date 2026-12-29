@@ -271,3 +271,24 @@ pub const OTTI_OPEN_ID_FILE: &str = "open_id.json";
 pub const OTTI_CLOSE_OK_FILE: &str = "close_ok.json";
 /// HTTP status of one successful scripted Otti response.
 pub const HTTP_SUCCESS_STATUS: u16 = 200;
+/// Bearer token of the scripted Otti server used by lifecycle tests.
+pub const SCRIPTED_OTTI_TOKEN: &str = "secret-token";
+/// Base URL of the scripted Otti server used by lifecycle tests.
+pub const SCRIPTED_OTTI_SERVER_URL: &str = "http://otti.example:9000";
+/// Fixture directory of the teardown script stub programs.
+pub const TEARDOWN_STUBS_NAME: &str = "teardown_stubs";
+/// Stub program name the teardown script invokes for privilege escalation.
+pub const TEARDOWN_SUDO_STUB_NAME: &str = "sudo";
+/// Stub program names installed into the fake bin directory.
+pub const TEARDOWN_STUB_NAMES: [&str; 4] = [
+    "id",
+    TEARDOWN_SUDO_STUB_NAME,
+    "docker",
+    TEARDOWN_FIND_STUB_NAME,
+];
+/// Stub program name the teardown script invokes to inspect directories.
+pub const TEARDOWN_FIND_STUB_NAME: &str = "find";
+/// Failing find stub fixture name for inspection-failure regression tests.
+pub const TEARDOWN_FAILING_FIND_STUB_NAME: &str = "find-failing";
+/// Failing sudo stub fixture name for inspection-failure regression tests.
+pub const TEARDOWN_FAILING_SUDO_STUB_NAME: &str = "sudo-failing";

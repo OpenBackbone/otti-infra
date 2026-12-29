@@ -2,6 +2,7 @@
 
 use crate::common;
 use crate::common::constant as test_keys;
+use crate::common::{FakeTransport, RecordedCall};
 use otti_infra::apply::{
     ApplyArguments, apply_target, build_change_intent, collect_changed_paths, diff_target,
     get_git_short_sha, read_otti_token, resolve_actor, resolve_otti_server_url, run_apply,
@@ -9,208 +10,15 @@ use otti_infra::apply::{
 };
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::BUNDLE_FILE_MODE;
-use otti_infra::error::{OttiError, TransportError};
-use otti_infra::otti_client::{HttpRequest, HttpResponse, OttiClient};
+use otti_infra::error::TransportError;
+use otti_infra::otti_client::HttpRequest;
 use otti_infra::render_workloads::ManifestValue;
-use otti_infra::ssh_transport::{
-    ProcessCommand, ProcessOutput, ProcessRunner, RemoteResult, RemoteTransport,
-};
+use otti_infra::ssh_transport::{ProcessCommand, ProcessOutput, ProcessRunner, RemoteTransport};
 use otti_infra::topology::Target;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
-
-/// One call recorded on the fake transport.
-#[derive(Debug)]
-enum RecordedCall {
-    /// A remote script was run.
-    Script(String),
-    /// A bundle was staged.
-    Stage {
-        /// Remote bundle root argument.
-        remote_dir: String,
-        /// Target kind argument.
-        kind: String,
-        /// Target name argument.
-        name: String,
-    },
-    /// A remote file was read.
-    Read(String),
-    /// A remote file was written.
-    Write {
-        /// Remote path argument.
-        path: String,
-        /// Content argument as text.
-        content: String,
-        /// Mode argument.
-        mode: String,
-    },
-    /// Redaction values were registered.
-    Redactions(Vec<String>),
-    /// Current remote files were fetched.
-    Current {
-        /// Remote bundle root argument.
-        remote_dir: String,
-        /// Target kind argument.
-        kind: String,
-        /// Target name argument.
-        name: String,
-    },
-}
-
-/// A fake `RemoteTransport` replaying the Python oracle's recorded calls.
-struct FakeTransport {
-    force_sudo: Cell<bool>,
-    calls: RefCell<Vec<RecordedCall>>,
-    host_env: Option<String>,
-    current_files: BTreeMap<String, Vec<u8>>,
-    ps_output: String,
-    script_error: Option<String>,
-    current_error: Option<String>,
-}
-
-impl FakeTransport {
-    /// Builds a fake transport with one host env text and no current files.
-    fn new(host_env: Option<&str>) -> Self {
-        Self {
-            force_sudo: Cell::new(false),
-            calls: RefCell::new(Vec::new()),
-            host_env: host_env.map(str::to_string),
-            current_files: BTreeMap::new(),
-            ps_output: read_apply_ps_fixture(test_keys::APPLY_PS_HEALTHY_FILE),
-            script_error: None,
-            current_error: None,
-        }
-    }
-
-    /// Builds a fake transport reporting one compose ps fixture file.
-    fn new_with_ps_fixture(host_env: Option<&str>, ps_fixture: &str) -> Self {
-        Self {
-            ps_output: read_apply_ps_fixture(ps_fixture),
-            ..Self::new(host_env)
-        }
-    }
-
-    /// Builds a fake transport whose remote scripts fail with one message.
-    fn new_failing(host_env: Option<&str>, message: &str) -> Self {
-        Self {
-            script_error: Some(message.to_string()),
-            ..Self::new(host_env)
-        }
-    }
-
-    /// Builds a fake transport whose current-files fetch fails with one message.
-    fn new_with_current_error(message: &str) -> Self {
-        Self {
-            current_error: Some(message.to_string()),
-            ..Self::new(None)
-        }
-    }
-
-    /// Builds a fake transport serving one set of current remote files.
-    fn with_current_files(current_files: BTreeMap<String, Vec<u8>>) -> Self {
-        Self {
-            current_files,
-            ..Self::new(None)
-        }
-    }
-}
-
-/// Reads one compose ps fixture of the apply cases.
-fn read_apply_ps_fixture(file_name: &str) -> String {
-    let path = common::constant::fixture_directory(test_keys::APPLY_CASES_NAME).join(file_name);
-    std::fs::read_to_string(&path).expect("compose ps fixture reads")
-}
-
-impl RemoteTransport for FakeTransport {
-    fn get_force_sudo(&self) -> bool {
-        self.force_sudo.get()
-    }
-
-    fn set_force_sudo(&self, force_sudo: bool) {
-        self.force_sudo.set(force_sudo);
-    }
-
-    fn add_redactions(&self, values: &[&str]) {
-        let recorded: Vec<String> = values.iter().map(|value| value.to_string()).collect();
-        self.calls
-            .borrow_mut()
-            .push(RecordedCall::Redactions(recorded));
-    }
-
-    fn run_script(
-        &self,
-        script: &str,
-        _stdin_bytes: Option<&[u8]>,
-        _check: bool,
-        _redact_values: &[&str],
-    ) -> Result<RemoteResult, TransportError> {
-        self.calls
-            .borrow_mut()
-            .push(RecordedCall::Script(script.to_string()));
-        if let Some(message) = &self.script_error {
-            return Err(TransportError::new(message.clone()));
-        }
-        Ok(RemoteResult {
-            returncode: 0,
-            stdout: self.ps_output.clone(),
-            stderr: String::new(),
-        })
-    }
-
-    fn stage_bundle(
-        &self,
-        remote_dir: &str,
-        target: &Target,
-        _bundle: &Bundle,
-    ) -> Result<(), TransportError> {
-        self.calls.borrow_mut().push(RecordedCall::Stage {
-            remote_dir: remote_dir.to_string(),
-            kind: target.kind.clone(),
-            name: target.name.clone(),
-        });
-        Ok(())
-    }
-
-    fn get_current_files(
-        &self,
-        remote_dir: &str,
-        target: &Target,
-    ) -> Result<BTreeMap<String, Vec<u8>>, TransportError> {
-        self.calls.borrow_mut().push(RecordedCall::Current {
-            remote_dir: remote_dir.to_string(),
-            kind: target.kind.clone(),
-            name: target.name.clone(),
-        });
-        if let Some(message) = &self.current_error {
-            return Err(TransportError::new(message.clone()));
-        }
-        Ok(self.current_files.clone())
-    }
-
-    fn read_remote_file(&self, path: &str) -> Result<Option<String>, TransportError> {
-        self.calls
-            .borrow_mut()
-            .push(RecordedCall::Read(path.to_string()));
-        Ok(self.host_env.clone())
-    }
-
-    fn write_remote_file(
-        &self,
-        path: &str,
-        content: &[u8],
-        mode: &str,
-        _redact_values: &[&str],
-    ) -> Result<(), TransportError> {
-        self.calls.borrow_mut().push(RecordedCall::Write {
-            path: path.to_string(),
-            content: String::from_utf8_lossy(content).into_owned(),
-            mode: mode.to_string(),
-        });
-        Ok(())
-    }
-}
 
 /// Builds one fake-target bundle with a typed service document and text files.
 fn build_fake_bundle(
@@ -1104,25 +912,6 @@ fn wraps_diff_current_files_failure_with_label() {
     assert_eq!(error.0, "diff failed for workload:demo: current boom");
 }
 
-/// Builds an Otti client factory recording requests against scripted outcomes.
-fn build_fake_otti_factory(
-    requests: Rc<RefCell<Vec<HttpRequest>>>,
-    outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
-) -> impl FnMut(&str, &str) -> Result<OttiClient, OttiError> {
-    move |server_url: &str, token: &str| {
-        let requester = common::FakeHttpRequester {
-            requests: Rc::clone(&requests),
-            outcomes: Rc::clone(&outcomes),
-        };
-        OttiClient::with_requester(
-            server_url,
-            token,
-            otti_infra::constant::OTTI_DEFAULT_TIMEOUT_SECONDS,
-            Box::new(requester),
-        )
-    }
-}
-
 /// Runs one example apply against fake transports and a scripted Otti server.
 fn run_apply_with_otti(
     close_on_error: bool,
@@ -1133,22 +922,19 @@ fn run_apply_with_otti(
     Rc<RefCell<Vec<HttpRequest>>>,
 ) {
     let directory = tempfile::tempdir().expect("tempdir");
-    let token_path = directory.path().join("token.txt");
-    std::fs::write(&token_path, " secret-token \n").expect("token writes");
+    let token_path = common::write_scripted_token_file(directory.path());
     let config = common::load_bundle_config();
     let root = common::get_bundle_root();
     let outputs = common::read_rendered_outputs();
     let targets = vec![common::build_demo_target()];
     let arguments = ApplyArguments {
         otti_token_file: Some(token_path),
-        otti_server: Some("http://otti.example:9000".to_string()),
+        otti_server: Some(test_keys::SCRIPTED_OTTI_SERVER_URL.to_string()),
         otti_actor: Some("alice".to_string()),
         close_on_error,
         ..ApplyArguments::default()
     };
-    let requests = Rc::new(RefCell::new(Vec::new()));
-    let outcomes = common::build_otti_outcomes(fixture_files);
-    let mut otti_factory = build_fake_otti_factory(Rc::clone(&requests), outcomes);
+    let (requests, mut otti_factory) = common::build_scripted_otti_factory(fixture_files);
     let mut transport_factory = |_host: &serde_json::Value| {
         let transport = match failing {
             true => FakeTransport::new_failing(Some("DEMO_KEY=from-host\n"), "remote boom"),
@@ -1162,7 +948,7 @@ fn run_apply_with_otti(
         &targets,
         &root,
         &mut transport_factory,
-        Some(&mut otti_factory),
+        Some(&mut *otti_factory),
         Some(&outputs),
     );
     (outcome, requests)
@@ -1183,11 +969,12 @@ fn opens_and_closes_otti_change_on_success() {
     assert_eq!(
         recorded[0].url,
         format!(
-            "http://otti.example:9000{}",
+            "{}{}",
+            test_keys::SCRIPTED_OTTI_SERVER_URL,
             otti_infra::constant::OTTI_CHANGES_PATH
         )
     );
-    assert_eq!(recorded[0].token, "secret-token");
+    assert_eq!(recorded[0].token, test_keys::SCRIPTED_OTTI_TOKEN);
     let open_body = String::from_utf8_lossy(&recorded[0].body);
     assert!(
         open_body.contains("workloads=demo"),
