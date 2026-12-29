@@ -1,27 +1,29 @@
 name: ci
 
 on:
-  push:
-    branches:
-      - main
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Reusable workflow is pinned to a commit SHA in OpenBackbone/.github.
 jobs:
-  check:
+  rust:
+    uses: OpenBackbone/.github/.github/workflows/rust-ci.yml@60664506019a59b2e1cc246a83e255402e6aaa90
+
+  # Single check for branch protection so adding or renaming jobs above
+  # never requires a repository settings change.
+  ci:
+    if: always()
+    needs: [rust]
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Install toolchain
-        run: rustup show
-      - name: Check formatting
-        run: cargo fmt --check
-      - name: Lint
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Test
-        run: cargo test --locked
-      - name: Check test layout
-        run: test -d src && ! grep -rnE '#\[(cfg\([^]]*\btest\b|test\])' src
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped')
+        run: exit 1
+      - run: echo "all checks passed"
