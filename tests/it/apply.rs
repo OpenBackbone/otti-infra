@@ -12,17 +12,17 @@ use otti_infra::bundle::Bundle;
 use otti_infra::constant::BUNDLE_FILE_MODE;
 use otti_infra::error::TransportError;
 use otti_infra::process::{ProcessCommand, ProcessOutput, ProcessRunner};
-use otti_infra::render_workloads::ManifestValue;
 use otti_infra::ssh_transport::RemoteTransport;
 use otti_infra::topology::Target;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Builds one fake-target bundle with a typed service document and text files.
+/// Builds one fake-target bundle with a JSON service document and text files.
 fn build_fake_bundle(
     kind: &str,
     name: &str,
-    service: Vec<(&str, ManifestValue)>,
+    service: Vec<(&str, Value)>,
     files: &[(&str, &str)],
 ) -> Bundle {
     let target = Target {
@@ -34,12 +34,7 @@ fn build_fake_bundle(
         mode: otti_infra::constant::WORKLOAD_MODE_PIPELINE.to_string(),
     };
     let mut bundle = Bundle::new(target);
-    bundle.service = ManifestValue::Map(
-        service
-            .into_iter()
-            .map(|(key, value)| (ManifestValue::Str(key.to_string()), value))
-            .collect(),
-    );
+    bundle.service = build_map_value(service);
     for (path, content) in files {
         bundle
             .add_file(path, content.as_bytes(), BUNDLE_FILE_MODE)
@@ -49,23 +44,22 @@ fn build_fake_bundle(
 }
 
 /// Builds one string manifest value.
-fn build_text_value(text: &str) -> ManifestValue {
-    ManifestValue::Str(text.to_string())
+fn build_text_value(text: &str) -> Value {
+    Value::String(text.to_string())
 }
 
 /// Builds one integer manifest value.
-fn build_int_value(number: i64) -> ManifestValue {
-    ManifestValue::Int(number.to_string())
+fn build_int_value(number: i64) -> Value {
+    Value::from(number)
 }
 
 /// Builds one mappings-only manifest document from key/value pairs.
-fn build_map_value(pairs: Vec<(&str, ManifestValue)>) -> ManifestValue {
-    ManifestValue::Map(
-        pairs
-            .into_iter()
-            .map(|(key, value)| (ManifestValue::Str(key.to_string()), value))
-            .collect(),
-    )
+fn build_map_value(pairs: Vec<(&str, Value)>) -> Value {
+    let mut object = Map::new();
+    for (key, value) in pairs {
+        object.insert(key.to_string(), value);
+    }
+    Value::Object(object)
 }
 
 /// Reads one recorded Python oracle apply case.
@@ -249,10 +243,10 @@ fn applies_full_workload_like_python() {
         vec![
             ("wait", build_int_value(30)),
             (otti_infra::constant::PULL_FLAG, build_text_value("never")),
-            (otti_infra::constant::SUDO_FLAG, ManifestValue::Bool(true)),
+            (otti_infra::constant::SUDO_FLAG, Value::Bool(true)),
             (
                 otti_infra::constant::SERVICE_DATA_KEY,
-                ManifestValue::Seq(vec![
+                Value::Array(vec![
                     build_map_value(vec![
                         (
                             otti_infra::constant::PATH_KEY,
@@ -274,12 +268,12 @@ fn applies_full_workload_like_python() {
                 otti_infra::constant::SERVICE_REQUIRE_KEY,
                 build_map_value(vec![(
                     otti_infra::constant::SERVICE_PATHS_KEY,
-                    ManifestValue::Seq(vec![build_text_value("/srv/needed")]),
+                    Value::Array(vec![build_text_value("/srv/needed")]),
                 )]),
             ),
             (
                 otti_infra::constant::ENV_KEYS_KEY,
-                ManifestValue::Seq(vec![build_text_value("A")]),
+                Value::Array(vec![build_text_value("A")]),
             ),
             (
                 otti_infra::constant::HOOKS_KEY,
@@ -800,15 +794,15 @@ fn rejects_file_separator_wait_like_python() {
     );
 }
 
-/// Rejects a bytes `wait` with non-ASCII digits, like Python `int(bytes)`.
+/// Rejects a string `wait` with non-ASCII digits when not an integer.
 #[test]
-fn rejects_bytes_wait_with_unicode_digits_like_python() {
+fn rejects_non_integer_wait() {
     let bundle = build_fake_bundle(
         otti_infra::constant::TARGET_KIND_WORKLOAD,
         test_keys::DEMO_PROJECT,
         vec![(
             otti_infra::constant::SERVICE_WAIT_KEY,
-            ManifestValue::Bytes("\u{ff14}\u{ff15}".as_bytes().to_vec()),
+            Value::Array(vec![build_int_value(45)]),
         )],
         &[(
             otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
@@ -817,22 +811,22 @@ fn rejects_bytes_wait_with_unicode_digits_like_python() {
     );
     let transport = FakeTransport::new(None);
     let error = apply_target(&transport, &ApplyArguments::default(), &bundle)
-        .expect_err("bytes unicode wait rejected");
+        .expect_err("non-integer wait rejected");
     assert_eq!(
         error.0,
         "target `demo` service.yaml wait must be an integer"
     );
 }
 
-/// Converts an ASCII bytes `wait` like Python `int(bytes)`.
+/// Converts an ASCII numeric string `wait` to a timeout flag.
 #[test]
-fn accepts_ascii_bytes_wait_like_python() {
+fn accepts_string_wait() {
     let bundle = build_fake_bundle(
         otti_infra::constant::TARGET_KIND_WORKLOAD,
         test_keys::DEMO_PROJECT,
         vec![(
             otti_infra::constant::SERVICE_WAIT_KEY,
-            ManifestValue::Bytes(b"45".to_vec()),
+            build_text_value("45"),
         )],
         &[(
             otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
@@ -841,7 +835,7 @@ fn accepts_ascii_bytes_wait_like_python() {
     );
     let transport = FakeTransport::new(None);
     apply_target(&transport, &ApplyArguments::default(), &bundle)
-        .expect("ascii bytes wait converts");
+        .expect("numeric string wait converts");
     let has_wait_timeout = transport.calls.borrow().iter().any(|call| {
         matches!(call, RecordedCall::Script(script) if script.contains("--wait-timeout 45 "))
     });

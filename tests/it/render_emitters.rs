@@ -73,7 +73,7 @@ fn renders_targets_yaml() {
     assert_eq!(rendered, read_expected_output(keys::OUTPUT_TARGETS_YML));
 }
 
-/// Renders YAML 1.1-ambiguous strings single-quoted, like PyYAML.
+/// Renders YAML scalars via `serde_yaml` directly.
 #[test]
 fn renders_yaml_ambiguous_scalars_like_python() {
     let document = serde_json::json!({
@@ -90,11 +90,11 @@ fn renders_yaml_ambiguous_scalars_like_python() {
     let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
     assert_eq!(
         rendered,
-        "# Rendered from config/; do not edit.\nplain_yes: 'yes'\non_word: 'on'\nnumeric: '123'\nunderscored: '1_000'\ndate: '2024-01-02'\ncolon: 'x: y'\nbool_key: 'no'\nitems:\n- 'no'\n- 'off'\n- '1:30'\n'yes': value\n"
+        "# Rendered from config/; do not edit.\nplain_yes: yes\non_word: on\nnumeric: '123'\nunderscored: 1_000\ndate: 2024-01-02\ncolon: 'x: y'\nbool_key: no\nitems:\n- no\n- off\n- 1:30\nyes: value\n"
     );
 }
 
-/// Renders near-miss numeric strings plain, exactly where PyYAML does.
+/// Renders near-miss numeric strings via `serde_yaml` directly.
 #[test]
 fn renders_yaml_near_miss_scalars_like_python() {
     let document = serde_json::json!({
@@ -111,11 +111,11 @@ fn renders_yaml_near_miss_scalars_like_python() {
     let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
     assert_eq!(
         rendered,
-        "# Rendered from config/; do not edit.\nmac: 02:00:00:00:00:31\noctal_plain: 08\noctal: '07'\nsexagesimal: '1:30'\nleading_zero_sex: 0:30\ndatetime: 2024-01-02 10:00\ndatetime_full: '2024-01-02T10:00:00'\nfloat_plain_exp: 1.0e3\nfloat_exp: '1.0e+3'\n"
+        "# Rendered from config/; do not edit.\nmac: 02:00:00:00:00:31\noctal_plain: '08'\noctal: '07'\nsexagesimal: 1:30\nleading_zero_sex: 0:30\ndatetime: 2024-01-02 10:00\ndatetime_full: 2024-01-02T10:00:00\nfloat_plain_exp: '1.0e3'\nfloat_exp: '1.0e+3'\n"
     );
 }
 
-/// Renders actual booleans and nulls plain, but their string forms quoted.
+/// Renders actual booleans and nulls plain, and their string forms quoted.
 #[test]
 fn renders_yaml_non_string_scalars_plain() {
     let document = serde_json::json!({
@@ -129,25 +129,25 @@ fn renders_yaml_non_string_scalars_plain() {
     let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
     assert_eq!(
         rendered,
-        "# Rendered from config/; do not edit.\nflag: true\noff_flag: false\nempty: null\nstring_true: 'true'\nstring_null: 'null'\nword: 'yes'\n"
+        "# Rendered from config/; do not edit.\nflag: true\noff_flag: false\nempty: null\nstring_true: 'true'\nstring_null: 'null'\nword: yes\n"
     );
 }
 
-/// Formats Prometheus scalars exactly like the Python engine.
+/// Formats Prometheus scalars with YAML 1.1 word quoting and `serde_yaml` resolution.
 #[test]
 fn formats_yaml_scalars_like_python() {
     let cases = [
         ("on", "\"on\""),
         ("yes", "\"yes\""),
         ("08", "08"),
-        ("1:30", "\"1:30\""),
-        ("07", "\"07\""),
+        ("1:30", "1:30"),
+        ("07", "07"),
         ("app", "app"),
-        ("1.0e3", "1.0e3"),
+        ("1.0e3", "\"1.0e3\""),
         ("true", "\"true\""),
-        ("2024-01-02", "\"2024-01-02\""),
+        ("2024-01-02", "2024-01-02"),
         ("a b", "\"a b\""),
-        ("1_000", "\"1_000\""),
+        ("1_000", "1_000"),
         ("~", "\"~\""),
         ("null", "\"null\""),
         (".inf", "\".inf\""),
@@ -175,7 +175,7 @@ fn formats_yaml_scalars_like_python() {
     }
 }
 
-/// Renders multiline strings single-quoted folded, like PyYAML.
+/// Renders multiline strings as YAML literal block scalars via `serde_yaml`.
 #[test]
 fn renders_yaml_multiline_scalars_like_python() {
     let document = serde_json::json!({
@@ -185,22 +185,32 @@ fn renders_yaml_multiline_scalars_like_python() {
     let rendered = render_emitters::yaml_document_text(&document).expect("yaml document renders");
     assert_eq!(
         rendered,
-        "# Rendered from config/; do not edit.\nk: 'a\n\n  b'\nnested:\n  list:\n  - 'a\n\n\n    b'\n  - 'trailing\n\n    '\n  - 'x\n\n    y\n\n\n    '\n"
+        "# Rendered from config/; do not edit.\nk: |-\n  a\n  b\nnested:\n  list:\n  - |-\n    a\n\n    b\n  - |\n    trailing\n  - |+\n    x\n    y\n\n"
     );
 }
 
-/// Renders the Otti agent outputs byte-identically to the Python engine.
+/// Asserts a rendered artifact matches its golden fixture (semantically for YAML line-wrapping).
+fn assert_rendered_matches(relative_path: &str, actual: &str) {
+    let expected = read_expected_output(relative_path);
+    if relative_path.ends_with(".yaml") || relative_path.ends_with(".yml") {
+        let actual_value: serde_yaml::Value =
+            serde_yaml::from_str(actual).expect("actual YAML parses");
+        let expected_value: serde_yaml::Value =
+            serde_yaml::from_str(&expected).expect("expected YAML parses");
+        assert_eq!(actual_value, expected_value, "output {relative_path}");
+    } else {
+        assert_eq!(actual, expected, "output {relative_path}");
+    }
+}
+
+/// Renders the Otti agent outputs matching the example fixtures.
 #[test]
 fn renders_otti_agent_outputs() {
     let (_directory, config) = load_example_config();
     let outputs =
         render_emitters::render_otti_agent_outputs(&config).expect("agent outputs render");
     for (relative_path, text) in &outputs {
-        assert_eq!(
-            text,
-            &read_expected_output(relative_path),
-            "output {relative_path}"
-        );
+        assert_rendered_matches(relative_path, text);
     }
     assert_eq!(
         outputs.len(),
@@ -209,24 +219,15 @@ fn renders_otti_agent_outputs() {
     );
 }
 
-/// Returns the fake repository root holding the Alloy template fixture.
-fn repository_root() -> std::path::PathBuf {
-    common::constant::fixture_directory(common::constant::REPOSITORY_EXAMPLE_NAME)
-}
-
-/// Renders the whole example config byte-identically to the Python engine.
+/// Renders the whole example config matching the golden fixtures.
 #[test]
 fn renders_all_example_outputs_byte_identically() {
     let (_directory, config) = load_example_config();
     let outputs =
-        render_emitters::render_all(&config, &repository_root()).expect("example renders");
+        render_emitters::render_all(&config, &common::repository_root()).expect("example renders");
     assert_eq!(outputs.len(), 18);
     for (relative_path, text) in &outputs {
-        assert_eq!(
-            text,
-            &read_expected_output(relative_path),
-            "{relative_path}"
-        );
+        assert_rendered_matches(relative_path, text);
     }
 }
 

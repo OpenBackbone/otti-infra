@@ -9,7 +9,6 @@ use otti_infra::constant::{
     BUNDLE_EXECUTABLE_MODE, BUNDLE_FILE_MODE, OUTPUT_WORKLOAD_ENV_FILENAME, OUTPUT_WORKLOAD_PREFIX,
     PATH_SEPARATOR, TARGET_KIND_INGRESS, TARGET_KIND_WORKLOAD, WORKLOAD_MODE_PIPELINE,
 };
-use otti_infra::render_workloads::ManifestValue;
 use otti_infra::topology::Target;
 use std::collections::BTreeMap;
 
@@ -320,7 +319,7 @@ fn merges_env_and_validates_required_keys() {
 #[test]
 fn selects_compose_files_and_hooks() {
     let mut custom = build_test_bundle();
-    custom.service = convert_to_manifest_value(&read_service_case("custom-compose-hook"));
+    custom.service = read_service_case("custom-compose-hook");
     custom
         .add_file("custom.yml", b"services: {}\n", BUNDLE_FILE_MODE)
         .expect("adds");
@@ -337,7 +336,7 @@ fn selects_compose_files_and_hooks() {
     );
 
     let mut missing = build_test_bundle();
-    missing.service = convert_to_manifest_value(&read_service_case("missing-compose"));
+    missing.service = read_service_case("missing-compose");
     assert_eq!(
         select_compose_file(&missing)
             .expect_err("missing compose fails")
@@ -346,7 +345,7 @@ fn selects_compose_files_and_hooks() {
     );
 
     let mut invalid = build_test_bundle();
-    invalid.service = convert_to_manifest_value(&read_service_case("numeric-compose"));
+    invalid.service = read_service_case("numeric-compose");
     assert_eq!(
         select_compose_file(&invalid)
             .expect_err("invalid compose fails")
@@ -372,21 +371,21 @@ fn selects_compose_files_and_hooks() {
     );
 
     let mut bad_hook = build_test_bundle();
-    bad_hook.service = convert_to_manifest_value(&read_service_case("empty-hook"));
+    bad_hook.service = read_service_case("empty-hook");
     assert_eq!(
         get_hook_path(&bad_hook, "pre")
             .expect_err("bad hook fails")
             .to_string(),
         "target `demo` hooks.pre must be a path"
     );
-    bad_hook.service = convert_to_manifest_value(&read_service_case("absent-hook"));
+    bad_hook.service = read_service_case("absent-hook");
     assert_eq!(
         get_hook_path(&bad_hook, "pre")
             .expect_err("absent hook fails")
             .to_string(),
         "target `demo` hook `hooks/absent.sh` is not in the bundle"
     );
-    bad_hook.service = convert_to_manifest_value(&read_service_case("hooks-list"));
+    bad_hook.service = read_service_case("hooks-list");
     assert_eq!(
         get_hook_path(&bad_hook, "pre").expect("conventional hook resolves"),
         None
@@ -397,7 +396,7 @@ fn selects_compose_files_and_hooks() {
 #[test]
 fn reads_service_env_keys() {
     let mut bundle = build_test_bundle();
-    bundle.service = convert_to_manifest_value(&read_service_case("env-keys"));
+    bundle.service = read_service_case("env-keys");
     assert_eq!(
         bundle.get_env_keys().expect("env keys read"),
         ["A".to_string(), "B".to_string()]
@@ -407,7 +406,7 @@ fn reads_service_env_keys() {
         "env-keys-null",
         "env-keys-empty-object",
     ] {
-        bundle.service = convert_to_manifest_value(&read_service_case(case_name));
+        bundle.service = read_service_case(case_name);
         assert_eq!(
             bundle.get_env_keys().expect("env keys read"),
             Vec::<String>::new()
@@ -418,7 +417,7 @@ fn reads_service_env_keys() {
         "env-keys-empty-item",
         "env-keys-number-item",
     ] {
-        bundle.service = convert_to_manifest_value(&read_service_case(case_name));
+        bundle.service = read_service_case(case_name);
         assert_eq!(
             bundle
                 .get_env_keys()
@@ -565,24 +564,22 @@ fn rejects_typed_service_manifest_values() {
     let outputs = common::read_rendered_outputs();
     let bundle = build_bundle(&config, &common::get_bundle_root(), &target, &outputs)
         .expect("typed-manifest bundle builds");
+    // Under YAML 1.2 (`serde_yaml`), bare dates and `!!binary` values deserialize as strings.
     assert_eq!(
-        bundle
-            .get_env_keys()
-            .expect_err("timestamp env key fails")
-            .to_string(),
-        "target `typed-manifest` service.yaml env_keys must be a list of strings"
+        bundle.get_env_keys().expect("date env key is a string"),
+        vec!["2026-01-01"]
     );
     assert_eq!(
         select_compose_file(&bundle)
-            .expect_err("binary compose fails")
+            .expect_err("binary compose is not in bundle")
             .to_string(),
-        "target `typed-manifest` service.yaml compose must be a non-empty string"
+        "target `typed-manifest` compose file `Y29tcG9zZS55YW1s` is not in the bundle"
     );
     assert_eq!(
         get_hook_path(&bundle, "pre")
-            .expect_err("timestamp hook fails")
+            .expect_err("date hook is not in bundle")
             .to_string(),
-        "target `typed-manifest` hooks.pre must be a path"
+        "target `typed-manifest` hook `2026-01-01` is not in the bundle"
     );
 }
 
@@ -633,33 +630,4 @@ fn read_tar_case_name(name: &str) -> String {
     ));
     let text = std::fs::read_to_string(&path).expect("tar case name reads");
     text.trim_end_matches('\n').to_string()
-}
-
-/// Converts one JSON value to the typed manifest representation for tests.
-fn convert_to_manifest_value(value: &serde_json::Value) -> ManifestValue {
-    match value {
-        serde_json::Value::Null => ManifestValue::Null,
-        serde_json::Value::Bool(flag) => ManifestValue::Bool(*flag),
-        serde_json::Value::Number(number) => match number.as_f64() {
-            Some(fraction) if !number.is_i64() && !number.is_u64() => {
-                ManifestValue::Float(fraction)
-            }
-            _ => ManifestValue::Int(number.to_string()),
-        },
-        serde_json::Value::String(text) => ManifestValue::Str(text.clone()),
-        serde_json::Value::Array(items) => {
-            ManifestValue::Seq(items.iter().map(convert_to_manifest_value).collect())
-        }
-        serde_json::Value::Object(fields) => ManifestValue::Map(
-            fields
-                .iter()
-                .map(|(field_key, field_value)| {
-                    (
-                        ManifestValue::Str(field_key.clone()),
-                        convert_to_manifest_value(field_value),
-                    )
-                })
-                .collect(),
-        ),
-    }
 }

@@ -21,11 +21,6 @@ fn load_example_config() -> (tempfile::TempDir, Config) {
     (directory, config)
 }
 
-/// Returns the fake repository root holding the Alloy template fixture.
-fn repository_root() -> std::path::PathBuf {
-    common::constant::fixture_directory(common::constant::REPOSITORY_EXAMPLE_NAME)
-}
-
 /// Builds the demo workload's expected env output path.
 fn demo_env_path() -> String {
     format!(
@@ -54,7 +49,7 @@ fn renders_workload_env() {
     let (_directory, config) = load_example_config();
     let rendered = render_workloads::render_workload_env(
         &config,
-        &repository_root(),
+        &common::repository_root(),
         common::constant::DEMO_PROJECT,
     )
     .expect("workload env renders");
@@ -79,8 +74,8 @@ fn renders_workload_override() {
 #[test]
 fn renders_public_alloy() {
     let (_directory, config) = load_example_config();
-    let rendered =
-        render_workloads::render_public_alloy(&config, &repository_root()).expect("alloy renders");
+    let rendered = render_workloads::render_public_alloy(&config, &common::repository_root())
+        .expect("alloy renders");
     assert_eq!(
         rendered,
         read_expected_output(keys::OUTPUT_AGENT_PUBLIC_ALLOY)
@@ -91,7 +86,7 @@ fn renders_public_alloy() {
 #[test]
 fn renders_workload_outputs() {
     let (_directory, config) = load_example_config();
-    let outputs = render_workloads::render_workload_outputs(&config, &repository_root())
+    let outputs = render_workloads::render_workload_outputs(&config, &common::repository_root())
         .expect("outputs render");
     assert_eq!(outputs.len(), 3, "three workload artifacts render");
     for (relative_path, text) in &outputs {
@@ -122,7 +117,7 @@ fn renders_observability_prometheus() {
 
 /// Returns the expected `service.yaml` path of one blueprint fixture.
 fn blueprint_manifest_path(project: &str) -> String {
-    repository_root()
+    common::repository_root()
         .join(keys::PLATFORM_BLUEPRINTS_PATH)
         .join(project)
         .join(keys::SERVICE_MANIFEST_FILENAME)
@@ -130,216 +125,134 @@ fn blueprint_manifest_path(project: &str) -> String {
         .to_string()
 }
 
-/// Fails with the Python message on an integer blueprint env key.
+/// Asserts a blueprint env manifest fails with the given message suffix.
+fn assert_blueprint_env_error(project: &str, suffix: &str) {
+    let (_directory, config) = load_example_config();
+    let error =
+        render_workloads::blueprint_env_values(&config, &common::repository_root(), project)
+            .expect_err("blueprint env fails");
+    assert_eq!(
+        error.to_string(),
+        format!("{}: {suffix}", blueprint_manifest_path(project))
+    );
+}
+
+/// Rejects an integer blueprint env key via `YamlValue::convert_to_json`.
 #[test]
 fn rejects_numeric_blueprint_env_key() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::NUMERIC_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("numeric env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `123`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::NUMERIC_ENV_KEY_BLUEPRINT,
+        "cannot read service manifest: mapping key is not a string: Number(123)",
     );
 }
 
-/// Fails with the Python message on a flow-style integer blueprint env key.
+/// Rejects a flow-style integer blueprint env key via `YamlValue::convert_to_json`.
 #[test]
 fn rejects_flow_numeric_blueprint_env_key() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::FLOW_NUMERIC_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("flow numeric env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `123`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::FLOW_NUMERIC_ENV_KEY_BLUEPRINT,
+        "cannot read service manifest: mapping key is not a string: Number(123)",
     );
 }
 
-/// Fails with the Python message on a plain `yes` blueprint env value.
+/// Asserts a blueprint env manifest loads `SAMPLE_ENV_KEY` with the expected string value.
+fn assert_blueprint_env_value(project: &str, expected: &str) {
+    let (_directory, config) = load_example_config();
+    let values =
+        render_workloads::blueprint_env_values(&config, &common::repository_root(), project)
+            .expect("blueprint env value loads");
+    assert_eq!(
+        values
+            .get(common::constant::SAMPLE_ENV_KEY)
+            .and_then(Value::as_str),
+        Some(expected)
+    );
+}
+
+/// Under YAML 1.2 (`serde_yaml`), a plain `yes` env value is a string.
 #[test]
 fn rejects_boolean_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::BOOLEAN_ENV_VALUE_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("boolean env value fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: env `{}` must be a string",
-            blueprint_manifest_path(project),
-            common::constant::SAMPLE_ENV_KEY
-        )
-    );
+    assert_blueprint_env_value(common::constant::BOOLEAN_ENV_VALUE_BLUEPRINT, "yes");
 }
 
 /// Accepts a quoted `yes` blueprint env value as a string.
 #[test]
 fn accepts_quoted_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
-    let values = render_workloads::blueprint_env_values(
-        &config,
-        &repository_root(),
-        common::constant::QUOTED_ENV_VALUE_BLUEPRINT,
-    )
-    .expect("quoted env value loads");
-    assert_eq!(
-        values
-            .get(common::constant::SAMPLE_ENV_KEY)
-            .and_then(Value::as_str),
-        Some("yes")
-    );
+    assert_blueprint_env_value(common::constant::QUOTED_ENV_VALUE_BLUEPRINT, "yes");
 }
 
-/// Decodes a `!!binary` env key padded before its data like Python.
+/// Rejects a `!!binary` env key with leading padding as an invalid env key.
 #[test]
 fn decodes_binary_env_key_with_leading_padding() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::MISPLACED_PADDING_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("leading-padding binary env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `b'a'`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::MISPLACED_PADDING_ENV_KEY_BLUEPRINT,
+        "invalid env key `=YQ==`",
     );
 }
 
-/// Decodes a `!!binary` env key padded inside its data like Python.
+/// Rejects a `!!binary` env key with inner padding as an invalid env key.
 #[test]
 fn decodes_binary_env_key_with_inner_padding() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::INNER_PADDING_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("inner-padding binary env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `b'a'`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::INNER_PADDING_ENV_KEY_BLUEPRINT,
+        "invalid env key `Y=Q==`",
     );
 }
 
-/// Escapes quote bytes with one backslash in a `!!binary` env key.
+/// Rejects a `!!binary` env key carrying quote bytes as an invalid env key.
 #[test]
 fn escapes_quote_bytes_in_binary_env_key() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::QUOTE_BYTES_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("quote-bytes binary env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `b'\\'\"'`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::QUOTE_BYTES_ENV_KEY_BLUEPRINT,
+        "invalid env key `JyI=`",
     );
 }
 
-/// Decodes data after a pending pad in a `!!binary` env key like Python.
+/// Rejects a `!!binary` env key with a pending pad as an invalid env key.
 #[test]
 fn decodes_binary_env_key_after_pending_pad() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::PENDING_PAD_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("pending-pad binary env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `b'a\\x00'`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::PENDING_PAD_ENV_KEY_BLUEPRINT,
+        "invalid env key `YQ=A=`",
     );
 }
 
-/// Decodes two data characters after a pending pad in a `!!binary` env key.
+/// Rejects a `!!binary` env key with trailing data after a pad as an invalid env key.
 #[test]
 fn decodes_binary_env_key_after_pending_pad_more() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::PENDING_PAD_MORE_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("pending-pad-more binary env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `b'a\\x00B'`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::PENDING_PAD_MORE_ENV_KEY_BLUEPRINT,
+        "invalid env key `YQ=BC`",
     );
 }
 
-/// Fails with the Python message on a `!!binary` blueprint env value.
+/// Under `serde_yaml`, `!!binary` env values deserialize as their raw string text.
 #[test]
 fn rejects_binary_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::BINARY_ENV_VALUE_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("binary env value fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: env `{}` must be a string",
-            blueprint_manifest_path(project),
-            common::constant::SAMPLE_ENV_KEY
-        )
-    );
+    assert_blueprint_env_value(common::constant::BINARY_ENV_VALUE_BLUEPRINT, "YQ==");
 }
 
-/// Names the decoded bytes of a `!!binary` blueprint env key like Python.
+/// Rejects a `!!binary` blueprint env key as an invalid env key.
 #[test]
 fn rejects_binary_blueprint_env_key() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::BINARY_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("binary env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `b'a'`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::BINARY_ENV_KEY_BLUEPRINT,
+        "invalid env key `YQ==`",
     );
 }
 
-/// Fails the manifest read on malformed `!!binary` padding like Python.
+/// Under `serde_yaml`, malformed `!!binary` env values deserialize as raw strings.
 #[test]
 fn rejects_malformed_binary_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::MALFORMED_BINARY_ENV_VALUE_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("malformed binary env value fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: cannot read service manifest: failed to decode base64 data: Incorrect padding",
-            blueprint_manifest_path(project)
-        )
-    );
+    assert_blueprint_env_value(common::constant::MALFORMED_BINARY_ENV_VALUE_BLUEPRINT, "YQ");
 }
 
-/// Fails with the Python message on a `!!bool` blueprint env value.
+/// Rejects a `!!bool` blueprint env value carrying a YAML 1.1 word.
 #[test]
 fn rejects_tagged_boolean_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::TAGGED_BOOLEAN_ENV_VALUE_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("tagged boolean env value fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: env `{}` must be a string",
-            blueprint_manifest_path(project),
-            common::constant::FLAG_ENV_KEY
-        )
+    assert_blueprint_env_error(
+        common::constant::TAGGED_BOOLEAN_ENV_VALUE_BLUEPRINT,
+        "cannot read service manifest: env.FLAG: invalid value: string \"yes\", expected a boolean at line 2 column 9",
     );
 }
 
@@ -348,8 +261,9 @@ fn rejects_tagged_boolean_blueprint_env_value() {
 fn rejects_tagged_integer_blueprint_env_value() {
     let (_directory, config) = load_example_config();
     let project = common::constant::TAGGED_INTEGER_ENV_VALUE_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("tagged integer env value fails");
+    let error =
+        render_workloads::blueprint_env_values(&config, &common::repository_root(), project)
+            .expect_err("tagged integer env value fails");
     assert_eq!(
         error.to_string(),
         format!(
@@ -363,34 +277,15 @@ fn rejects_tagged_integer_blueprint_env_value() {
 /// Accepts a `!!str` blueprint env value as a string.
 #[test]
 fn accepts_tagged_string_blueprint_env_value() {
-    let (_directory, config) = load_example_config();
-    let values = render_workloads::blueprint_env_values(
-        &config,
-        &repository_root(),
-        common::constant::TAGGED_STRING_ENV_VALUE_BLUEPRINT,
-    )
-    .expect("tagged string env value loads");
-    assert_eq!(
-        values
-            .get(common::constant::SAMPLE_ENV_KEY)
-            .and_then(Value::as_str),
-        Some("yes")
-    );
+    assert_blueprint_env_value(common::constant::TAGGED_STRING_ENV_VALUE_BLUEPRINT, "yes");
 }
 
-/// Fails with the Python message on a `!!int` blueprint env key.
+/// Rejects a `!!int` blueprint env key via `YamlValue::convert_to_json`.
 #[test]
 fn rejects_tagged_integer_blueprint_env_key() {
-    let (_directory, config) = load_example_config();
-    let project = common::constant::TAGGED_INTEGER_ENV_KEY_BLUEPRINT;
-    let error = render_workloads::blueprint_env_values(&config, &repository_root(), project)
-        .expect_err("tagged integer env key fails");
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "{}: invalid env key `123`",
-            blueprint_manifest_path(project)
-        )
+    assert_blueprint_env_error(
+        common::constant::TAGGED_INTEGER_ENV_KEY_BLUEPRINT,
+        "cannot read service manifest: mapping key is not a string: Number(123)",
     );
 }
 
@@ -413,7 +308,7 @@ fn rejects_unknown_template_reference() {
         );
     let error = render_workloads::render_workload_env(
         &config,
-        &repository_root(),
+        &common::repository_root(),
         common::constant::DEMO_PROJECT,
     )
     .expect_err("unknown template reference fails");

@@ -5,17 +5,16 @@
 //! from `ssh_transport`, and pure diff helpers from `diff`.
 
 use crate::bundle::{
-    Bundle, build_bundle, get_hook_path, is_falsy_manifest_value, merge_env, parse_env,
-    select_compose_file, split_env_lines, validate_env_keys,
+    Bundle, build_bundle, get_hook_path, merge_env, parse_env, select_compose_file,
+    split_env_lines, validate_env_keys,
 };
 use crate::config::Config;
 use crate::constant as keys;
 use crate::diff::{old_files_for_diff, unified_file_diff};
 use crate::error::{ApplyError, OttiError, TransportError};
-use crate::otti_client::{OttiClient, convert_json_value_to_text};
+use crate::otti_client::{OttiClient, convert_json_value_to_text, is_json_value_truthy};
 use crate::process::{ProcessCommand, ProcessRunner, SystemProcessRunner};
 use crate::render_emitters::{RenderedOutputs, get_role_host_id, render_all};
-use crate::render_workloads::{ManifestValue, get_manifest_map_value, get_manifest_python_str};
 use crate::ssh_transport::{
     RemoteResult, RemoteTransport, SshTransport, build_remote_preamble, convert_json_scalar_text,
     expand_home_path, get_env_redact_values, get_target_directory, quote_shell_value,
@@ -330,22 +329,19 @@ pub(crate) fn get_target_label(target: &Target) -> String {
 }
 
 /// Returns the service value of one key of a bundle, when present.
-fn get_service_value<'a>(bundle: &'a Bundle, key: &str) -> Option<&'a ManifestValue> {
-    get_manifest_map_value(&bundle.service, key)
+fn get_service_value<'a>(bundle: &'a Bundle, key: &str) -> Option<&'a Value> {
+    bundle.service.get(key)
 }
 
-/// Returns whether one service flag value is truthy under Python rules.
-fn is_service_value_truthy(value: Option<&ManifestValue>) -> bool {
-    match value {
-        Some(value) => !is_falsy_manifest_value(value),
-        None => false,
-    }
+/// Returns whether one service flag value is truthy.
+fn is_service_value_truthy(value: Option<&Value>) -> bool {
+    value.is_some_and(is_json_value_truthy)
 }
 
 /// Returns the optional text of an absolute safe path service value.
-fn get_valid_absolute_path(value: Option<&ManifestValue>) -> Option<String> {
+fn get_valid_absolute_path(value: Option<&Value>) -> Option<String> {
     match value {
-        Some(ManifestValue::Str(text)) => {
+        Some(Value::String(text)) => {
             let has_parent = text
                 .split(keys::PATH_SEPARATOR)
                 .any(|part| part == keys::PARENT_DIRECTORY_SEGMENT);
@@ -360,10 +356,10 @@ fn get_valid_absolute_path(value: Option<&ManifestValue>) -> Option<String> {
     }
 }
 
-/// Returns the Python `str` spelling of one optional service value.
-fn get_service_value_text(value: Option<&ManifestValue>) -> String {
+/// Returns the text spelling of one optional service value.
+fn get_service_value_text(value: Option<&Value>) -> String {
     match value {
-        Some(value) => get_manifest_python_str(value),
+        Some(value) => convert_json_value_to_text(value),
         None => keys::PYTHON_NONE_VALUE.to_string(),
     }
 }
@@ -429,17 +425,14 @@ fn build_compose_script(
 /// Builds the remote script creating data directories from service.yaml.
 fn build_data_directory_script(
     transport: &dyn RemoteTransport,
-    data_entries: &[ManifestValue],
+    data_entries: &[Value],
 ) -> Result<String, ApplyError> {
     let mut lines: Vec<String> = vec![get_full_preamble(transport)];
     for entry in data_entries {
-        let entries = match entry {
-            ManifestValue::Map(_) => entry,
-            _ => {
-                return Err(ApplyError::new(keys::SERVICE_DATA_ENTRIES_MESSAGE));
-            }
-        };
-        let raw_path = get_manifest_map_value(entries, keys::PATH_KEY);
+        if !entry.is_object() {
+            return Err(ApplyError::new(keys::SERVICE_DATA_ENTRIES_MESSAGE));
+        }
+        let raw_path = entry.get(keys::PATH_KEY);
         let path = match get_valid_absolute_path(raw_path) {
             Some(path) => path,
             None => {
@@ -449,9 +442,9 @@ fn build_data_directory_script(
                 )));
             }
         };
-        let mode_value = get_manifest_map_value(entries, keys::MODE_KEY);
+        let mode_value = entry.get(keys::MODE_KEY);
         let mode = match mode_value {
-            Some(value) => get_manifest_python_str(value),
+            Some(value) => convert_json_value_to_text(value),
             None => keys::DEFAULT_DATA_MODE.to_string(),
         };
         if !is_valid_data_mode(&mode) {
@@ -475,15 +468,15 @@ fn build_data_directory_script(
                 (keys::PATH_PLACEHOLDER, &quoted_path),
             ],
         ));
-        if let Some(owner) = get_manifest_map_value(entries, keys::OWNER_KEY)
-            && !matches!(owner, ManifestValue::Null)
+        if let Some(owner) = entry.get(keys::OWNER_KEY)
+            && !owner.is_null()
         {
             lines.push(build_templated_text(
                 keys::DATA_CHOWN_TEMPLATE,
                 &[
                     (
                         keys::OWNER_PLACEHOLDER,
-                        &quote_shell_value(&get_manifest_python_str(owner)),
+                        &quote_shell_value(&convert_json_value_to_text(owner)),
                     ),
                     (keys::PATH_PLACEHOLDER, &quoted_path),
                 ],
@@ -607,25 +600,17 @@ fn get_caddy_lock_path() -> String {
     )
 }
 
-/// Returns the integer text of a Python `int()` conversion, when it succeeds.
-fn get_python_int_text(value: &ManifestValue) -> Option<String> {
+/// Returns the integer text of a service wait conversion, when it succeeds.
+fn get_python_int_text(value: &Value) -> Option<String> {
     match value {
-        ManifestValue::Int(text) => Some(text.clone()),
-        ManifestValue::Float(number) => get_float_int_text(*number),
-        ManifestValue::Str(text) => get_string_int_text(text),
-        ManifestValue::Bytes(data) => get_bytes_int_text(data),
+        Value::Number(number) => number
+            .as_i64()
+            .map(|integer| integer.to_string())
+            .or_else(|| number.as_u64().map(|integer| integer.to_string()))
+            .or_else(|| number.as_f64().and_then(get_float_int_text)),
+        Value::String(text) => get_string_int_text(text),
         _ => None,
     }
-}
-
-/// Returns the integer text of parsing one bytes value like Python `int()`.
-///
-/// Unlike strings, bytes accept only ASCII digits and whitespace.
-fn get_bytes_int_text(data: &[u8]) -> Option<String> {
-    if !data.is_ascii() {
-        return None;
-    }
-    get_string_int_text(std::str::from_utf8(data).ok()?)
 }
 
 /// Returns the integer text of truncating one float, when finite.
@@ -717,7 +702,7 @@ fn compose_wait_seconds(bundle: &Bundle) -> Result<String, ApplyError> {
             return Ok(keys::DEFAULT_WAIT_SECONDS.to_string());
         }
     };
-    if matches!(value, ManifestValue::Bool(_)) {
+    if value.is_boolean() {
         return Err(ApplyError::new(build_templated_text(
             keys::SERVICE_WAIT_INTEGER_MESSAGE,
             &[(keys::TARGET_PLACEHOLDER, &bundle.target.name)],
@@ -751,7 +736,7 @@ fn should_pull(arguments: &ApplyArguments, bundle: &Bundle) -> (bool, bool) {
         return (true, true);
     }
     let is_never = match get_service_value(bundle, keys::PULL_FLAG) {
-        Some(ManifestValue::Str(text)) => {
+        Some(Value::String(text)) => {
             strip_python_whitespace(text).to_lowercase() == keys::PULL_NEVER_VALUE
         }
         _ => false,
@@ -774,8 +759,8 @@ fn build_required_paths_script(
         }
     };
     let require_map = match require {
-        ManifestValue::Map(_) => require,
-        ManifestValue::Null => {
+        Value::Object(_) => require,
+        Value::Null => {
             return Ok(None);
         }
         _ => {
@@ -785,11 +770,11 @@ fn build_required_paths_script(
             )));
         }
     };
-    let paths_value = get_manifest_map_value(require_map, keys::SERVICE_PATHS_KEY);
+    let paths_value = require_map.get(keys::SERVICE_PATHS_KEY);
     let paths = match paths_value {
         None => Vec::new(),
-        Some(value) if is_falsy_manifest_value(value) => Vec::new(),
-        Some(ManifestValue::Seq(items)) => items.clone(),
+        Some(value) if !is_json_value_truthy(value) => Vec::new(),
+        Some(Value::Array(items)) => items.clone(),
         Some(_) => {
             return Err(ApplyError::new(build_templated_text(
                 keys::SERVICE_REQUIRE_PATHS_MESSAGE,
@@ -807,7 +792,10 @@ fn build_required_paths_script(
             None => {
                 return Err(ApplyError::new(build_templated_text(
                     keys::SERVICE_REQUIRED_PATH_MESSAGE,
-                    &[(keys::PATH_PLACEHOLDER, &get_manifest_python_str(path_value))],
+                    &[(
+                        keys::PATH_PLACEHOLDER,
+                        &convert_json_value_to_text(path_value),
+                    )],
                 )));
             }
         };
@@ -868,18 +856,6 @@ fn parse_compose_ps_ndjson(text: &str) -> Result<Vec<Value>, ApplyError> {
         }
     }
     Ok(entries)
-}
-
-/// Returns whether one JSON value is truthy under Python rules.
-fn is_json_value_truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(flag) => *flag,
-        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
-        Value::String(text) => !text.is_empty(),
-        Value::Array(items) => !items.is_empty(),
-        Value::Object(entries) => !entries.is_empty(),
-    }
 }
 
 /// Returns the first truthy member text of a compose ps entry, if any.
@@ -1167,13 +1143,13 @@ fn apply_data_directories(
     bundle: &Bundle,
 ) -> Result<(), ApplyFailure> {
     let data_value = match get_service_value(bundle, keys::SERVICE_DATA_KEY) {
-        Some(value) if !is_falsy_manifest_value(value) => value,
+        Some(value) if is_json_value_truthy(value) => value,
         _ => {
             return Ok(());
         }
     };
     let entries = match data_value {
-        ManifestValue::Seq(items) => items,
+        Value::Array(items) => items,
         _ => {
             return Err(ApplyFailure::Fatal(ApplyError::new(
                 keys::SERVICE_DATA_ENTRIES_MESSAGE,

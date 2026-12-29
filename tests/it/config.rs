@@ -194,7 +194,7 @@ fn rejects_boolean_instance_format() {
     );
 }
 
-/// Reports a duplicate YAML key with PyYAML's marked diagnostic.
+/// Reports a duplicate YAML key using `serde_yaml`'s diagnostic.
 #[test]
 fn rejects_duplicate_yaml_key() {
     let (_directory, config_directory) =
@@ -206,7 +206,7 @@ fn rejects_duplicate_yaml_key() {
     assert_eq!(
         error.0,
         format!(
-            "{}: mapping\n  in \"<unicode string>\", line 2, column 1:\n    format: 1\n    ^\nduplicate key 'format'\n  in \"<unicode string>\", line 3, column 1:\n    format: 1\n    ^",
+            "{}: duplicate key \"format\" at line 2 column 1",
             instance_path.display()
         )
     );
@@ -320,8 +320,7 @@ fn reports_missing_hosts_file_like_python() {
     );
 }
 
-/// Reports a duplicate key that is not the mapping's first key at its
-/// second occurrence, like PyYAML.
+/// Reports a duplicate key that is not the mapping's first key using `serde_yaml`.
 #[test]
 fn rejects_duplicate_key_not_first_key() {
     let (_directory, config_directory) =
@@ -333,7 +332,7 @@ fn rejects_duplicate_key_not_first_key() {
     assert_eq!(
         error.0,
         format!(
-            "{}: mapping\n  in \"<unicode string>\", line 2, column 1:\n    format: 1\n    ^\nduplicate key 'zone'\n  in \"<unicode string>\", line 4, column 1:\n    zone: other.example.com\n    ^",
+            "{}: duplicate key \"zone\" at line 2 column 1",
             instance_path.display()
         )
     );
@@ -417,7 +416,7 @@ fn rejects_quoted_true_workload_reason() {
     );
 }
 
-/// Reports a duplicate host `id` key after a sequence marker like PyYAML.
+/// Reports a duplicate host `id` key after a sequence marker using `serde_yaml`.
 #[test]
 fn rejects_duplicate_host_id_key() {
     let (_directory, config_directory) =
@@ -429,7 +428,7 @@ fn rejects_duplicate_host_id_key() {
     assert_eq!(
         error.0,
         format!(
-            "{}: mapping\n  in \"<unicode string>\", line 4, column 5:\n      - id: edge-01\n        ^\nduplicate key 'id'\n  in \"<unicode string>\", line 5, column 5:\n        id: edge-again\n        ^",
+            "{}: hosts[0]: duplicate key \"id\" at line 4 column 5",
             hosts_path.display()
         )
     );
@@ -471,7 +470,7 @@ fn rejects_broken_utf8_sequence() {
     );
 }
 
-/// Reports a duplicate host `id` key after a wide sequence marker like PyYAML.
+/// Reports a duplicate host `id` key after a wide sequence marker using `serde_yaml`.
 #[test]
 fn rejects_duplicate_host_id_key_spaced() {
     let (_directory, config_directory) =
@@ -483,7 +482,7 @@ fn rejects_duplicate_host_id_key_spaced() {
     assert_eq!(
         error.0,
         format!(
-            "{}: mapping\n  in \"<unicode string>\", line 3, column 7:\n      -   id: edge-01\n          ^\nduplicate key 'id'\n  in \"<unicode string>\", line 4, column 7:\n          id: edge-again\n          ^",
+            "{}: hosts[0]: duplicate key \"id\" at line 3 column 7",
             hosts_path.display()
         )
     );
