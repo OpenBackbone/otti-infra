@@ -9,7 +9,7 @@ use otti_infra::teardown::{
     DataDisposition, TeardownArguments, build_teardown_script,
     build_teardown_script_with_data_root, resolve_teardown_targets, run_teardown, teardown_target,
 };
-use otti_infra::topology::Target;
+use otti_infra::topology::{Target, TargetSelection, resolve_targets};
 use std::cell::Cell;
 use std::os::unix::fs::PermissionsExt;
 use std::rc::Rc;
@@ -30,6 +30,19 @@ fn build_fabricated_target(kind: &str, name: &str) -> Target {
 fn build_teardown_arguments(disposition: Option<DataDisposition>) -> TeardownArguments {
     TeardownArguments {
         projects: vec![test_keys::DEMO_PROJECT.to_string()],
+        data_disposition: disposition,
+        no_otti: true,
+        ..TeardownArguments::default()
+    }
+}
+
+/// Builds teardown arguments for one named project with one disposition.
+fn build_named_teardown_arguments(
+    project: &str,
+    disposition: Option<DataDisposition>,
+) -> TeardownArguments {
+    TeardownArguments {
+        projects: vec![project.to_string()],
         data_disposition: disposition,
         no_otti: true,
         ..TeardownArguments::default()
@@ -84,6 +97,54 @@ fn resolves_demo_teardown_target() {
     assert_eq!(targets.len(), 1);
     assert_eq!(targets[0].kind, otti_infra::constant::TARGET_KIND_WORKLOAD);
     assert_eq!(targets[0].name, test_keys::DEMO_PROJECT);
+}
+
+/// Scaffolding a workload keeps it teardownable (decommission step one).
+#[test]
+fn resolves_scaffold_teardown_target() {
+    let mut config = common::load_bundle_config();
+    config
+        .workloads
+        .get_mut(test_keys::DEMO_PROJECT)
+        .expect("demo workload")
+        .as_object_mut()
+        .expect("demo object")
+        .insert(
+            otti_infra::constant::MODE_KEY.to_string(),
+            serde_json::Value::String(otti_infra::constant::WORKLOAD_MODE_SCAFFOLD.to_string()),
+        );
+    let arguments =
+        build_named_teardown_arguments(test_keys::DEMO_PROJECT, Some(DataDisposition::Retain));
+    let targets =
+        resolve_teardown_targets(&config, &arguments).expect("scaffold teardown resolves");
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].name, test_keys::DEMO_PROJECT);
+    // Apply resolution still rejects the same scaffold workload.
+    let selection = TargetSelection {
+        projects: vec![test_keys::DEMO_PROJECT.to_string()],
+        ..TargetSelection::default()
+    };
+    let error = resolve_targets(&config, &selection).expect_err("apply rejects scaffold");
+    assert!(
+        error
+            .0
+            .contains(otti_infra::constant::WORKLOAD_MODE_SCAFFOLD),
+        "{}",
+        error.0
+    );
+}
+
+/// A manual workload is teardownable without `--include-manual`.
+#[test]
+fn resolves_manual_teardown_target() {
+    let config = common::load_bundle_config();
+    let arguments = build_named_teardown_arguments(
+        test_keys::WORKER_AGENT_PROJECT,
+        Some(DataDisposition::Retain),
+    );
+    let targets = resolve_teardown_targets(&config, &arguments).expect("manual teardown resolves");
+    assert_eq!(targets.len(), 1);
+    assert_eq!(targets[0].name, test_keys::WORKER_AGENT_PROJECT);
 }
 
 /// Refuses to tear down an ingress component before touching any host.
