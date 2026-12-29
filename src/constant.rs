@@ -1720,3 +1720,94 @@ pub const JSON_ESCAPE_BACKSPACE: &str = "\\b";
 pub const JSON_ESCAPE_FORM_FEED: &str = "\\f";
 /// JSON escape of the double quote character.
 pub const JSON_ESCAPE_DOUBLE_QUOTE: &str = "\\\"";
+
+/// Ordered response-body keys preferred in Otti error descriptions.
+pub const OTTI_RESPONSE_DETAIL_KEYS: [&str; 4] = [ERROR_KEY, CODE_KEY, MESSAGE_KEY, DETAIL_KEY];
+/// Mask of one hexadecimal nibble in JSON unicode escapes.
+pub const JSON_HEX_NIBBLE_MASK: u32 = 0x0f;
+/// Bit shifts emitting the four digits of one JSON unicode escape.
+pub const JSON_UNICODE_ESCAPE_SHIFTS: [u32; 4] = [12, 8, 4, 0];
+/// JSON compact object key separator (Python separators without spaces).
+pub const JSON_COMPACT_COLON_SEPARATOR: &str = ":";
+/// Python repr float text of zero.
+pub const PYTHON_FLOAT_ZERO_TEXT: &str = "0.0";
+/// Lowest decimal-point position still rendered in decimal float form.
+pub const PYTHON_FLOAT_FIXED_MIN_DECPT: i32 = -4;
+/// Highest decimal-point position still rendered in decimal float form.
+pub const PYTHON_FLOAT_FIXED_MAX_DECPT: i32 = 16;
+/// Python json text of positive infinity.
+pub const PYTHON_JSON_INFINITY_VALUE: &str = "Infinity";
+/// Python json text of not-a-number.
+pub const PYTHON_JSON_NAN_VALUE: &str = "NaN";
+/// UTF-8 byte order mark prefix accepted by Python json.loads on bytes.
+pub const UTF8_BOM_BYTES: [u8; 3] = [0xEF, 0xBB, 0xBF];
+/// Prefix of Python utf-8 decode error messages.
+pub const UTF8_DECODE_ERROR_PREFIX: &str = "'utf-8' codec can't decode ";
+/// Single-byte decode error prefix with the byte value following.
+pub const UTF8_DECODE_BYTE_PREFIX: &str = "byte 0x";
+/// Byte-range decode error prefix with the range following.
+pub const UTF8_DECODE_BYTES_PREFIX: &str = "bytes ";
+/// Position separator of Python utf-8 decode error messages.
+pub const UTF8_DECODE_POSITION_SEPARATOR: &str = " in position ";
+/// Reason of an undecodable utf-8 lead byte.
+pub const UTF8_INVALID_START_BYTE_REASON: &str = "invalid start byte";
+/// Reason of a broken utf-8 continuation sequence.
+pub const UTF8_INVALID_CONTINUATION_BYTE_REASON: &str = "invalid continuation byte";
+/// Reason of a truncated utf-8 sequence at the end of the data.
+pub const UTF8_UNEXPECTED_END_REASON: &str = "unexpected end of data";
+/// Lead bytes of two-byte utf-8 sequences.
+pub const UTF8_TWO_BYTE_LEAD_RANGE: std::ops::RangeInclusive<u8> = 0xC2..=0xDF;
+/// Lead bytes of three-byte utf-8 sequences.
+pub const UTF8_THREE_BYTE_LEAD_RANGE: std::ops::RangeInclusive<u8> = 0xE0..=0xEF;
+/// Lead bytes of four-byte utf-8 sequences.
+pub const UTF8_FOUR_BYTE_LEAD_RANGE: std::ops::RangeInclusive<u8> = 0xF0..=0xF4;
+/// Continuation bytes of utf-8 sequences.
+pub const UTF8_CONTINUATION_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0xBF;
+/// Second bytes allowed after a 0xE0 lead byte.
+pub const UTF8_E0_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0xA0..=0xBF;
+/// Second bytes allowed after a 0xED lead byte.
+pub const UTF8_ED_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0x9F;
+/// Second bytes allowed after a 0xF0 lead byte.
+pub const UTF8_F0_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0x90..=0xBF;
+/// Second bytes allowed after a 0xF4 lead byte.
+pub const UTF8_F4_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0x8F;
+/// Python json error when a value was expected.
+pub const PYTHON_JSON_EXPECTING_VALUE_MESSAGE: &str = "Expecting value";
+/// Python json error when an object key was expected.
+pub const PYTHON_JSON_EXPECTING_PROPERTY_NAME_MESSAGE: &str =
+    "Expecting property name enclosed in double quotes";
+/// Python json error when a colon delimiter was expected.
+pub const PYTHON_JSON_EXPECTING_COLON_MESSAGE: &str = "Expecting ':' delimiter";
+/// Python json error when a comma delimiter was expected.
+pub const PYTHON_JSON_EXPECTING_COMMA_MESSAGE: &str = "Expecting ',' delimiter";
+/// Python json error for trailing content after the document.
+pub const PYTHON_JSON_EXTRA_DATA_MESSAGE: &str = "Extra data";
+/// Python json error for a string reaching the end of the input.
+pub const PYTHON_JSON_UNTERMINATED_STRING_MESSAGE: &str = "Unterminated string starting at";
+/// Python json error for an invalid string escape.
+pub const PYTHON_JSON_INVALID_ESCAPE_MESSAGE: &str = "Invalid \\escape";
+/// Python json error for an invalid unicode string escape.
+pub const PYTHON_JSON_INVALID_UNICODE_ESCAPE_MESSAGE: &str = "Invalid \\uXXXX escape";
+/// Python json error for a control character inside a string.
+pub const PYTHON_JSON_INVALID_CONTROL_MESSAGE: &str = "Invalid control character at";
+/// Python json error for a trailing comma in an array.
+pub const PYTHON_JSON_TRAILING_COMMA_ARRAY_MESSAGE: &str =
+    "Illegal trailing comma before end of array";
+/// Python json error for a trailing comma in an object.
+pub const PYTHON_JSON_TRAILING_COMMA_OBJECT_MESSAGE: &str =
+    "Illegal trailing comma before end of object";
+/// Rendering template of Python json decode errors.
+pub const PYTHON_JSON_ERROR_TEMPLATE: &str =
+    "{message}: line {line} column {column} (char {position})";
+/// Python json text of true.
+pub const JSON_TRUE_VALUE: &str = "true";
+/// Python json text of false.
+pub const JSON_FALSE_VALUE: &str = "false";
+/// Placeholder of the json error message text.
+pub const JSON_ERROR_MESSAGE_PLACEHOLDER: &str = "{message}";
+/// Placeholder of the json error line number.
+pub const JSON_ERROR_LINE_PLACEHOLDER: &str = "{line}";
+/// Placeholder of the json error column number.
+pub const JSON_ERROR_COLUMN_PLACEHOLDER: &str = "{column}";
+/// Placeholder of the json error character position.
+pub const JSON_ERROR_POSITION_PLACEHOLDER: &str = "{position}";

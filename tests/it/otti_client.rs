@@ -1,5 +1,6 @@
 //! Integration tests for the Otti HTTP client.
 
+use crate::common::constant as test_keys;
 use otti_infra::otti_client::{
     HttpRequest, HttpRequester, HttpResponse, OttiClient, UreqHttpRequester,
 };
@@ -42,20 +43,26 @@ fn build_client(
     (client, requests)
 }
 
-/// Builds one success response with a JSON body.
-fn ok_json(body: &str) -> Result<HttpResponse, String> {
-    Ok(HttpResponse {
-        status: 200,
-        body: body.as_bytes().to_vec(),
-    })
+/// Builds one response with a raw body.
+fn response_with(status: u16, body: Vec<u8>) -> Result<HttpResponse, String> {
+    Ok(HttpResponse { status, body })
 }
 
-/// Builds one error response with a raw body.
-fn error_response(status: u16, body: &str) -> Result<HttpResponse, String> {
-    Ok(HttpResponse {
-        status,
-        body: body.as_bytes().to_vec(),
-    })
+/// Builds one success response from a fixture file.
+fn ok_fixture(file_name: &str) -> Result<HttpResponse, String> {
+    response_with(200, read_case_bytes(file_name))
+}
+
+/// Builds one error response from a fixture file.
+fn error_fixture(status: u16, file_name: &str) -> Result<HttpResponse, String> {
+    response_with(status, read_case_bytes(file_name))
+}
+
+/// Reads one client case fixture by file name as bytes.
+fn read_case_bytes(file_name: &str) -> Vec<u8> {
+    let path = crate::common::constant::fixture_directory(test_keys::OTTI_CLIENT_CASES_NAME)
+        .join(file_name);
+    std::fs::read(&path).expect("client case reads")
 }
 
 /// Rejects an empty server URL and an empty token.
@@ -88,7 +95,7 @@ fn rejects_empty_server_and_token() {
 /// Opens a change and sends the Python-shaped JSON body.
 #[test]
 fn opens_change_with_python_json_body() {
-    let (client, requests) = build_client(vec![ok_json("{\"id\":\"chg-1\"}")]);
+    let (client, requests) = build_client(vec![ok_fixture("open_id.json")]);
     let id = client
         .open_change(
             "homelab apply (abc1234)",
@@ -112,7 +119,7 @@ fn opens_change_with_python_json_body() {
 /// Escapes non-ASCII body text like Python ensure_ascii dumps.
 #[test]
 fn escapes_non_ascii_like_python() {
-    let (client, requests) = build_client(vec![ok_json("{\"id\":\"x\"}")]);
+    let (client, requests) = build_client(vec![ok_fixture("open_id.json")]);
     client
         .open_change("caf\u{e9} \u{1f600}", "actor", &[])
         .expect("open succeeds");
@@ -127,17 +134,37 @@ fn escapes_non_ascii_like_python() {
 /// Accepts the id nested under a change object.
 #[test]
 fn opens_nested_change_id() {
-    let (client, _requests) = build_client(vec![ok_json("{\"change\":{\"id\":\"nested-7\"}}")]);
+    let (client, _requests) = build_client(vec![ok_fixture("open_nested_id.json")]);
     let id = client
         .open_change("intent", "actor", &[])
         .expect("open succeeds");
     assert_eq!(id, "nested-7");
 }
 
+/// Stringifies a container id like Python str().
+#[test]
+fn opens_container_id_as_python_str() {
+    let (client, _requests) = build_client(vec![ok_fixture("open_container_id.json")]);
+    let id = client
+        .open_change("intent", "actor", &[])
+        .expect("open succeeds");
+    assert_eq!(id, "[True, None]");
+}
+
+/// Accepts a UTF-8 BOM before the JSON body.
+#[test]
+fn accepts_bom_prefixed_body() {
+    let (client, _requests) = build_client(vec![ok_fixture("bom_open.json")]);
+    let id = client
+        .open_change("intent", "actor", &[])
+        .expect("open succeeds");
+    assert_eq!(id, "bom-1");
+}
+
 /// Rejects non-object and id-less open responses.
 #[test]
 fn rejects_bad_open_responses() {
-    let (client, _requests) = build_client(vec![ok_json("[1,2]")]);
+    let (client, _requests) = build_client(vec![ok_fixture("open_array.json")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("array response rejected");
@@ -146,7 +173,7 @@ fn rejects_bad_open_responses() {
         "Otti open change response must be a JSON object"
     );
 
-    let (client, _requests) = build_client(vec![ok_json("{\"change\":{}}")]);
+    let (client, _requests) = build_client(vec![ok_fixture("open_missing_id.json")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("missing id rejected");
@@ -155,7 +182,7 @@ fn rejects_bad_open_responses() {
         "Otti open change response did not include a change id"
     );
 
-    let (client, _requests) = build_client(vec![ok_json("{\"id\":\"  \"}")]);
+    let (client, _requests) = build_client(vec![ok_fixture("open_blank_id.json")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("blank id rejected");
@@ -168,7 +195,7 @@ fn rejects_bad_open_responses() {
 /// Closes a change with a percent-quoted id segment.
 #[test]
 fn closes_change_with_quoted_id() {
-    let (client, requests) = build_client(vec![ok_json("{}")]);
+    let (client, requests) = build_client(vec![ok_fixture("close_ok.json")]);
     client.close_change("a/b c?d").expect("close succeeds");
     let sent = requests.borrow();
     assert_eq!(sent[0].method, "POST");
@@ -182,10 +209,7 @@ fn closes_change_with_quoted_id() {
 /// Treats an empty response body as an empty object.
 #[test]
 fn accepts_empty_body() {
-    let (client, _requests) = build_client(vec![Ok(HttpResponse {
-        status: 204,
-        body: Vec::new(),
-    })]);
+    let (client, _requests) = build_client(vec![response_with(204, Vec::new())]);
     let value = client.close_change("chg-1").expect("empty body closes");
     assert_eq!(value.to_string(), "{}");
 }
@@ -193,10 +217,7 @@ fn accepts_empty_body() {
 /// Reports conflicts with joined, token-redacted detail.
 #[test]
 fn reports_conflict_with_detail() {
-    let (client, _requests) = build_client(vec![error_response(
-        409,
-        "{\"error\":\"stale\",\"conflicts\":[{\"id\":\"x\"}],\"message\":\"secret-token leaked\"}",
-    )]);
+    let (client, _requests) = build_client(vec![error_fixture(409, "conflict.json")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("conflict reported");
@@ -207,13 +228,24 @@ fn reports_conflict_with_detail() {
     );
 }
 
+/// Formats floats in conflict dumps like Python json.
+#[test]
+fn reports_float_conflict_like_python() {
+    let (client, _requests) = build_client(vec![error_fixture(409, "float_conflict.json")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("conflict reported");
+    assert!(error.conflict);
+    assert_eq!(
+        error.message,
+        "Otti change conflict (409 change_conflict) on POST /v1/changes: bad: conflicts=[1e+16,1.0]"
+    );
+}
+
 /// Redacts the token from generic HTTP error details.
 #[test]
 fn redacts_token_from_http_errors() {
-    let (client, _requests) = build_client(vec![error_response(
-        500,
-        "{\"message\":\"token secret-token bad\"}",
-    )]);
+    let (client, _requests) = build_client(vec![error_fixture(500, "http_error_token.json")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("http error reported");
@@ -227,7 +259,7 @@ fn redacts_token_from_http_errors() {
 /// Describes non-JSON and empty error bodies.
 #[test]
 fn describes_non_json_error_bodies() {
-    let (client, _requests) = build_client(vec![error_response(500, "boom")]);
+    let (client, _requests) = build_client(vec![error_fixture(500, "error_boom.txt")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("http error reported");
@@ -236,7 +268,7 @@ fn describes_non_json_error_bodies() {
         "Otti request POST /v1/changes failed with HTTP 500: HTTP 500 non-JSON response"
     );
 
-    let (client, _requests) = build_client(vec![error_response(500, "")]);
+    let (client, _requests) = build_client(vec![response_with(500, Vec::new())]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("http error reported");
@@ -259,28 +291,77 @@ fn reports_unreachable() {
     );
 }
 
-/// Reports invalid JSON in a successful response.
+/// Redacts the token from transport error text.
 #[test]
-fn reports_invalid_json_success() {
-    let (client, _requests) = build_client(vec![ok_json("not json")]);
+fn redacts_token_from_transport_errors() {
+    let (client, _requests) =
+        build_client(vec![
+            Err("dial failed with secret-token inside".to_string()),
+        ]);
     let error = client
         .open_change("intent", "actor", &[])
-        .expect_err("invalid json reported");
-    assert!(
-        error
-            .message
-            .starts_with("Otti response for POST /v1/changes is not valid JSON:"),
-        "message: {}",
-        error.message
+        .expect_err("unreachable reported");
+    assert_eq!(
+        error.message,
+        "cannot reach Otti at https://otti.example: dial failed with [REDACTED] inside"
+    );
+}
+
+/// Reports invalid JSON with Python decoder wording and positions.
+#[test]
+fn reports_invalid_json_like_python() {
+    let cases = [
+        (
+            "invalid_not_json.txt",
+            "Expecting value: line 1 column 1 (char 0)",
+        ),
+        (
+            "invalid_object_open.txt",
+            "Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        ),
+        (
+            "invalid_trailing_comma.txt",
+            "Illegal trailing comma before end of array: line 1 column 3 (char 2)",
+        ),
+        (
+            "invalid_extra_data.txt",
+            "Extra data: line 1 column 9 (char 8)",
+        ),
+        (
+            "invalid_unterminated.txt",
+            "Unterminated string starting at: line 1 column 1 (char 0)",
+        ),
+    ];
+    for (file_name, suffix) in cases {
+        let (client, _requests) = build_client(vec![ok_fixture(file_name)]);
+        let error = client
+            .open_change("intent", "actor", &[])
+            .expect_err("invalid json reported");
+        assert_eq!(
+            error.message,
+            format!("Otti response for POST /v1/changes is not valid JSON: {suffix}"),
+            "case {file_name}"
+        );
+    }
+}
+
+/// Reports invalid UTF-8 with Python decoder wording.
+#[test]
+fn reports_invalid_utf8_like_python() {
+    let (client, _requests) = build_client(vec![ok_fixture("invalid_utf8.txt")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("invalid utf8 reported");
+    assert_eq!(
+        error.message,
+        "Otti response for POST /v1/changes is not valid JSON: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
     );
 }
 
 /// Truncates long error details to one thousand characters.
 #[test]
 fn truncates_long_error_details() {
-    let long = "x".repeat(1500);
-    let body = format!("{{\"message\":\"{long}\"}}");
-    let (client, _requests) = build_client(vec![error_response(500, &body)]);
+    let (client, _requests) = build_client(vec![error_fixture(500, "long_message.json")]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("http error reported");
@@ -289,10 +370,24 @@ fn truncates_long_error_details() {
     assert_eq!(error.message.len(), prefix.len() + 1000);
 }
 
+/// Redacts before truncating so no token prefix survives the boundary.
+#[test]
+fn redacts_token_before_truncation() {
+    let (client, _requests) = build_client(vec![error_fixture(500, "truncate_straddle.json")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("http error reported");
+    let prefix = "Otti request POST /v1/changes failed with HTTP 500: ";
+    let detail = &error.message[prefix.len()..];
+    assert_eq!(detail.chars().count(), 1000);
+    assert!(detail.contains("[REDACTED]"), "detail: {detail}");
+    assert!(!detail.contains("secret"), "detail: {detail}");
+}
+
 /// Keeps the bearer token out of debug output.
 #[test]
 fn redacts_token_in_debug() {
-    let (client, _requests) = build_client(vec![ok_json("{}")]);
+    let (client, _requests) = build_client(vec![ok_fixture("close_ok.json")]);
     let rendered = format!("{client:?}");
     assert!(!rendered.contains("secret-token"), "debug: {rendered}");
     assert!(rendered.contains("<redacted>"), "debug: {rendered}");

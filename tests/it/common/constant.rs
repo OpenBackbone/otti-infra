@@ -8,6 +8,8 @@ pub const EXAMPLE_CONFIG_NAME: &str = "config.example";
 pub const MINIMAL_CONFIG_NAME: &str = "minimal_config";
 /// Directory holding per-test config overrides, keyed by variant name.
 pub const VARIANTS_DIRECTORY_NAME: &str = "variants";
+/// Name of the Otti client case fixture directory.
+pub const OTTI_CLIENT_CASES_NAME: &str = "otti_client_cases";
 
 /// Returns one fixture directory under `tests/data/`.
 pub fn fixture_directory(name: &str) -> PathBuf {
