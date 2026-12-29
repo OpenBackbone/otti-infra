@@ -1556,6 +1556,11 @@ fn apply_with_removals_requires_a_data_disposition_decision() {
         .lock()
         .expect("applied labels lock")
         .insert(test_keys::SERVE_TEST_ORPHAN_LABEL.to_string());
+    state
+        .applied_labels
+        .lock()
+        .expect("applied labels lock")
+        .insert(test_keys::SERVE_TEST_ORPHAN_INGRESS_LABEL.to_string());
 
     let (status, body) = serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
     assert_eq!(status, keys::HTTP_UNPROCESSABLE_ENTITY_STATUS);
@@ -1589,6 +1594,10 @@ fn apply_with_removals_requires_a_data_disposition_decision() {
     );
     let recorded = recorded.lock().expect("recorded lock");
     assert_eq!(recorded[0].2.data_disposition, Some(DataDisposition::Purge));
+    assert_eq!(
+        recorded[0].2.removals,
+        vec![test_keys::SERVE_TEST_ORPHAN_PROJECT.to_string()]
+    );
     drop(recorded);
 
     let mut expected_applied = targets.clone();

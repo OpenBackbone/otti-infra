@@ -388,6 +388,9 @@ pub const GIT_SYNC_TEST_CHECKOUT_NAME: &str = "checkout";
 pub const SERVE_TEST_OTTI_READ_TOKEN: &str = "otti-read-token";
 /// Applied label no declared target accounts for, in serve status tests.
 pub const SERVE_TEST_ORPHAN_LABEL: &str = "workload:ghost";
+pub const SERVE_TEST_ORPHAN_PROJECT: &str = "ghost";
+pub const SERVE_TEST_ORPHAN_INGRESS_LABEL: &str = "ingress:retired-edge";
+pub const WORKFLOW_TEST_REMOVAL_PROJECT: &str = "retired-app";
 /// Unreachable Otti server url in serve status tests.
 pub const SERVE_TEST_UNREACHABLE_OTTI_URL: &str = "http://127.0.0.1:1";
 /// Host address before the edit in the serve diff test repository.

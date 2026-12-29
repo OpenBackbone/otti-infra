@@ -809,6 +809,7 @@ fn build_apply_execution_response(state: &ServeState, parsed: &ApplyRequest) -> 
         base_reference: plan.reference.clone(),
         data_disposition: plan.data_disposition,
         plan_id: plan.plan_id.clone(),
+        removals: build_removal_project_names(&plan.removals),
     };
     match dispatcher.dispatch(&workflow, &plan.reference, &inputs) {
         Err(error) => {
@@ -998,6 +999,29 @@ fn build_disposition_value(data_disposition: Option<DataDisposition>) -> Value {
         Some(DataDisposition::Retain) => Value::String(keys::RETAIN_VALUE.to_string()),
         Some(DataDisposition::Purge) => Value::String(keys::PURGE_VALUE.to_string()),
         None => Value::Null,
+    }
+}
+
+/// Returns the workload project names of one plan's removal labels.
+///
+/// Removal labels are `kind:name` spellings and dispatched runs
+/// teardown by project name, so the kind prefix is dropped here —
+/// but only for workload labels: an ingress label dropped to its
+/// bare name could teardown an unrelated workload of that name
+/// (with `purge`, its data directory), and ingress removals have no
+/// teardown path (the teardown command refuses ingress targets).
+fn build_removal_project_names(removals: &[String]) -> Vec<String> {
+    removals
+        .iter()
+        .filter_map(|label| get_removal_project_name(label))
+        .collect()
+}
+
+/// Returns the project name one workload removal label names.
+fn get_removal_project_name(label: &str) -> Option<String> {
+    match label.split_once(keys::JSON_COMPACT_COLON_SEPARATOR) {
+        Some((kind, name)) if kind == keys::TARGET_KIND_WORKLOAD => Some(name.to_string()),
+        _ => None,
     }
 }
 
