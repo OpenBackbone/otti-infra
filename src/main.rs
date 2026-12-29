@@ -24,6 +24,38 @@ struct ProjectHostArguments {
     hosts: Vec<String>,
 }
 
+/// Remote SSH, Otti change-tracking, and sudo flags shared by `apply` and `teardown`.
+#[derive(Debug, clap::Args)]
+struct RemoteOttiArguments {
+    /// Remote bundle root directory.
+    #[arg(long = otti_infra::constant::REMOTE_DIR_FLAG, default_value = otti_infra::constant::DEFAULT_REMOTE_DIR)]
+    remote_dir: String,
+    /// Otti server base URL override.
+    #[arg(long = otti_infra::constant::OTTI_SERVER_PROJECT)]
+    otti_server: Option<String>,
+    /// File containing the Otti write token.
+    #[arg(long = otti_infra::constant::OTTI_TOKEN_FILE_FLAG)]
+    otti_token_file: Option<PathBuf>,
+    /// Otti change actor name override.
+    #[arg(long = otti_infra::constant::OTTI_ACTOR_FLAG)]
+    otti_actor: Option<String>,
+    /// Skip opening and closing an Otti change.
+    #[arg(long = otti_infra::constant::NO_OTTI_FLAG)]
+    no_otti: bool,
+    /// Close an open Otti change when the command fails.
+    #[arg(long = otti_infra::constant::CLOSE_ON_ERROR_FLAG)]
+    close_on_error: bool,
+    /// SSH private key path overriding the host config.
+    #[arg(long = otti_infra::constant::SSH_KEY_FLAG)]
+    ssh_key: Option<String>,
+    /// Extra ssh `-o` options (repeatable).
+    #[arg(long = otti_infra::constant::SSH_OPTION_CLI_FLAG, num_args = 1.., value_name = otti_infra::constant::OPT_VALUE_NAME)]
+    ssh_options: Vec<String>,
+    /// Force sudo docker for non-root remote commands.
+    #[arg(long = otti_infra::constant::SUDO_FLAG)]
+    sudo: bool,
+}
+
 /// Target selection flags shared by `list-targets` and `apply`.
 #[derive(Debug, clap::Args)]
 struct SelectionArguments {
@@ -145,9 +177,6 @@ enum Command {
         /// Target selection flags.
         #[command(flatten)]
         selection: SelectionArguments,
-        /// Remote bundle root directory.
-        #[arg(long = otti_infra::constant::REMOTE_DIR_FLAG, default_value = otti_infra::constant::DEFAULT_REMOTE_DIR)]
-        remote_dir: String,
         /// Print unified diffs against the remote bundle without applying.
         #[arg(long = otti_infra::constant::DIFF_FLAG, conflicts_with = "dry_run")]
         diff: bool,
@@ -163,30 +192,9 @@ enum Command {
         /// Force recreate containers on docker compose up.
         #[arg(long = otti_infra::constant::RECREATE_FLAG)]
         recreate: bool,
-        /// Otti server base URL override.
-        #[arg(long = otti_infra::constant::OTTI_SERVER_PROJECT)]
-        otti_server: Option<String>,
-        /// File containing the Otti write token.
-        #[arg(long = otti_infra::constant::OTTI_TOKEN_FILE_FLAG)]
-        otti_token_file: Option<PathBuf>,
-        /// Otti change actor name override.
-        #[arg(long = otti_infra::constant::OTTI_ACTOR_FLAG)]
-        otti_actor: Option<String>,
-        /// Skip opening and closing an Otti change.
-        #[arg(long = otti_infra::constant::NO_OTTI_FLAG)]
-        no_otti: bool,
-        /// Close an open Otti change when apply fails.
-        #[arg(long = otti_infra::constant::CLOSE_ON_ERROR_FLAG)]
-        close_on_error: bool,
-        /// SSH private key path overriding the host config.
-        #[arg(long = otti_infra::constant::SSH_KEY_FLAG)]
-        ssh_key: Option<String>,
-        /// Extra ssh `-o` options (repeatable).
-        #[arg(long = otti_infra::constant::SSH_OPTION_CLI_FLAG, num_args = 1.., value_name = otti_infra::constant::OPT_VALUE_NAME)]
-        ssh_options: Vec<String>,
-        /// Force sudo docker for non-root remote deploys.
-        #[arg(long = otti_infra::constant::SUDO_FLAG)]
-        sudo: bool,
+        /// Remote SSH, Otti change-tracking, and sudo flags.
+        #[command(flatten)]
+        remote: RemoteOttiArguments,
         /// Print resolved targets as JSON without touching hosts.
         #[arg(long = otti_infra::constant::LIST_TARGETS_COMMAND)]
         list_targets: bool,
@@ -203,33 +211,9 @@ enum Command {
         /// What happens to the workload data directory (required).
         #[arg(long = otti_infra::constant::DATA_DISPOSITION_FLAG, required = true, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::DATA_DISPOSITION_VALUES), value_name = otti_infra::constant::DISPOSITION_VALUE_NAME)]
         data_disposition: String,
-        /// Remote bundle root directory.
-        #[arg(long = otti_infra::constant::REMOTE_DIR_FLAG, default_value = otti_infra::constant::DEFAULT_REMOTE_DIR)]
-        remote_dir: String,
-        /// Otti server base URL override.
-        #[arg(long = otti_infra::constant::OTTI_SERVER_PROJECT)]
-        otti_server: Option<String>,
-        /// File containing the Otti write token.
-        #[arg(long = otti_infra::constant::OTTI_TOKEN_FILE_FLAG)]
-        otti_token_file: Option<PathBuf>,
-        /// Otti change actor name override.
-        #[arg(long = otti_infra::constant::OTTI_ACTOR_FLAG)]
-        otti_actor: Option<String>,
-        /// Skip opening and closing an Otti change.
-        #[arg(long = otti_infra::constant::NO_OTTI_FLAG)]
-        no_otti: bool,
-        /// Close an open Otti change when teardown fails.
-        #[arg(long = otti_infra::constant::CLOSE_ON_ERROR_FLAG)]
-        close_on_error: bool,
-        /// SSH private key path overriding the host config.
-        #[arg(long = otti_infra::constant::SSH_KEY_FLAG)]
-        ssh_key: Option<String>,
-        /// Extra ssh `-o` options (repeatable).
-        #[arg(long = otti_infra::constant::SSH_OPTION_CLI_FLAG, num_args = 1.., value_name = otti_infra::constant::OPT_VALUE_NAME)]
-        ssh_options: Vec<String>,
-        /// Force sudo docker for non-root remote teardowns.
-        #[arg(long = otti_infra::constant::SUDO_FLAG)]
-        sudo: bool,
+        /// Remote SSH, Otti change-tracking, and sudo flags.
+        #[command(flatten)]
+        remote: RemoteOttiArguments,
     },
     /// Run the declared-infra HTTP service over the instance repository.
     #[command(name = otti_infra::constant::SERVE_COMMAND)]
@@ -269,96 +253,127 @@ fn run(arguments: Arguments) -> Result<(), String> {
         Command::Apply {
             config,
             selection,
-            remote_dir,
             diff,
             dry_run,
             pull,
             no_pull,
             recreate,
-            otti_server,
-            otti_token_file,
-            otti_actor,
-            no_otti,
-            close_on_error,
-            ssh_key,
-            ssh_options,
-            sudo,
+            remote,
             list_targets,
-        } => {
-            let SelectionArguments {
-                project_host,
-                ingress,
-                all_workloads,
-                exclude_projects,
-                scope,
-                include_manual,
-                changed_files_from_stdin,
-                changed_files,
-            } = selection;
-            let ProjectHostArguments { projects, hosts } = project_host;
-            run_apply_command(otti_infra::apply::ApplyArguments {
-                config,
-                projects,
-                hosts,
-                ingress,
-                all_workloads,
-                exclude_projects,
-                scope,
-                remote_dir,
+        } => run_apply_command(cli_apply_arguments(
+            config,
+            selection,
+            remote,
+            ApplyModeFlags {
                 diff,
                 dry_run,
                 pull,
                 no_pull,
                 recreate,
-                otti_server,
-                otti_token_file,
-                otti_actor,
-                no_otti,
-                close_on_error,
-                ssh_key,
-                ssh_options,
-                sudo,
-                include_manual,
-                changed_files_from_stdin,
-                changed_files,
                 list_targets,
-            })
-        }
+            },
+        )),
         Command::Teardown {
             config,
             project_host,
             data_disposition,
-            remote_dir,
-            otti_server,
-            otti_token_file,
-            otti_actor,
-            no_otti,
-            close_on_error,
-            ssh_key,
-            ssh_options,
-            sudo,
-        } => run_teardown_command(otti_infra::teardown::TeardownArguments {
+            remote,
+        } => run_teardown_command(cli_teardown_arguments(
             config,
-            projects: project_host.projects,
-            hosts: project_host.hosts,
-            remote_dir,
-            data_disposition: Some(match data_disposition.as_str() {
-                value if value == otti_infra::constant::RETAIN_VALUE => {
-                    otti_infra::teardown::DataDisposition::Retain
-                }
-                _ => otti_infra::teardown::DataDisposition::Purge,
-            }),
-            otti_server,
-            otti_token_file,
-            otti_actor,
-            no_otti,
-            close_on_error,
-            ssh_key,
-            ssh_options,
-            sudo,
-        }),
+            project_host,
+            data_disposition,
+            remote,
+        )),
         Command::Serve { arguments } => run_serve_command(arguments),
     }
+}
+
+/// Apply-only mode flags outside target selection and shared remote flags.
+struct ApplyModeFlags {
+    diff: bool,
+    dry_run: bool,
+    pull: bool,
+    no_pull: bool,
+    recreate: bool,
+    list_targets: bool,
+}
+
+/// Copies shared remote SSH, Otti, and sudo CLI flags onto a library argument struct.
+macro_rules! copy_remote_flags {
+    ($target:expr, $remote:expr) => {
+        $target.remote_dir = $remote.remote_dir;
+        $target.otti_server = $remote.otti_server;
+        $target.otti_token_file = $remote.otti_token_file;
+        $target.otti_actor = $remote.otti_actor;
+        $target.no_otti = $remote.no_otti;
+        $target.close_on_error = $remote.close_on_error;
+        $target.ssh_key = $remote.ssh_key;
+        $target.ssh_options = $remote.ssh_options;
+        $target.sudo = $remote.sudo;
+    };
+}
+
+/// Builds library apply arguments from parsed CLI values.
+fn cli_apply_arguments(
+    config: PathBuf,
+    selection: SelectionArguments,
+    remote: RemoteOttiArguments,
+    mode: ApplyModeFlags,
+) -> otti_infra::apply::ApplyArguments {
+    let SelectionArguments {
+        project_host,
+        ingress,
+        all_workloads,
+        exclude_projects,
+        scope,
+        include_manual,
+        changed_files_from_stdin,
+        changed_files,
+    } = selection;
+    let mut arguments = otti_infra::apply::ApplyArguments {
+        config,
+        projects: project_host.projects,
+        hosts: project_host.hosts,
+        ingress,
+        all_workloads,
+        exclude_projects,
+        scope,
+        diff: mode.diff,
+        dry_run: mode.dry_run,
+        pull: mode.pull,
+        no_pull: mode.no_pull,
+        recreate: mode.recreate,
+        include_manual,
+        changed_files_from_stdin,
+        changed_files,
+        list_targets: mode.list_targets,
+        ..Default::default()
+    };
+    copy_remote_flags!(arguments, remote);
+    arguments
+}
+
+/// Builds library teardown arguments from parsed CLI values.
+fn cli_teardown_arguments(
+    config: PathBuf,
+    project_host: ProjectHostArguments,
+    data_disposition: String,
+    remote: RemoteOttiArguments,
+) -> otti_infra::teardown::TeardownArguments {
+    let data_disposition = if data_disposition == otti_infra::constant::RETAIN_VALUE {
+        otti_infra::teardown::DataDisposition::Retain
+    } else {
+        otti_infra::teardown::DataDisposition::Purge
+    };
+    let mut arguments = otti_infra::teardown::TeardownArguments {
+        config,
+        projects: project_host.projects,
+        hosts: project_host.hosts,
+        data_disposition: Some(data_disposition),
+        ..Default::default()
+    };
+    copy_remote_flags!(arguments, remote);
+    arguments
 }
 
 /// Loads one config and resolves its targets for one selection.
