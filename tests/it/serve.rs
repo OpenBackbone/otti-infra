@@ -377,17 +377,26 @@ fn assert_response_framing(text: &str, status: u16, reason: &str) -> String {
             reason
         )
     );
+    let mut length_count = 0;
+    let mut close_count = 0;
     for line in lines {
         match line.split_once(keys::COLON_SPACE) {
             Some((name, value)) if name == keys::SERVE_CONTENT_LENGTH_HEADER => {
+                length_count += 1;
                 assert_eq!(
                     value.trim().parse::<usize>().expect("length parses"),
                     body.len()
                 );
             }
+            Some((name, value)) if name == keys::SERVE_CONNECTION_HEADER => {
+                close_count += 1;
+                assert_eq!(value.trim(), keys::SERVE_CONNECTION_CLOSE_VALUE);
+            }
             _ => {}
         }
     }
+    assert_eq!(length_count, test_keys::SERVE_TEST_EXPECTED_HEADER_COUNT);
+    assert_eq!(close_count, test_keys::SERVE_TEST_EXPECTED_HEADER_COUNT);
     body.to_string()
 }
 

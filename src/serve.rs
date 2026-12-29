@@ -365,12 +365,11 @@ fn handle_connection(mut stream: TcpStream, state: &ServeState) {
 /// does not discard the response with a reset.
 fn finish_connection(stream: &mut TcpStream) {
     let _ = stream.shutdown(std::net::Shutdown::Write);
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(
-        keys::SERVE_DRAIN_TIMEOUT_MILLIS,
-    )));
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(keys::SERVE_DRAIN_TIMEOUT_MILLIS);
     let mut chunk = [0u8; keys::SERVE_SOCKET_READ_CHUNK_BYTES];
     let mut drained = 0usize;
-    loop {
+    while let Ok(()) = set_remaining_read_timeout(stream, deadline) {
         match stream.read(&mut chunk) {
             Ok(0) => break,
             Ok(read) => {

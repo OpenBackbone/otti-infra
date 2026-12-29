@@ -363,3 +363,5 @@ pub const SERVE_TEST_CHUNKED_VALUE: &str = "chunked";
 pub const SERVE_TEST_PAD_HEADER_NAME: &str = "X-Pad";
 /// Bytes by which the over-cap request exceeds the serve header cap.
 pub const SERVE_TEST_HEADER_OVERFLOW_BYTES: usize = 4;
+/// Occurrences of Content-Length and Connection in one framed response.
+pub const SERVE_TEST_EXPECTED_HEADER_COUNT: usize = 1;
