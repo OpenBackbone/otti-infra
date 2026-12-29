@@ -369,14 +369,19 @@ fn copy_stub_program(bin: &std::path::Path, source_name: &str, target_name: &str
     .expect("stub executable");
 }
 
-/// Builds the stub bin directory for script execution, with one sudo stub.
-fn build_stub_bin(directory: &std::path::Path, sudo_source: &str) -> std::path::PathBuf {
+/// Builds the stub bin directory for script execution, with chosen stubs.
+fn build_stub_bin(
+    directory: &std::path::Path,
+    sudo_source: &str,
+    find_source: &str,
+) -> std::path::PathBuf {
     let bin = directory.join("fake-bin");
     std::fs::create_dir_all(&bin).expect("stub bin creates");
     for name in test_keys::TEARDOWN_STUB_NAMES {
-        let source_name = match name == test_keys::TEARDOWN_SUDO_STUB_NAME {
-            true => sudo_source,
-            false => name,
+        let source_name = match name {
+            test_keys::TEARDOWN_SUDO_STUB_NAME => sudo_source,
+            test_keys::TEARDOWN_FIND_STUB_NAME => find_source,
+            other => other,
         };
         copy_stub_program(&bin, source_name, name);
     }
@@ -395,6 +400,7 @@ fn run_teardown_script(
     disposition: &DataDisposition,
     docker_exit: &str,
     sudo_source: &str,
+    find_source: &str,
 ) -> (bool, String, String, String) {
     let transport = FakeTransport::new(None);
     let target = build_fabricated_target(
@@ -410,7 +416,7 @@ fn run_teardown_script(
     );
     let script_path = directory.join("teardown.sh");
     std::fs::write(&script_path, &script).expect("script writes");
-    let bin = build_stub_bin(directory, sudo_source);
+    let bin = build_stub_bin(directory, sudo_source, find_source);
     let log_path = directory.join("docker.log");
     let parent_path = std::env::var("PATH").unwrap_or_default();
     let output = std::process::Command::new("/bin/sh")
@@ -443,6 +449,7 @@ fn run_retain_teardown_script(
         &DataDisposition::Retain,
         docker_exit,
         test_keys::TEARDOWN_SUDO_STUB_NAME,
+        test_keys::TEARDOWN_FIND_STUB_NAME,
     )
 }
 
@@ -522,6 +529,44 @@ fn run_retain_with_fresh_data(
     run_retain_teardown_script(directory, remote_root, &data_root, "0")
 }
 
+/// Executes a retain teardown script against one fixture with chosen stubs.
+fn run_fixture_teardown_with_stubs(
+    fixture: &BehaviorFixture,
+    sudo_source: &str,
+    find_source: &str,
+) -> (bool, String, String, String) {
+    run_teardown_script(
+        fixture.directory.path(),
+        &fixture.remote_root,
+        &fixture.data_root,
+        &DataDisposition::Retain,
+        "0",
+        sudo_source,
+        find_source,
+    )
+}
+
+/// Asserts one inspection failure left the fixture bundle untouched.
+fn assert_inspection_failure_survives(
+    result: (bool, String, String, String),
+    fixture: &BehaviorFixture,
+) {
+    assert_script_refused(result, "cannot inspect bundle directory");
+    assert!(
+        fixture.bundle.exists(),
+        "bundle survives inspection failure"
+    );
+}
+
+/// Creates one tempdir tree whose workloads directory lacks the demo bundle.
+fn build_absent_bundle_tree() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let remote_root = directory.path().join("opt").join("homelab");
+    let workloads_root = remote_root.join(otti_infra::constant::WORKLOAD_REMOTE_KIND);
+    std::fs::create_dir_all(&workloads_root).expect("workloads creates");
+    (directory, remote_root, workloads_root)
+}
+
 /// Asserts one script execution refused before compose could run.
 fn assert_script_refused(result: (bool, String, String, String), expected: &str) {
     let (success, _stdout, stderr, docker_log) = result;
@@ -592,19 +637,12 @@ fn script_fails_closed_without_compose_file() {
 #[test]
 fn script_fails_closed_when_inspection_fails() {
     let fixture = build_behavior_fixture();
-    let result = run_teardown_script(
-        fixture.directory.path(),
-        &fixture.remote_root,
-        &fixture.data_root,
-        &DataDisposition::Retain,
-        "0",
+    let result = run_fixture_teardown_with_stubs(
+        &fixture,
         test_keys::TEARDOWN_FAILING_SUDO_STUB_NAME,
+        test_keys::TEARDOWN_FIND_STUB_NAME,
     );
-    assert_script_refused(result, "cannot inspect bundle directory");
-    assert!(
-        fixture.bundle.exists(),
-        "bundle survives inspection failure"
-    );
+    assert_inspection_failure_survives(result, &fixture);
 }
 
 /// Fails closed when a bundle ancestor is a regular file, not a directory.
@@ -617,35 +655,22 @@ fn script_fails_closed_with_file_ancestor() {
     assert_script_refused(result, "cannot inspect bundle directory");
 }
 
-/// Fails closed when the workloads directory cannot be listed.
+/// Fails closed when directory inspection itself fails, without deleting.
 #[test]
-fn script_fails_closed_when_workloads_unlistable() {
+fn script_fails_closed_when_find_fails() {
     let fixture = build_behavior_fixture();
-    let workloads_root = fixture
-        .remote_root
-        .join(otti_infra::constant::WORKLOAD_REMOTE_KIND);
-    std::fs::set_permissions(
-        &workloads_root,
-        std::fs::Permissions::from_mode(test_keys::UNREADABLE_DIRECTORY_MODE),
-    )
-    .expect("workloads chmod");
-    let result = run_fixture_retain_teardown(&fixture, "0");
-    std::fs::set_permissions(
-        &workloads_root,
-        std::fs::Permissions::from_mode(otti_infra::constant::BUNDLE_EXECUTABLE_MODE),
-    )
-    .expect("workloads chmod restore");
-    assert_script_refused(result, "cannot inspect bundle directory");
-    assert!(fixture.bundle.exists(), "bundle survives listing failure");
+    let result = run_fixture_teardown_with_stubs(
+        &fixture,
+        test_keys::TEARDOWN_SUDO_STUB_NAME,
+        test_keys::TEARDOWN_FAILING_FIND_STUB_NAME,
+    );
+    assert_inspection_failure_survives(result, &fixture);
 }
 
 /// Does not mistake glob or space entries for the missing bundle directory.
 #[test]
 fn script_ignores_glob_and_space_entries_when_bundle_absent() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let remote_root = directory.path().join("opt").join("homelab");
-    let workloads_root = remote_root.join(otti_infra::constant::WORKLOAD_REMOTE_KIND);
-    std::fs::create_dir_all(&workloads_root).expect("workloads creates");
+    let (directory, remote_root, workloads_root) = build_absent_bundle_tree();
     std::fs::write(workloads_root.join("*"), "star\n").expect("star entry writes");
     std::fs::write(workloads_root.join("demo backup"), "space\n").expect("space entry writes");
     let result = run_retain_with_fresh_data(directory.path(), &remote_root);
@@ -658,6 +683,17 @@ fn script_ignores_glob_and_space_entries_when_bundle_absent() {
         workloads_root.join("demo backup").exists(),
         "space entry untouched"
     );
+}
+
+/// Does not mistake a newline-bearing entry for the missing bundle directory.
+#[test]
+fn script_ignores_newline_entry_when_bundle_absent() {
+    let (directory, remote_root, workloads_root) = build_absent_bundle_tree();
+    let newline_entry = workloads_root.join("backup\ndemo");
+    std::fs::write(&newline_entry, "newline\n").expect("newline entry writes");
+    let result = run_retain_with_fresh_data(directory.path(), &remote_root);
+    assert!(result.0, "absent bundle teardown succeeds: {}", result.2);
+    assert!(newline_entry.exists(), "newline entry untouched");
 }
 
 /// Removes the bundle once and stays successful on a repeated teardown.
@@ -691,6 +727,7 @@ fn script_retain_preserves_and_purge_removes_data() {
         &DataDisposition::Purge,
         "0",
         test_keys::TEARDOWN_SUDO_STUB_NAME,
+        test_keys::TEARDOWN_FIND_STUB_NAME,
     );
     assert!(purged, "purge teardown succeeds: {stderr}");
     assert!(!data_directory.exists(), "fixture data purged");

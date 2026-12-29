@@ -280,8 +280,15 @@ pub const TEARDOWN_STUBS_NAME: &str = "teardown_stubs";
 /// Stub program name the teardown script invokes for privilege escalation.
 pub const TEARDOWN_SUDO_STUB_NAME: &str = "sudo";
 /// Stub program names installed into the fake bin directory.
-pub const TEARDOWN_STUB_NAMES: [&str; 3] = ["id", TEARDOWN_SUDO_STUB_NAME, "docker"];
+pub const TEARDOWN_STUB_NAMES: [&str; 4] = [
+    "id",
+    TEARDOWN_SUDO_STUB_NAME,
+    "docker",
+    TEARDOWN_FIND_STUB_NAME,
+];
+/// Stub program name the teardown script invokes to inspect directories.
+pub const TEARDOWN_FIND_STUB_NAME: &str = "find";
+/// Failing find stub fixture name for inspection-failure regression tests.
+pub const TEARDOWN_FAILING_FIND_STUB_NAME: &str = "find-failing";
 /// Failing sudo stub fixture name for inspection-failure regression tests.
 pub const TEARDOWN_FAILING_SUDO_STUB_NAME: &str = "sudo-failing";
-/// Permissions of one directory the listing test cannot read.
-pub const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
