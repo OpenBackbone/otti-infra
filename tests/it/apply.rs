@@ -818,6 +818,35 @@ fn rejects_non_integer_wait() {
     );
 }
 
+/// Rejects YAML 1.1 string `sudo` spellings instead of enabling forced sudo.
+#[test]
+fn rejects_non_boolean_service_sudo() {
+    for value in [
+        build_text_value("no"),
+        build_text_value("off"),
+        build_text_value("yes"),
+        build_int_value(1),
+    ] {
+        let bundle = build_fake_bundle(
+            otti_infra::constant::TARGET_KIND_WORKLOAD,
+            test_keys::DEMO_PROJECT,
+            vec![(otti_infra::constant::SUDO_FLAG, value)],
+            &[(
+                otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
+                "services: {}\n",
+            )],
+        );
+        let transport = FakeTransport::new(None);
+        let error = apply_target(&transport, &ApplyArguments::default(), &bundle)
+            .expect_err("non-boolean sudo rejected");
+        assert_eq!(error.0, "target `demo` service.yaml sudo must be a boolean");
+        assert!(
+            !transport.get_force_sudo(),
+            "rejected sudo flag must not enable force_sudo"
+        );
+    }
+}
+
 /// Converts an ASCII numeric string `wait` to a timeout flag.
 #[test]
 fn accepts_string_wait() {

@@ -171,7 +171,7 @@ fn assert_blueprint_env_value(project: &str, expected: &str) {
 
 /// Under YAML 1.2 (`serde_yaml`), a plain `yes` env value is a string.
 #[test]
-fn rejects_boolean_blueprint_env_value() {
+fn accepts_yaml_11_yes_blueprint_env_value_as_string() {
     assert_blueprint_env_value(common::constant::BOOLEAN_ENV_VALUE_BLUEPRINT, "yes");
 }
 

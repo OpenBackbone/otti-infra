@@ -1730,6 +1730,9 @@ pub const SERVICE_REQUIRE_PATHS_MESSAGE: &str =
 /// Error when a `service.yaml` required path is not an absolute safe path.
 pub const SERVICE_REQUIRED_PATH_MESSAGE: &str =
     "service.yaml required path `{path}` must be absolute";
+/// Error when a `service.yaml` sudo value is not a boolean.
+pub const SERVICE_SUDO_BOOLEAN_MESSAGE: &str =
+    "target `{target}` service.yaml sudo must be a boolean";
 /// Error when a `service.yaml` wait value is not an integer.
 pub const SERVICE_WAIT_INTEGER_MESSAGE: &str =
     "target `{target}` service.yaml wait must be an integer";

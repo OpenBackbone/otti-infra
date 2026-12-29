@@ -333,9 +333,16 @@ fn get_service_value<'a>(bundle: &'a Bundle, key: &str) -> Option<&'a Value> {
     bundle.service.get(key)
 }
 
-/// Returns whether one service flag value is truthy.
-fn is_service_value_truthy(value: Option<&Value>) -> bool {
-    value.is_some_and(is_json_value_truthy)
+/// Returns whether `service.yaml` `sudo` is enabled, rejecting non-boolean values.
+fn is_service_sudo_enabled(bundle: &Bundle) -> Result<bool, ApplyError> {
+    match get_service_value(bundle, keys::SUDO_FLAG) {
+        None | Some(Value::Null) => Ok(false),
+        Some(Value::Bool(flag)) => Ok(*flag),
+        Some(_) => Err(ApplyError::new(build_templated_text(
+            keys::SERVICE_SUDO_BOOLEAN_MESSAGE,
+            &[(keys::TARGET_PLACEHOLDER, &bundle.target.name)],
+        ))),
+    }
 }
 
 /// Returns the optional text of an absolute safe path service value.
@@ -998,9 +1005,8 @@ fn apply_target_inner(
 ) -> Result<(), ApplyFailure> {
     let target = &bundle.target;
     let directory = get_target_directory(&arguments.remote_dir, target);
-    transport.set_force_sudo(
-        arguments.sudo || is_service_value_truthy(get_service_value(bundle, keys::SUDO_FLAG)),
-    );
+    let service_sudo = is_service_sudo_enabled(bundle).map_err(ApplyFailure::Fatal)?;
+    transport.set_force_sudo(arguments.sudo || service_sudo);
 
     // 1. Check required host paths, then stage managed bundle files.
     let require_script =
