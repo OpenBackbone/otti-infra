@@ -8,10 +8,11 @@ mod change;
 mod compose;
 mod scripts;
 
-use crate::bundle::{Bundle, build_bundle, get_hook_path, merge_env, parse_env, validate_env_keys};
+use crate::bundle::{Bundle, build_bundle, get_hook_path};
 use crate::config::Config;
 use crate::constant as keys;
 use crate::diff::{old_files_for_diff, unified_file_diff};
+use crate::env_file::{merge_env, parse_env, validate_env_keys};
 use crate::error::{ApplyError, OttiError, TransportError};
 use crate::otti_client::{OttiClient, convert_json_value_to_text, is_json_value_truthy};
 use crate::process::{ProcessCommand, ProcessRunner, SystemProcessRunner};

@@ -1,8 +1,9 @@
 //! Compose wait/pull parsing and health verification helpers.
 
 use super::{ApplyArguments, get_service_value};
-use crate::bundle::{Bundle, select_compose_file, split_env_lines};
+use crate::bundle::{Bundle, select_compose_file};
 use crate::constant as keys;
+use crate::env_file::split_env_lines;
 use crate::error::ApplyError;
 use crate::otti_client::{convert_json_value_to_text, is_json_value_truthy};
 use crate::text::build_templated_text;
