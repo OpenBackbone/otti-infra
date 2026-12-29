@@ -2517,3 +2517,7 @@ pub const JSON_HEX_LETTER_OFFSET: u32 = 10;
 pub const GIT_STATUS_ARG: &str = "status";
 /// Git flag rendering status as stable machine-readable lines.
 pub const GIT_PORCELAIN_FLAG: &str = "--porcelain";
+/// JSON key of the human id of one graph node document.
+pub const GRAPH_NODE_PUBLIC_ID_KEY: &str = "public_id";
+/// JSON key of the liveness state of one graph node document.
+pub const GRAPH_NODE_STATE_KEY: &str = "state";

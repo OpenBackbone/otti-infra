@@ -414,7 +414,5 @@ pub const SERVE_TEST_MALFORMED_GRAPH_BODY: &str = "not-a-graph";
 pub const SERVE_TEST_BROKEN_INSTANCE_TEXT: &str = ":\n- [\n";
 /// Double-encoded parent reference in the serve diff test.
 pub const SERVE_TEST_DOUBLE_ENCODED_PARENT_REFERENCE: &str = "HEAD%257E1";
-/// Stale file planted into a reused checkout in the serve diff test.
-pub const SERVE_TEST_STALE_CHECKOUT_FILENAME: &str = "stale.txt";
 /// Stale file content planted into a reused checkout in the serve diff test.
 pub const SERVE_TEST_STALE_CHECKOUT_CONTENT: &str = "stale";

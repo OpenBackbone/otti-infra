@@ -577,26 +577,37 @@ fn get_head_sha(origin: &Path) -> String {
     )
 }
 
-/// Builds one graph node document for one host, project and liveness state.
-fn build_graph_node(host_id: &str, name: &str, state: &str) -> Value {
+/// Builds one graph node document for one public id and liveness state.
+fn build_graph_node_document(public_id: String, state: &str) -> Value {
     let mut node = serde_json::Map::new();
     node.insert(
-        "public_id".to_string(),
-        Value::String(format!(
+        keys::GRAPH_NODE_PUBLIC_ID_KEY.to_string(),
+        Value::String(public_id),
+    );
+    node.insert(
+        keys::KIND_KEY.to_string(),
+        Value::String(keys::GRAPH_NODE_KIND_CONTAINER.to_string()),
+    );
+    node.insert(
+        keys::GRAPH_NODE_STATE_KEY.to_string(),
+        Value::String(state.to_string()),
+    );
+    Value::Object(node)
+}
+
+/// Builds one graph node document for one host, project and liveness state.
+fn build_graph_node(host_id: &str, name: &str, state: &str) -> Value {
+    build_graph_node_document(
+        format!(
             "{}{}{}{}{}",
             host_id,
             keys::PATH_SEPARATOR,
             name,
             keys::PATH_SEPARATOR,
             test_keys::SERVE_TEST_GRAPH_SERVICE_NAME
-        )),
-    );
-    node.insert(
-        keys::KIND_KEY.to_string(),
-        Value::String(keys::GRAPH_NODE_KIND_CONTAINER.to_string()),
-    );
-    node.insert("state".to_string(), Value::String(state.to_string()));
-    Value::Object(node)
+        ),
+        state,
+    )
 }
 
 /// Serves one graph document on an ephemeral port; returns its base url
@@ -734,23 +745,14 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
     assert!(targets.len() >= 2, "at least two declared targets");
     let alive_target = &targets[0];
     let stopped_target = &targets[1];
-    let mut two_segment = serde_json::Map::new();
-    two_segment.insert(
-        "public_id".to_string(),
-        Value::String(format!(
+    let two_segment = build_graph_node_document(
+        format!(
             "{}{}{}",
             read_target_field(stopped_target, keys::HOST_KEY),
             keys::PATH_SEPARATOR,
             read_target_field(stopped_target, keys::NAME_KEY)
-        )),
-    );
-    two_segment.insert(
-        keys::KIND_KEY.to_string(),
-        Value::String(keys::GRAPH_NODE_KIND_CONTAINER.to_string()),
-    );
-    two_segment.insert(
-        "state".to_string(),
-        Value::String(keys::GRAPH_NODE_STATE_ALIVE.to_string()),
+        ),
+        keys::GRAPH_NODE_STATE_ALIVE,
     );
     let mut document = serde_json::Map::new();
     document.insert(
@@ -775,7 +777,7 @@ fn status_with_graph_marks_alive_and_stopped_targets() {
                 test_keys::SERVE_TEST_GRAPH_OTHER_PROJECT,
                 keys::GRAPH_NODE_STATE_ALIVE,
             ),
-            Value::Object(two_segment),
+            two_segment,
         ]),
     );
     let (server_url, captured) = spawn_graph_server(Value::Object(document));
@@ -1002,7 +1004,7 @@ fn diff_between_references_reports_changed_files_and_unified_diff() {
         .state_directory
         .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
         .join(&first_sha);
-    let stale_path = checkout.join(test_keys::SERVE_TEST_STALE_CHECKOUT_FILENAME);
+    let stale_path = checkout.join(test_keys::GIT_SYNC_TEST_STALE_NAME);
     std::fs::write(&stale_path, test_keys::SERVE_TEST_STALE_CHECKOUT_CONTENT)
         .expect("stale file writes");
     let tracked_path = checkout
