@@ -1590,20 +1590,6 @@ pub const OTTI_RESPONSE_DETAIL_LIMIT: usize = 1000;
 pub const PERCENT_SIGN: &str = "%";
 /// Uppercase hex digits used by percent encoding.
 pub const UPPERCASE_HEX_DIGITS: &str = "0123456789ABCDEF";
-/// Largest codepoint written literally in ASCII-escaped JSON text.
-pub const JSON_ASCII_LITERAL_MAX: u32 = 0x7e;
-/// First codepoint needing a surrogate pair in JSON escape output.
-pub const JSON_SUPPLEMENTARY_PLANE_START: u32 = 0x10000;
-/// High surrogate range start offset from the supplementary plane origin.
-pub const JSON_HIGH_SURROGATE_START: u32 = 0xd800;
-/// Low surrogate range start offset from the supplementary plane origin.
-pub const JSON_LOW_SURROGATE_START: u32 = 0xdc00;
-/// Bit shift splitting a supplementary codepoint into surrogate halves.
-pub const JSON_SURROGATE_SHIFT: u32 = 10;
-/// Mask of the low surrogate bits of a supplementary codepoint.
-pub const JSON_SURROGATE_MASK: u32 = 0x3ff;
-/// Range width of one UTF-16 surrogate half.
-pub const JSON_SURROGATE_RANGE: u32 = 0x400;
 /// HTTP status code reporting an Otti change conflict.
 pub const HTTP_CONFLICT_STATUS: u16 = 409;
 /// First HTTP status code treated as a request failure.
@@ -1612,8 +1598,6 @@ pub const HTTP_ERROR_STATUS_MINIMUM: u16 = 400;
 pub const HTTP_ERROR_STATUS_MAXIMUM: u16 = 599;
 /// Unsupported-method message template of the system HTTP requester.
 pub const OTTI_UNSUPPORTED_METHOD_MESSAGE: &str = "unsupported HTTP method `{method}`";
-/// Lowercase hex digits used by JSON unicode escapes.
-pub const JSON_LOWERCASE_HEX_DIGITS: &str = "0123456789abcdef";
 /// Placeholder of the HTTP method in Otti client message templates.
 pub const METHOD_PLACEHOLDER: &str = "{method}";
 /// Placeholder of the error detail in Otti client message templates.
@@ -1622,77 +1606,11 @@ pub const DETAIL_PLACEHOLDER: &str = "{detail}";
 pub const SERVER_PLACEHOLDER: &str = "{server}";
 /// Placeholder of the status code in non-JSON response descriptions.
 pub const STATUS_PLACEHOLDER: &str = "{status}";
-/// JSON escape of the backspace character.
-pub const JSON_ESCAPE_BACKSPACE: &str = "\\b";
-/// JSON escape of the form feed character.
-pub const JSON_ESCAPE_FORM_FEED: &str = "\\f";
-/// JSON escape of the double quote character.
-pub const JSON_ESCAPE_DOUBLE_QUOTE: &str = "\\\"";
 
 /// Ordered response-body keys preferred in Otti error descriptions.
 pub const OTTI_RESPONSE_DETAIL_KEYS: [&str; 4] = [ERROR_KEY, CODE_KEY, MESSAGE_KEY, DETAIL_KEY];
-/// Mask of one hexadecimal nibble in JSON unicode escapes.
-pub const JSON_HEX_NIBBLE_MASK: u32 = 0x0f;
-/// Bit shifts emitting the four digits of one JSON unicode escape.
-pub const JSON_UNICODE_ESCAPE_SHIFTS: [u32; 4] = [12, 8, 4, 0];
 /// JSON compact object key separator (Python separators without spaces).
 pub const JSON_COMPACT_COLON_SEPARATOR: &str = ":";
-/// Python repr float text of zero.
-pub const PYTHON_FLOAT_ZERO_TEXT: &str = "0.0";
-/// Lowest decimal-point position still rendered in decimal float form.
-pub const PYTHON_FLOAT_FIXED_MIN_DECPT: i32 = -4;
-/// Highest decimal-point position still rendered in decimal float form.
-pub const PYTHON_FLOAT_FIXED_MAX_DECPT: i32 = 16;
-/// Python json text of positive infinity.
-pub const PYTHON_JSON_INFINITY_VALUE: &str = "Infinity";
-/// Python json text of not-a-number.
-pub const PYTHON_JSON_NAN_VALUE: &str = "NaN";
-/// Prefix of Python utf-8 decode error messages.
-pub const UTF8_DECODE_ERROR_PREFIX: &str = "'utf-8' codec can't decode ";
-/// Single-byte decode error prefix with the byte value following.
-pub const UTF8_DECODE_BYTE_PREFIX: &str = "byte 0x";
-/// Byte-range decode error prefix with the range following.
-pub const UTF8_DECODE_BYTES_PREFIX: &str = "bytes in position ";
-/// Position separator of Python utf-8 decode error messages.
-pub const UTF8_DECODE_POSITION_SEPARATOR: &str = " in position ";
-/// Continuation bytes of utf-8 sequences.
-pub const UTF8_CONTINUATION_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0xBF;
-/// Second bytes allowed after a 0xE0 lead byte.
-pub const UTF8_E0_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0xA0..=0xBF;
-/// Second bytes allowed after a 0xED lead byte.
-pub const UTF8_ED_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0x9F;
-/// Second bytes allowed after a 0xF0 lead byte.
-pub const UTF8_F0_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0x90..=0xBF;
-/// Second bytes allowed after a 0xF4 lead byte.
-pub const UTF8_F4_SECOND_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0x8F;
-/// Python json error when a value was expected.
-pub const PYTHON_JSON_EXPECTING_VALUE_MESSAGE: &str = "Expecting value";
-/// Python json error when an object key was expected.
-pub const PYTHON_JSON_EXPECTING_PROPERTY_NAME_MESSAGE: &str =
-    "Expecting property name enclosed in double quotes";
-/// Python json error when a colon delimiter was expected.
-pub const PYTHON_JSON_EXPECTING_COLON_MESSAGE: &str = "Expecting ':' delimiter";
-/// Python json error when a comma delimiter was expected.
-pub const PYTHON_JSON_EXPECTING_COMMA_MESSAGE: &str = "Expecting ',' delimiter";
-/// Python json error for trailing content after the document.
-pub const PYTHON_JSON_EXTRA_DATA_MESSAGE: &str = "Extra data";
-/// Python json error for a string reaching the end of the input.
-pub const PYTHON_JSON_UNTERMINATED_STRING_MESSAGE: &str = "Unterminated string starting at";
-/// Python json error for an invalid string escape.
-pub const PYTHON_JSON_INVALID_ESCAPE_MESSAGE: &str = "Invalid \\escape";
-/// Python json error for an invalid unicode string escape.
-pub const PYTHON_JSON_INVALID_UNICODE_ESCAPE_MESSAGE: &str = "Invalid \\uXXXX escape";
-/// Python json error for a control character inside a string.
-pub const PYTHON_JSON_INVALID_CONTROL_MESSAGE: &str = "Invalid control character at";
-/// Python json error for a trailing comma in an array.
-pub const PYTHON_JSON_TRAILING_COMMA_ARRAY_MESSAGE: &str =
-    "Illegal trailing comma before end of array";
-/// Python json error for a trailing comma in an object.
-pub const PYTHON_JSON_TRAILING_COMMA_OBJECT_MESSAGE: &str =
-    "Illegal trailing comma before end of object";
-/// Rendering template of Python json decode errors.
-pub const PYTHON_JSON_ERROR_TEMPLATE: &str =
-    "{message}: line {line} column {column} (char {position})";
 /// Python json text of true.
 pub const JSON_TRUE_VALUE: &str = "true";
 /// Python json text of false.
@@ -1701,62 +1619,11 @@ pub const JSON_FALSE_VALUE: &str = "false";
 pub const JSON_ERROR_MESSAGE_PLACEHOLDER: &str = "{message}";
 /// Placeholder of the json error line number.
 pub const JSON_ERROR_LINE_PLACEHOLDER: &str = "{line}";
-/// Placeholder of the json error column number.
-pub const JSON_ERROR_COLUMN_PLACEHOLDER: &str = "{column}";
-/// Placeholder of the json error character position.
-pub const JSON_ERROR_POSITION_PLACEHOLDER: &str = "{position}";
 
-/// Maximum nesting depth of the Python-compatible JSON parser.
-pub const PYTHON_JSON_MAX_DEPTH: usize = 256;
-/// Python json error when nesting exceeds the parser depth bound.
-pub const PYTHON_JSON_DEPTH_EXCEEDED_MESSAGE: &str = "maximum recursion depth exceeded";
-/// Python json error for a byte order mark at the document start.
-pub const PYTHON_JSON_UNEXPECTED_BOM_MESSAGE: &str =
-    "Unexpected UTF-8 BOM (decode using utf-8-sig)";
-/// JSON integer token for negative zero before normalization.
-pub const JSON_NEGATIVE_ZERO_TEXT: &str = "-0";
 /// JSON integer token for zero.
 pub const JSON_ZERO_TEXT: &str = "0";
-/// Exponent marker of Python float reprs.
-pub const PYTHON_FLOAT_EXPONENT_TEXT: &str = "e";
-/// Decimal point of Python float reprs.
-pub const PYTHON_FLOAT_DECIMAL_POINT_TEXT: &str = ".";
-/// Maximum significant digits ever needed to round-trip an f64.
-pub const PYTHON_FLOAT_SHORTEST_MAX_DIGITS: usize = 17;
-/// Base of the exact decimal digit arithmetic for float shortest forms.
-pub const DECIMAL_BASE: u32 = 10;
 /// Base of hexadecimal digit accumulation in unicode escapes.
 pub const JSON_HEX_BASE: u32 = 16;
-/// Number of hex digits in one unicode escape quad.
-pub const JSON_HEX_QUAD_DIGITS: usize = 4;
-/// CPython default limit for integer string conversion digits.
-pub const PYTHON_INT_MAX_DIGITS: usize = 4300;
-/// CPython integer conversion limit error template.
-pub const PYTHON_JSON_INT_LIMIT_MESSAGE: &str = "Exceeds the limit ({limit} digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit";
-/// Placeholder of the integer conversion digit limit.
-pub const JSON_ERROR_LIMIT_PLACEHOLDER: &str = "{limit}";
-/// Placeholder of the offending integer digit count.
-pub const JSON_ERROR_DIGITS_PLACEHOLDER: &str = "{digits}";
-/// Uppercase exponent marker of JSON float tokens.
-pub const PYTHON_FLOAT_EXPONENT_UPPERCASE_TEXT: &str = "E";
-/// First byte value above the ASCII range in utf-8.
-pub const UTF8_ASCII_BOUNDARY: u8 = 0x80;
-/// Number of fraction bits in an f64 bit pattern.
-pub const PYTHON_FLOAT_FRACTION_BITS: u32 = 52;
-/// Mask of the exponent field in an f64 bit pattern.
-pub const PYTHON_FLOAT_EXPONENT_FIELD_MASK: u64 = 0x7ff;
-/// Binary exponent adjustment of a subnormal f64.
-pub const PYTHON_FLOAT_SUBNORMAL_EXPONENT: i32 = -1074;
-/// Binary exponent adjustment of a normal f64 (bias plus fraction bits).
-pub const PYTHON_FLOAT_NORMAL_EXPONENT_ADJUSTMENT: i32 = -1075;
-/// Decimal multiplier expanding a positive binary exponent exactly.
-pub const EXACT_DECIMAL_POSITIVE_EXPONENT_FACTOR: u8 = 2;
-/// Decimal multiplier expanding a negative binary exponent exactly.
-pub const EXACT_DECIMAL_NEGATIVE_EXPONENT_FACTOR: u8 = 5;
-/// Largest single decimal digit value.
-pub const DECIMAL_MAX_DIGIT: u8 = 9;
-/// Python json text of negative infinity.
-pub const PYTHON_JSON_NEGATIVE_INFINITY_VALUE: &str = "-Infinity";
 
 /// `apply` subcommand name.
 pub const APPLY_COMMAND: &str = "apply";

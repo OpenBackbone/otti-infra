@@ -12,10 +12,7 @@ use crate::config::Config;
 use crate::constant as keys;
 use crate::diff::{old_files_for_diff, unified_file_diff};
 use crate::error::{ApplyError, OttiError, TransportError};
-use crate::otti_client::{
-    OttiClient, PythonJsonValue, convert_value_to_python_str, get_table_member,
-    parse_python_json_document,
-};
+use crate::otti_client::{OttiClient, convert_json_value_to_text};
 use crate::process::{ProcessCommand, ProcessRunner, SystemProcessRunner};
 use crate::render_emitters::{RenderedOutputs, get_role_host_id, render_all};
 use crate::render_workloads::{ManifestValue, get_manifest_map_value, get_manifest_python_str};
@@ -833,14 +830,14 @@ fn build_required_paths_script(
 }
 
 /// Parses docker compose ps JSON array or NDJSON output into entries.
-fn parse_compose_ps_entries(output: &str) -> Result<Vec<PythonJsonValue>, ApplyError> {
+fn parse_compose_ps_entries(output: &str) -> Result<Vec<Value>, ApplyError> {
     let text = strip_python_whitespace(output);
     if text.is_empty() {
         return Err(ApplyError::new(keys::COMPOSE_PS_EMPTY_MESSAGE));
     }
-    let entries = match parse_python_json_document(text) {
-        Ok(PythonJsonValue::List(items)) => items,
-        Ok(document @ PythonJsonValue::Table(_)) => vec![document],
+    let entries = match serde_json::from_str::<Value>(text) {
+        Ok(Value::Array(items)) => items,
+        Ok(document @ Value::Object(_)) => vec![document],
         Ok(_) => {
             return Err(ApplyError::new(keys::COMPOSE_PS_SHAPE_MESSAGE));
         }
@@ -853,19 +850,19 @@ fn parse_compose_ps_entries(output: &str) -> Result<Vec<PythonJsonValue>, ApplyE
 }
 
 /// Parses each non-empty line of compose ps output as one JSON entry.
-fn parse_compose_ps_ndjson(text: &str) -> Result<Vec<PythonJsonValue>, ApplyError> {
+fn parse_compose_ps_ndjson(text: &str) -> Result<Vec<Value>, ApplyError> {
     let mut entries = Vec::new();
     for line in split_env_lines(text) {
         let line_text = strip_python_whitespace(&line).to_string();
         if line_text.is_empty() {
             continue;
         }
-        match parse_python_json_document(&line_text) {
+        match serde_json::from_str::<Value>(&line_text) {
             Ok(entry) => entries.push(entry),
-            Err(message) => {
+            Err(error) => {
                 return Err(ApplyError::new(build_templated_text(
                     keys::COMPOSE_PS_PARSE_MESSAGE,
-                    &[(keys::ERROR_PLACEHOLDER, &message)],
+                    &[(keys::ERROR_PLACEHOLDER, &error.to_string())],
                 )));
             }
         }
@@ -874,43 +871,42 @@ fn parse_compose_ps_ndjson(text: &str) -> Result<Vec<PythonJsonValue>, ApplyErro
 }
 
 /// Returns whether one JSON value is truthy under Python rules.
-fn is_python_value_truthy(value: &PythonJsonValue) -> bool {
+fn is_json_value_truthy(value: &Value) -> bool {
     match value {
-        PythonJsonValue::Null => false,
-        PythonJsonValue::Bool(flag) => *flag,
-        PythonJsonValue::Integer(text) => text != keys::JSON_ZERO_TEXT,
-        PythonJsonValue::Float(number) => *number != 0.0,
-        PythonJsonValue::Text(text) => !text.is_empty(),
-        PythonJsonValue::List(items) => !items.is_empty(),
-        PythonJsonValue::Table(entries) => !entries.is_empty(),
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(entries) => !entries.is_empty(),
     }
 }
 
 /// Returns the first truthy member text of a compose ps entry, if any.
-fn get_truthy_member_text(entry: &PythonJsonValue, keys_to_try: &[&str]) -> Option<String> {
+fn get_truthy_member_text(entry: &Value, keys_to_try: &[&str]) -> Option<String> {
     for key in keys_to_try {
-        if let Some(value) = get_table_member(entry, key)
-            && is_python_value_truthy(value)
+        if let Some(value) = entry.get(*key)
+            && is_json_value_truthy(value)
         {
-            return Some(convert_value_to_python_str(value));
+            return Some(convert_json_value_to_text(value));
         }
     }
     None
 }
 
-/// Returns the Python `str` spelling of one member, or empty when falsy.
-fn get_ps_member_text(entry: &PythonJsonValue, key: &str) -> String {
-    match get_table_member(entry, key) {
-        Some(value) if is_python_value_truthy(value) => convert_value_to_python_str(value),
+/// Returns the text spelling of one member, or empty when falsy.
+fn get_ps_member_text(entry: &Value, key: &str) -> String {
+    match entry.get(key) {
+        Some(value) if is_json_value_truthy(value) => convert_json_value_to_text(value),
         _ => String::new(),
     }
 }
 
 /// Returns the normalized health text of a compose ps entry.
-fn get_ps_health_text(entry: &PythonJsonValue) -> String {
-    match get_table_member(entry, keys::PS_HEALTH_KEY) {
+fn get_ps_health_text(entry: &Value) -> String {
+    match entry.get(keys::PS_HEALTH_KEY) {
         Some(value) if !value.is_null() => {
-            strip_python_whitespace(&convert_value_to_python_str(value)).to_lowercase()
+            strip_python_whitespace(&convert_json_value_to_text(value)).to_lowercase()
         }
         _ => String::new(),
     }
@@ -919,7 +915,7 @@ fn get_ps_health_text(entry: &PythonJsonValue) -> String {
 /// Verifies every Compose container is running and healthy when checked.
 fn verify_compose_health(output: &str) -> Result<(), ApplyError> {
     for entry in parse_compose_ps_entries(output)? {
-        if !matches!(entry, PythonJsonValue::Table(_)) {
+        if !entry.is_object() {
             return Err(ApplyError::new(keys::COMPOSE_PS_ENTRY_MESSAGE));
         }
         let name = get_truthy_member_text(&entry, &[keys::PS_NAME_KEY, keys::PS_SERVICE_KEY])
