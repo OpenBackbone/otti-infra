@@ -184,3 +184,11 @@ pub const OUT_ARGUMENT: &str = "--out";
 pub const VALIDATE_ARGUMENT: &str = "--validate";
 /// File name of the generated Python diff fixture cases.
 pub const DIFF_CASES_NAME: &str = "diff_cases.json";
+/// Name of the synthetic bundle fixture directory.
+pub const BUNDLE_EXAMPLE_NAME: &str = "bundle.example";
+/// Name of the directory holding Python-generated bundle tar cases.
+pub const BUNDLE_TAR_CASES_NAME: &str = "bundle_tar_cases";
+/// File extension of the Python-generated bundle tar cases.
+pub const BUNDLE_TAR_EXTENSION: &str = ".tar";
+/// Env text rendered for the manual-mode demo workload.
+pub const DEMO_MANUAL_ENV_TEXT: &str = "DEMO_KEY=demo-value\nDEMO_MESSAGE=hello\nIMAGE=registry.example.test/lab/demo:sha-000000000001\n";

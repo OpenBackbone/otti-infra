@@ -1174,3 +1174,144 @@ pub const DIFF_AUTOJUNK_DIVISOR: usize = 100;
 pub const DEFAULT_REMOTE_DIR: &str = "/opt/homelab";
 /// Placeholder shown instead of a bearer token in debug output.
 pub const REDACTED_TOKEN_TEXT: &str = "<redacted>";
+/// Rendered env file name inside a bundle.
+pub const ENV_RENDERED_FILENAME: &str = ".env.rendered";
+/// Staged manifest name carried inside a bundle tar.
+pub const MANAGED_MANIFEST_STAGE_NAME: &str = ".managed-files.new";
+/// Mode of a plain bundle file.
+pub const BUNDLE_FILE_MODE: u32 = 0o644;
+/// Mode of a bundle file whose source was executable.
+pub const BUNDLE_EXECUTABLE_MODE: u32 = 0o755;
+/// Mask applied to every bundle file mode.
+pub const BUNDLE_MODE_MASK: u32 = 0o777;
+/// Mask detecting any executable permission bit.
+pub const SOURCE_ANY_EXECUTABLE_MASK: u32 = 0o111;
+/// Conventional compose file names in preference order.
+pub const DEFAULT_COMPOSE_FILENAMES: [&str; 2] = ["compose.yaml", "docker-compose.yml"];
+/// Prefix of host-only workload data directories.
+pub const DATA_DIRECTORY_PREFIX: &str = "/data/";
+/// Bundle path of the observability Prometheus config.
+pub const PROMETHEUS_BUNDLE_PATH: &str = "prometheus/prometheus.yml";
+/// Bundle prefix of staged Traefik dynamic route files.
+pub const DYNAMIC_ROUTES_PREFIX: &str = "dynamic/";
+/// Bundle path of the staged Caddyfile.
+pub const CADDYFILE_FILENAME: &str = "Caddyfile";
+/// Bundle path of the staged Authelia configuration.
+pub const AUTHELIA_BUNDLE_CONFIG_FILENAME: &str = "configuration.yml";
+/// Rendered-output key of the Caddy compose override.
+pub const CADDY_COMPOSE_OVERRIDE_KEY: &str = "ingress/caddy/compose.override.yaml";
+/// Rendered-output key of the Authelia compose override.
+pub const AUTHELIA_COMPOSE_OVERRIDE_KEY: &str = "ingress/authelia/compose.override.yaml";
+/// Repository-relative ingress component directory.
+pub const PLATFORM_INGRESS_PATH: &str = "platform/ingress";
+/// Ingress component name of the Caddy edge proxy.
+pub const INGRESS_CADDY_COMPONENT: &str = "caddy";
+/// Ingress component name of the Authelia portal.
+pub const INGRESS_AUTHELIA_COMPONENT: &str = "authelia";
+/// Path segment naming the parent directory.
+pub const PARENT_DIRECTORY_SEGMENT: &str = "..";
+/// Carriage return character.
+pub const CARRIAGE_RETURN: &str = "\r";
+/// Service manifest key holding deploy hook settings.
+pub const HOOKS_KEY: &str = "hooks";
+/// Service manifest key listing required env keys.
+pub const ENV_KEYS_KEY: &str = "env_keys";
+/// Separator between an env key and its value.
+pub const ENV_EQUALS_SIGN: &str = "=";
+/// Message rejecting an empty bundle path.
+pub const BUNDLE_PATH_EMPTY_MESSAGE: &str = "bundle path must be a non-empty string";
+/// Template rejecting a bundle path with a line break (`{path}` is a Python repr).
+pub const BUNDLE_PATH_LINE_BREAK_MESSAGE: &str = "bundle path contains a line break: {path}";
+/// Template rejecting an unsafe bundle path (`{path}`).
+pub const BUNDLE_PATH_UNSAFE_MESSAGE: &str = "unsafe bundle path `{path}`";
+/// Template rejecting a duplicate bundle path.
+pub const BUNDLE_DUPLICATE_PATH_MESSAGE: &str =
+    "target `{target}` has duplicate bundle path `{path}`";
+/// Template for a bundle file that is not valid UTF-8 text.
+pub const BUNDLE_FILE_NOT_UTF8_MESSAGE: &str = "bundle path `{path}` is not valid UTF-8: {error}";
+/// Template for a missing blueprint or ingress source directory.
+pub const SOURCE_DIRECTORY_MISSING_MESSAGE: &str =
+    "target `{target}` has no source directory `{directory}`";
+/// Template rejecting a symlink in a bundle source directory.
+pub const SOURCE_SYMLINK_MESSAGE: &str = "target `{target}` source contains a symlink `{path}`";
+/// Template rejecting a non-file in a bundle source directory.
+pub const SOURCE_NON_FILE_MESSAGE: &str = "target `{target}` source contains a non-file `{path}`";
+/// Template for a source file that cannot be read.
+pub const SOURCE_FILE_READ_MESSAGE: &str =
+    "target `{target}` cannot read source file `{path}`: {error}";
+/// Template for a rendered output the bundle requires.
+pub const RENDERED_OUTPUT_MISSING_MESSAGE: &str =
+    "renderer did not emit `{source_key}` for target `{target}`";
+/// Template for a pipeline workload without rendered env.
+pub const WORKLOAD_ENV_MISSING_MESSAGE: &str =
+    "renderer did not emit `{env_key}` for workload `{project}`";
+/// Template wrapping a manual-mode env render failure.
+pub const WORKLOAD_ENV_RENDER_MESSAGE: &str = "cannot render env for workload `{project}`: {error}";
+/// Template for an unknown ingress bundle component.
+pub const UNKNOWN_INGRESS_COMPONENT_MESSAGE: &str = "unknown ingress component `{component}`";
+/// Template for a bundle target of unknown kind.
+pub const UNKNOWN_TARGET_KIND_MESSAGE: &str = "unknown target kind `{kind}`";
+/// Template rejecting an invalid service.yaml compose setting.
+pub const SERVICE_COMPOSE_MESSAGE: &str =
+    "target `{target}` service.yaml compose must be a non-empty string";
+/// Template for a configured compose file missing from the bundle.
+pub const COMPOSE_NOT_IN_BUNDLE_MESSAGE: &str =
+    "target `{target}` compose file `{compose}` is not in the bundle";
+/// Template for a bundle without any conventional compose file.
+pub const COMPOSE_MISSING_MESSAGE: &str =
+    "target `{target}` has no compose.yaml or docker-compose.yml";
+/// Template rejecting an invalid service.yaml hook setting.
+pub const HOOK_CONFIG_MESSAGE: &str = "target `{target}` hooks.{phase} must be a path";
+/// Template for a configured hook missing from the bundle.
+pub const HOOK_NOT_IN_BUNDLE_MESSAGE: &str = "target `{target}` hook `{hook}` is not in the bundle";
+/// Template of the conventional bundle hook path.
+pub const HOOK_PATH_TEMPLATE: &str = "hooks/{phase}-deploy.sh";
+/// Template rejecting an invalid service.yaml env_keys setting.
+pub const ENV_KEYS_MESSAGE: &str =
+    "target `{target}` service.yaml env_keys must be a list of strings";
+/// Template of an env line without an equals sign.
+pub const ENV_LINE_MESSAGE: &str = "invalid .env line {line}: expected KEY=VALUE";
+/// Template of an invalid env key.
+pub const ENV_KEY_MESSAGE: &str = "invalid .env key on line {line}";
+/// Template of an unterminated quoted env value.
+pub const ENV_UNTERMINATED_MESSAGE: &str = "unterminated quoted .env value on line {line}";
+/// Template of a missing or empty required env key.
+pub const ENV_REQUIRED_MESSAGE: &str = "required env key `{key}` is missing or empty in .env";
+/// Size of one tar block in bytes.
+pub const TAR_BLOCK_SIZE: usize = 512;
+/// Blocking record size of a Python tarfile archive.
+pub const TAR_RECORD_SIZE: usize = 10240;
+/// Size of the tar name field in bytes.
+pub const TAR_NAME_FIELD_SIZE: usize = 100;
+/// Size of the short tar numeric fields in bytes.
+pub const TAR_SHORT_FIELD_SIZE: usize = 8;
+/// Size of the long tar numeric fields in bytes.
+pub const TAR_LONG_FIELD_SIZE: usize = 12;
+/// Smallest file size needing a PAX size record (8 to the 11th).
+pub const TAR_INLINE_SIZE_LIMIT: usize = 8_589_934_591;
+/// Offset of the tar mode field.
+pub const TAR_MODE_OFFSET: usize = TAR_NAME_FIELD_SIZE;
+/// Offset of the tar uid field.
+pub const TAR_UID_OFFSET: usize = TAR_MODE_OFFSET + TAR_SHORT_FIELD_SIZE;
+/// Offset of the tar gid field.
+pub const TAR_GID_OFFSET: usize = TAR_UID_OFFSET + TAR_SHORT_FIELD_SIZE;
+/// Offset of the tar size field.
+pub const TAR_SIZE_OFFSET: usize = TAR_GID_OFFSET + TAR_SHORT_FIELD_SIZE;
+/// Offset of the tar mtime field.
+pub const TAR_MTIME_OFFSET: usize = TAR_SIZE_OFFSET + TAR_LONG_FIELD_SIZE;
+/// Offset of the tar checksum field.
+pub const TAR_CHECKSUM_OFFSET: usize = TAR_MTIME_OFFSET + TAR_LONG_FIELD_SIZE;
+/// Offset of the tar type flag.
+pub const TAR_TYPE_OFFSET: usize = TAR_CHECKSUM_OFFSET + TAR_SHORT_FIELD_SIZE;
+/// Offset of the tar magic field.
+pub const TAR_MAGIC_OFFSET: usize = 257;
+/// Tar type flag of a regular file.
+pub const TAR_TYPE_REGULAR: u8 = b'0';
+/// Tar type flag of a PAX extended header.
+pub const TAR_TYPE_PAX: u8 = b'x';
+/// Name field of a Python tarfile PAX extended header.
+pub const TAR_PAX_HEADER_NAME: &str = "././@PaxHeader";
+/// Magic field of a POSIX ustar tar header.
+pub const TAR_MAGIC: &[u8; 8] = b"ustar\x0000";
+/// Keyword of the PAX size record for files exceeding the ustar size field.
+pub const TAR_PAX_SIZE_KEYWORD: &[u8] = b"size";

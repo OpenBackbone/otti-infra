@@ -459,7 +459,7 @@ fn copy_single_quoted_span(characters: &[char], start: usize) -> (String, usize)
 }
 
 /// Renders one string the way Python's repr() would.
-fn build_python_string_repr(text: &str) -> String {
+pub(crate) fn build_python_string_repr(text: &str) -> String {
     // Python repr() picks double quotes when the value has a single
     // quote and no double quote; otherwise it single-quotes.
     let quote = match (text.contains('\''), text.contains('"')) {
@@ -469,16 +469,41 @@ fn build_python_string_repr(text: &str) -> String {
     let mut repr = String::new();
     repr.push(quote);
     for character in text.chars() {
-        match character == '\\' || character == quote {
-            true => {
+        match character {
+            '\\' => {
+                repr.push('\\');
+                repr.push('\\');
+            }
+            '\n' => repr.push_str(keys::BYTE_ESCAPE_NEWLINE),
+            '\r' => repr.push_str(keys::BYTE_ESCAPE_CARRIAGE),
+            '\t' => repr.push_str(keys::BYTE_ESCAPE_TAB),
+            character if character == quote => {
                 repr.push('\\');
                 repr.push(character);
             }
-            false => repr.push(character),
+            character if is_python_printable(character) => repr.push(character),
+            character => append_python_escape(&mut repr, character),
         }
     }
     repr.push(quote);
     repr
+}
+
+/// Returns whether Python's `repr` prints one character literally.
+fn is_python_printable(character: char) -> bool {
+    !character.is_control() && (character == ' ' || !character.is_whitespace())
+}
+
+/// Appends one non-printable character in Python's `\xNN` escape form.
+fn append_python_escape(repr: &mut String, character: char) {
+    let codepoint = character as u32;
+    if codepoint < 0x100 {
+        repr.push_str(&format!("\\x{:02x}", codepoint));
+    } else if codepoint < 0x10000 {
+        repr.push_str(&format!("\\u{:04x}", codepoint));
+    } else {
+        repr.push_str(&format!("\\U{:08x}", codepoint));
+    }
 }
 
 /// Returns the Python repr replacing a bare JSON scalar at `start`, if any.

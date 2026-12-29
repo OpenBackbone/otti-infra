@@ -1,0 +1,7 @@
+env_keys:
+  - DEMO_KEY
+data:
+  - path: /data/demo
+    mode: "0750"
+env:
+  DEMO_KEY: demo-value

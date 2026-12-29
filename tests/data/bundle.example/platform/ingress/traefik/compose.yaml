@@ -1,0 +1,3 @@
+services:
+  traefik:
+    image: registry.example.test/traefik:1
