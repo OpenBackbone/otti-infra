@@ -244,7 +244,10 @@ impl jsonschema::Keyword for StrictTypeValidator {
 ///
 /// The allowance covers the error type of the factory signature prescribed
 /// by `jsonschema::ValidationOptions::with_keyword`.
-#[allow(clippy::result_large_err)]
+#[expect(
+    clippy::result_large_err,
+    reason = "error type is fixed by jsonschema::ValidationOptions::with_keyword"
+)]
 fn build_strict_type_validator<'a>(
     _parent: &'a Map<String, Value>,
     schema: &'a Value,
@@ -1656,9 +1659,9 @@ fn parse_host_addresses(
             continue;
         };
         let address_text = raw_address.as_str().unwrap_or_default();
-        let parsed: Ipv4Addr = Ipv4Addr::from_str(address_text).map_err(|_| {
+        let parsed: Ipv4Addr = Ipv4Addr::from_str(address_text).map_err(|error| {
             fail(format!(
-                "{context}.{key}: invalid IPv4 address `{address_text}`"
+                "{context}.{key}: invalid IPv4 address `{address_text}` ({error})"
             ))
         })?;
         let address_number = u32::from(parsed);

@@ -1959,8 +1959,9 @@ fn parse_tar_number(field: &[u8]) -> Result<i128, TarHeaderError> {
     if bytes.iter().any(|byte| *byte > 0x7f) {
         return Err(TarHeaderError::build_invalid_header_error());
     }
-    let text =
-        std::str::from_utf8(bytes).map_err(|_| TarHeaderError::build_invalid_header_error())?;
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Err(TarHeaderError::build_invalid_header_error());
+    };
     if strip_python_whitespace(text).is_empty() {
         return Ok(0);
     }
@@ -2081,11 +2082,12 @@ fn parse_pax_records(data: &[u8]) -> Result<Vec<(String, String)>, TarHeaderErro
         {
             return Err(TarHeaderError::build_invalid_header_error());
         }
-        let length_text = std::str::from_utf8(&data[digit_start..position])
-            .map_err(|_| TarHeaderError::build_invalid_header_error())?;
-        let record_length: usize = length_text
-            .parse()
-            .map_err(|_| TarHeaderError::build_invalid_header_error())?;
+        let Ok(length_text) = std::str::from_utf8(&data[digit_start..position]) else {
+            return Err(TarHeaderError::build_invalid_header_error());
+        };
+        let Ok(record_length) = length_text.parse::<usize>() else {
+            return Err(TarHeaderError::build_invalid_header_error());
+        };
         if record_length < keys::TAR_PAX_MIN_RECORD_LENGTH
             || digit_start + record_length > data.len()
         {
