@@ -1,0 +1,1 @@
+{"id": "edge-01", "ssh": {"user": "ops", "address": "lan", "identity_file": "/keys/edge"}, "addresses": {"lan": "192.0.2.20"}}

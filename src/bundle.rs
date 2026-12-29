@@ -781,7 +781,7 @@ fn is_python_whitespace(character: char) -> bool {
 }
 
 /// Strips Python-whitespace characters from both ends of one text.
-fn strip_python_whitespace(value: &str) -> &str {
+pub(crate) fn strip_python_whitespace(value: &str) -> &str {
     value.trim_matches(is_python_whitespace)
 }
 
@@ -796,7 +796,7 @@ fn trim_end_python_whitespace(value: &str) -> &str {
 }
 
 /// Splits env text into lines on Python `splitlines` boundaries.
-fn split_env_lines(text: &str) -> Vec<String> {
+pub(crate) fn split_env_lines(text: &str) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
     let mut characters = text.chars().peekable();
@@ -855,7 +855,7 @@ fn is_quoted_value_terminated(value: &str) -> bool {
 }
 
 /// Returns an env value with quotes and inline comments stripped.
-fn unquote_env_value(value: &str) -> String {
+pub(crate) fn unquote_env_value(value: &str) -> String {
     let text = strip_python_whitespace(value);
     let mut quoted_indices = text.char_indices();
     if let Some((_, quote)) = quoted_indices.next()

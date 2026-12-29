@@ -1370,3 +1370,243 @@ pub const PYTHON_NONPRINTABLE_RANGES: [(u32, u32); 42] = [
     (0xFFFFE, 0xFFFFF),
     (0x10FFFE, 0x10FFFF),
 ];
+/// Program name of the OpenSSH client.
+pub const SSH_PROGRAM: &str = "ssh";
+/// Option flag of the OpenSSH client.
+pub const SSH_OPTION_FLAG: &str = "-o";
+/// Identity file flag of the OpenSSH client.
+pub const SSH_IDENTITY_FLAG: &str = "-i";
+/// Batch mode ssh option disabling password prompts.
+pub const SSH_BATCH_MODE_OPTION: &str = "BatchMode=yes";
+/// Connection timeout ssh option in seconds.
+pub const SSH_CONNECT_TIMEOUT_OPTION: &str = "ConnectTimeout=15";
+/// Host key acceptance ssh option.
+pub const SSH_STRICT_HOST_KEY_OPTION: &str = "StrictHostKeyChecking=accept-new";
+/// Separator between user and address in an ssh destination.
+pub const SSH_DESTINATION_SEPARATOR: &str = "@";
+/// Home directory prefix expanded in ssh identity paths.
+pub const TILDE_HOME_PREFIX: &str = "~/";
+/// Home directory designator expanded in ssh identity paths.
+pub const CURRENT_HOME_DIRECTORY: &str = "~";
+/// Characters Python shlex.quote leaves unquoted.
+pub const SHELL_SAFE_CHARACTERS: &str =
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-";
+/// Placeholder replacing secrets in sanitized error text.
+pub const REDACTED_TEXT: &str = "[REDACTED]";
+/// Maximum length of a transport error detail.
+pub const TRANSPORT_ERROR_DETAIL_LIMIT: usize = 2000;
+/// Suffix marking a truncated transport error detail.
+pub const TRANSPORT_ERROR_DETAIL_SUFFIX: &str = "...";
+/// Separator between a transport error message and its detail.
+pub const TRANSPORT_ERROR_DETAIL_SEPARATOR: &str = ": ";
+/// Template of a transport failure message.
+pub const TRANSPORT_ERROR_MESSAGE: &str = "{action} failed on host `{host}` (exit {code}){suffix}";
+/// Action label of a failed remote command.
+pub const REMOTE_COMMAND_ACTION: &str = "remote command";
+/// Action label of a failed bundle staging.
+pub const BUNDLE_STAGING_ACTION: &str = "bundle staging";
+/// Action label of a failed remote file collection.
+pub const REMOTE_FILE_COLLECTION_ACTION: &str = "remote file collection";
+/// Action label of a failed remote file read.
+pub const REMOTE_FILE_READ_ACTION: &str = "remote file read";
+/// Action label of a failed remote file write.
+pub const REMOTE_FILE_WRITE_ACTION: &str = "remote file write";
+/// Default mode of a remotely written file.
+pub const DEFAULT_REMOTE_FILE_MODE: &str = "0600";
+/// Accepted digit counts of a remote file mode.
+pub const REMOTE_FILE_MODE_LENGTHS: [usize; 2] = [3, 4];
+/// Template rejecting a malformed remote file mode.
+pub const INVALID_REMOTE_FILE_MODE_MESSAGE: &str = "invalid remote file mode `{mode}`";
+/// Message rejecting an empty managed manifest path.
+pub const MANAGED_MANIFEST_EMPTY_MESSAGE: &str = "managed manifest path must be non-empty";
+/// Message rejecting a managed manifest path with a line break.
+pub const MANAGED_MANIFEST_LINE_BREAK_MESSAGE: &str = "managed manifest path contains a line break";
+/// Template rejecting an unsafe managed manifest path.
+pub const MANAGED_MANIFEST_UNSAFE_MESSAGE: &str = "unsafe managed manifest path `{path}`";
+/// Template for a managed manifest that is not valid UTF-8.
+pub const MANIFEST_NOT_UTF8_MESSAGE: &str = "managed manifest is not valid UTF-8: {error}";
+/// Template for an unreadable remote tar archive.
+pub const REMOTE_ARCHIVE_ERROR_MESSAGE: &str =
+    "cannot read remote file archive from host `{host}`: {error}";
+/// Template for a remote file that is not UTF-8 text.
+pub const REMOTE_FILE_NOT_UTF8_MESSAGE: &str = "remote file `{path}` on host `{host}` is not UTF-8";
+/// Template for a host without ssh endpoint config.
+pub const HOST_NO_DEPLOY_CONFIG_MESSAGE: &str = "host `{host}` has neither deploy nor ssh config";
+/// Template for a host missing a named address.
+pub const HOST_NO_ADDRESS_MESSAGE: &str = "host `{host}` has no `{address}` address";
+/// Template for a host without an ssh user.
+pub const HOST_NO_USER_MESSAGE: &str = "host `{host}` has no user in deploy or ssh config";
+/// Template for a process that cannot be started or awaited.
+pub const PROCESS_SPAWN_ERROR_MESSAGE: &str = "cannot run process `{program}`: {error}";
+/// Template for a process exceeding its timeout.
+pub const PROCESS_TIMEOUT_MESSAGE: &str = "process `{program}` timed out after {seconds} seconds";
+/// Poll interval in milliseconds while awaiting a timed process.
+pub const PROCESS_WAIT_POLL_MILLIS: u64 = 10;
+/// Chunk size in bytes read or written per process IO step.
+pub const PROCESS_IO_CHUNK_BYTES: usize = 8192;
+/// Extraction budget in bytes for one remote tar archive, applied per
+/// sparse member and cumulatively across all extracted members.
+pub const TAR_EXTRACTION_LIMIT_BYTES: usize = 268_435_456;
+/// Offset of the tar prefix field.
+pub const TAR_PREFIX_OFFSET: usize = 345;
+/// Error detail of a tar header with a bad checksum.
+pub const TAR_BAD_CHECKSUM_MESSAGE: &str = "bad checksum";
+/// Error detail of a truncated tar header.
+pub const TAR_TRUNCATED_HEADER_MESSAGE: &str = "truncated header";
+/// Error detail of truncated tar member data.
+pub const TAR_TRUNCATED_DATA_MESSAGE: &str = "unexpected end of data";
+/// Error detail of a malformed PAX extended header record.
+pub const TAR_INVALID_PAX_RECORD_MESSAGE: &str = "invalid PAX record";
+/// Replacement for a single quote inside a shlex-quoted value.
+pub const SHELL_QUOTE_ESCAPE: &str = "'\"'\"'";
+/// Shell-quoted form of the empty string.
+pub const SHELL_EMPTY_QUOTED_VALUE: &str = "''";
+/// Pattern of an Authorization bearer credential in error text.
+pub const AUTHORIZATION_BEARER_PATTERN: &str = r"(?i)(Authorization\s*:\s*Bearer\s+)\S+";
+/// Pattern of a secret assignment in error text.
+pub const SECRET_ASSIGNMENT_PATTERN: &str =
+    r#"(?i)(\b[A-Z0-9_]*(?:token|password|secret|key)\b\s*=\s*)(?:"[^"]*"|'[^']*'|\S+)"#;
+/// Pattern of secret-bearing env key names.
+pub const SECRET_KEY_NAME_PATTERN: &str = "(?i)(token|password|secret|key|auth|webhook|pass|cred)";
+/// Tar type flag of a GNU long name entry.
+pub const TAR_TYPE_GNU_LONGNAME: u8 = b'L';
+/// Tar type flag of a GNU long link entry.
+pub const TAR_TYPE_GNU_LONGLINK: u8 = b'K';
+/// Tar type flag of a PAX global extended header.
+pub const TAR_TYPE_PAX_GLOBAL: u8 = b'g';
+/// Placeholder of the forced-sudo flag in the remote preamble template.
+pub const FORCE_PLACEHOLDER: &str = "{force}";
+/// Placeholder of the remote preamble in remote script templates.
+pub const PREAMBLE_PLACEHOLDER: &str = "{preamble}";
+/// Placeholder of the quoted target directory in remote script templates.
+pub const DIRECTORY_PLACEHOLDER: &str = "{directory}";
+/// Placeholder of the quoted remote file path in remote script templates.
+pub const PATH_PLACEHOLDER: &str = "{path}";
+/// Placeholder of the quoted parent directory in the write-file script template.
+pub const PARENT_PLACEHOLDER: &str = "{parent}";
+/// Placeholder of the file mode in the write-file script template.
+pub const MODE_PLACEHOLDER: &str = "{mode}";
+/// Placeholder of the action in transport error messages.
+pub const ACTION_PLACEHOLDER: &str = "{action}";
+/// Placeholder of the host id in templated messages.
+pub const HOST_PLACEHOLDER: &str = "{host}";
+/// Placeholder of the exit code in transport error messages.
+pub const CODE_PLACEHOLDER: &str = "{code}";
+/// Placeholder of the error detail suffix in transport error messages.
+pub const SUFFIX_PLACEHOLDER: &str = "{suffix}";
+/// Placeholder of the address key in host endpoint messages.
+pub const ADDRESS_PLACEHOLDER: &str = "{address}";
+/// Placeholder of the program name in process messages.
+pub const PROGRAM_PLACEHOLDER: &str = "{program}";
+/// Placeholder of the timeout seconds in process messages.
+pub const SECONDS_PLACEHOLDER: &str = "{seconds}";
+/// Placeholder of a wrapped error in templated messages.
+pub const ERROR_PLACEHOLDER: &str = "{error}";
+/// POSIX shell preamble template defining PRIV, DOCKER and invoker ids.
+pub const REMOTE_PREAMBLE_TEMPLATE: &str = "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"{force}\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\n";
+/// Remote script template atomically staging a bundle.
+pub const STAGE_BUNDLE_SCRIPT_TEMPLATE: &str = "{preamble}umask 022\ndir={directory}\nif $PRIV test -L \"$dir\"; then\n  echo 'refusing symlink target directory' >&2\n  exit 2\nfi\n$PRIV mkdir -p -- \"$dir\"\nif $PRIV test -L \"$dir\"; then\n  echo 'refusing symlink target directory' >&2\n  exit 2\nfi\ncheck_rel_path() {\n  rel=$1\n  [ -n \"$rel\" ] || {\n    echo 'unsafe managed path: empty' >&2; exit 2\n  }\n  case \"$rel\" in\n    /*|*/|*//*|*\\\\*)\n      echo \"unsafe managed path: $rel\" >&2; exit 2 ;;\n  esac\n  remaining=$rel\n  prefix=$dir\n  while [ -n \"$remaining\" ]; do\n    case \"$remaining\" in\n      */*) segment=${remaining%%/*}; remaining=${remaining#*/} ;;\n      *) segment=$remaining; remaining= ;;\n    esac\n    case \"$segment\" in\n      ''|.|..)\n        echo \"unsafe managed path: $rel\" >&2; exit 2 ;;\n    esac\n    prefix=\"$prefix/$segment\"\n    if $PRIV test -L \"$prefix\"; then\n      echo \"refusing symlink in managed path: $rel\" >&2\n      exit 2\n    fi\n  done\n}\nstage=$($PRIV mktemp -d -- \"$dir/.stage.XXXXXX\")\ncleanup() { $PRIV rm -rf -- \"$stage\"; }\ntrap cleanup EXIT\n$PRIV tar -C \"$stage\" -xf -\nnew_list=\"$stage/.managed-files.new\"\nold_list=\"$dir/.managed-files\"\n$PRIV test -f \"$new_list\" || {\n  echo 'bundle is missing .managed-files.new' >&2\n  exit 2\n}\nnew_content=$($PRIV cat -- \"$new_list\")\nif $PRIV test -f \"$old_list\"; then\n  old_content=$($PRIV cat -- \"$old_list\" || true)\n  while IFS= read -r rel; do\n    [ -n \"$rel\" ] || continue\n    check_rel_path \"$rel\"\n    if ! printf '%s\\n' \"$new_content\" | grep -Fqx -- \"$rel\"; then\n      $PRIV rm -f -- \"$dir/$rel\"\n    fi\n  done <<EOF\n$old_content\nEOF\nfi\nwhile IFS= read -r rel; do\n  [ -n \"$rel\" ] || continue\n  check_rel_path \"$rel\"\n  parent=$(dirname -- \"$rel\")\n  $PRIV mkdir -p -- \"$dir/$parent\"\n  $PRIV mv -f -- \"$stage/$rel\" \"$dir/$rel\"\ndone <<EOF\n$new_content\nEOF\n$PRIV mv -f -- \"$new_list\" \"$old_list\"\n$PRIV chmod 0644 -- \"$old_list\"\n";
+/// Remote script template collecting current bundle files.
+pub const READ_CURRENT_FILES_SCRIPT_TEMPLATE: &str = "{preamble}dir={directory}\nif ! $PRIV test -d \"$dir\"; then\n  exit 0\nfi\numask 022\n$PRIV tar -C \"$dir\" --exclude='./.env' --exclude='./.stage.*' -cf - .\n";
+/// Remote script template reading one remote file.
+pub const READ_REMOTE_FILE_SCRIPT_TEMPLATE: &str = "{preamble}path={path}\nif $PRIV test -f \"$path\"; then\n  $PRIV cat -- \"$path\"\nelse\n  exit 3\nfi\n";
+/// Remote script template atomically writing one remote file.
+pub const WRITE_REMOTE_FILE_SCRIPT_TEMPLATE: &str = "{preamble}umask 077\npath={path}\nparent={parent}\nif $PRIV test -L \"$parent\"; then\n  echo 'refusing symlink parent directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$path\"; then\n  echo 'refusing symlink destination path' >&2\n  exit 2\nfi\n$PRIV mkdir -p -- \"$parent\"\nif $PRIV test -L \"$parent\"; then\n  echo 'refusing symlink parent directory' >&2\n  exit 2\nfi\ntmp=$($PRIV mktemp -- \"$parent/.tmp.XXXXXX\")\ncleanup() { $PRIV rm -f -- \"$tmp\"; }\ntrap cleanup EXIT\n$PRIV chmod {mode} -- \"$tmp\"\n$PRIV sh -c 'cat > \"$1\"' _ \"$tmp\"\nif [ \"$INVOKER_UID\" -ne 0 ]; then\n  $PRIV chown \"$INVOKER_UID:$INVOKER_GID\" -- \"$tmp\"\nfi\n$PRIV mv -f -- \"$tmp\" \"$path\"\ntrap - EXIT\n";
+/// Compiled Authorization bearer pattern cache.
+pub static AUTHORIZATION_BEARER_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Compiled secret assignment pattern cache.
+pub static SECRET_ASSIGNMENT_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Compiled secret key name pattern cache.
+pub static SECRET_KEY_NAME_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Host id placeholder when a host document has no `id`.
+pub const UNKNOWN_HOST_ID: &str = "?";
+/// Environment variable naming the local home directory.
+pub const HOME_ENVIRONMENT_VARIABLE: &str = "HOME";
+/// Exit code reporting a missing remote file.
+pub const REMOTE_FILE_MISSING_RETURNCODE: i32 = 3;
+/// Tar type flag of a legacy regular file entry.
+pub const TAR_TYPE_LEGACY_REGULAR: u8 = 0;
+/// Error detail of a tar header with an invalid field.
+pub const TAR_INVALID_HEADER_MESSAGE: &str = "invalid header";
+/// Error detail of an empty tar archive.
+pub const TAR_EMPTY_FILE_MESSAGE: &str = "empty file";
+/// Tar type flag of a contiguous regular file entry.
+pub const TAR_TYPE_CONTIGUOUS: u8 = b'7';
+/// Tar type flag of a GNU sparse file entry.
+pub const TAR_TYPE_GNU_SPARSE: u8 = b'S';
+/// Tar type flag of a Solaris extended PAX header entry.
+pub const TAR_TYPE_PAX_SOLARIS: u8 = b'X';
+/// Tar type flag of a directory entry.
+pub const TAR_TYPE_DIRECTORY: u8 = b'5';
+/// Tar type flags carrying no ustar prefix reconstruction.
+pub const TAR_GNU_TYPE_FLAGS: &[u8] = b"LKS";
+/// Tar type flags CPython tarfile treats as supported entry kinds.
+pub const TAR_SUPPORTED_TYPE_FLAGS: &[u8] = b"0\x001256734LKS";
+/// Offset of the link name field in a tar header block.
+pub const TAR_LINKNAME_OFFSET: usize = 157;
+/// Offset of the user name field in a tar header block.
+pub const TAR_UNAME_OFFSET: usize = 265;
+/// Offset of the group name field in a tar header block.
+pub const TAR_GNAME_OFFSET: usize = 297;
+/// Offset of the major device field in a tar header block.
+pub const TAR_DEVMAJOR_OFFSET: usize = 329;
+/// Offset of the minor device field in a tar header block.
+pub const TAR_DEVMINOR_OFFSET: usize = 337;
+/// Width of the link name field in a tar header block.
+pub const TAR_LINKNAME_FIELD_SIZE: usize = 100;
+/// Width of the user name field in a tar header block.
+pub const TAR_UNAME_FIELD_SIZE: usize = 32;
+/// Width of the group name field in a tar header block.
+pub const TAR_GNAME_FIELD_SIZE: usize = 32;
+/// Width of the device fields in a tar header block.
+pub const TAR_DEVICE_FIELD_SIZE: usize = 8;
+/// Width of the prefix field in a tar header block.
+pub const TAR_PREFIX_FIELD_SIZE: usize = 155;
+/// Offset of the first GNU sparse structure in a tar header block.
+pub const TAR_SPARSE_STRUCT_OFFSET: usize = 386;
+/// Count of GNU sparse structures in the base tar header block.
+pub const TAR_SPARSE_STRUCT_COUNT: usize = 4;
+/// Width of one old GNU sparse structure field pair member.
+pub const TAR_SPARSE_FIELD_SIZE: usize = 12;
+/// Offset of the GNU sparse extension flag in a tar header block.
+pub const TAR_SPARSE_EXTENDED_OFFSET: usize = 482;
+/// Offset of the GNU sparse original size in a tar header block.
+pub const TAR_SPARSE_ORIGINAL_SIZE_OFFSET: usize = 483;
+/// Width of the GNU sparse original size field.
+pub const TAR_SPARSE_ORIGINAL_SIZE_FIELD_SIZE: usize = 12;
+/// Count of GNU sparse structures in one extension tar block.
+pub const TAR_SPARSE_EXTENSION_STRUCT_COUNT: usize = 21;
+/// Offset of the extension flag in a GNU sparse extension tar block.
+pub const TAR_SPARSE_EXTENSION_FLAG_OFFSET: usize = 504;
+/// Maximum digits in one PAX record length prefix.
+pub const TAR_PAX_LENGTH_MAX_DIGITS: usize = 20;
+/// Minimum length of one PAX record.
+pub const TAR_PAX_MIN_RECORD_LENGTH: usize = 5;
+/// PAX keyword overriding the sparse member name.
+pub const TAR_PAX_SPARSE_NAME_KEYWORD: &str = "GNU.sparse.name";
+/// PAX keyword declaring the member's real sparse size.
+pub const TAR_PAX_SPARSE_SIZE_KEYWORD: &str = "GNU.sparse.size";
+/// PAX keyword declaring the member's real sparse size, alternate spelling.
+pub const TAR_PAX_SPARSE_REALSIZE_KEYWORD: &str = "GNU.sparse.realsize";
+/// PAX keyword carrying the version 0.1 sparse map.
+pub const TAR_PAX_SPARSE_MAP_KEYWORD: &str = "GNU.sparse.map";
+/// PAX keyword declaring sparse object version 1.0 major number.
+pub const TAR_PAX_SPARSE_MAJOR_KEYWORD: &str = "GNU.sparse.major";
+/// PAX keyword declaring sparse object version 1.0 minor number.
+pub const TAR_PAX_SPARSE_MINOR_KEYWORD: &str = "GNU.sparse.minor";
+/// PAX keyword carrying one version 0.0 sparse segment offset.
+pub const TAR_PAX_SPARSE_OFFSET_KEYWORD: &str = "GNU.sparse.offset";
+/// PAX keyword carrying one version 0.0 sparse segment byte count.
+pub const TAR_PAX_SPARSE_NUMBYTES_KEYWORD: &str = "GNU.sparse.numbytes";
+/// Base-256 tar number marker for positive values.
+pub const TAR_BASE256_POSITIVE_MARKER: u8 = 0x80;
+/// Base-256 tar number marker for negative values.
+pub const TAR_BASE256_NEGATIVE_MARKER: u8 = 0xff;
+/// Error detail of the end-of-file tar header.
+pub const TAR_END_OF_FILE_MESSAGE: &str = "end of file header";
+/// Error detail of an empty tar header read.
+pub const TAR_EMPTY_HEADER_MESSAGE: &str = "empty header";
+/// GNU sparse format 1.0 major version text.
+pub const TAR_SPARSE_VERSION_10_MAJOR: &str = "1";
+/// GNU sparse format 1.0 minor version text.
+pub const TAR_SPARSE_VERSION_10_MINOR: &str = "0";

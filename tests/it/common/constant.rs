@@ -206,3 +206,36 @@ pub const TYPED_MANIFEST_PROJECT: &str = "typed-manifest";
 pub const TEXT_FILE_EXTENSION: &str = ".txt";
 /// File extension of one bundle tar case entry-name file.
 pub const TAR_CASE_NAME_EXTENSION: &str = ".name";
+
+/// Name of the directory holding SSH transport oracle cases.
+pub const SSH_TRANSPORT_CASES_NAME: &str = "ssh_transport_cases";
+/// Name of the SSH transport host document fixture directory.
+pub const SSH_TRANSPORT_HOSTS_NAME: &str = "hosts";
+/// Name of the SSH transport tar case fixture directory.
+pub const SSH_TRANSPORT_TAR_CASES_NAME: &str = "tar_cases";
+/// File extension of one SSH transport tar case fixture.
+pub const SSH_TRANSPORT_TAR_CASE_EXTENSION: &str = ".tar";
+/// File name of the plain remote preamble oracle script.
+pub const SSH_TRANSPORT_PREAMBLE_PLAIN_FILE: &str = "preamble_plain.sh";
+/// File name of the forced-sudo remote preamble oracle script.
+pub const SSH_TRANSPORT_PREAMBLE_SUDO_FILE: &str = "preamble_sudo.sh";
+/// File name of the bundle staging oracle script.
+pub const SSH_TRANSPORT_STAGE_BUNDLE_SCRIPT_FILE: &str = "stage_bundle_script.sh";
+/// File name of the read-current-files oracle script.
+pub const SSH_TRANSPORT_READ_CURRENT_FILES_SCRIPT_FILE: &str = "read_current_files_script.sh";
+/// File name of the read-remote-file oracle script.
+pub const SSH_TRANSPORT_READ_REMOTE_FILE_SCRIPT_FILE: &str = "read_remote_file_script.sh";
+/// File name of the write-remote-file oracle script.
+pub const SSH_TRANSPORT_WRITE_REMOTE_FILE_SCRIPT_FILE: &str = "write_remote_file_script.sh";
+/// File name of the remote files oracle tar archive.
+pub const SSH_TRANSPORT_REMOTE_FILES_TAR_FILE: &str = "remote_files.tar";
+/// Host document name of the deploy-config host fixture.
+pub const HOST_FIXTURE_FILE: &str = "host.json";
+/// Host document name of the ssh-only host fixture.
+pub const HOST_SSH_ONLY_FIXTURE_FILE: &str = "host-ssh-only.json";
+/// Host document name of the host without deploy or ssh config.
+pub const HOST_NO_CONFIG_FIXTURE_FILE: &str = "host-no-config.json";
+/// Host document name of the host with an unknown address key.
+pub const HOST_MISSING_ADDRESS_FIXTURE_FILE: &str = "host-missing-address.json";
+/// Host document name of the host without a deploy user.
+pub const HOST_NO_USER_FIXTURE_FILE: &str = "host-no-user.json";
