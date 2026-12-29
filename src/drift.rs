@@ -19,6 +19,8 @@ pub struct DriftWatch {
     pub etag: Option<String>,
     /// Current graph revision, when the server sent one.
     pub revision: Option<String>,
+    /// Live nodes of the changed graph, when the server sent a body.
+    pub nodes: Vec<GraphNode>,
 }
 
 /// Drift between declared target labels and the live Otti graph labels.
@@ -120,15 +122,19 @@ fn build_graph_url(server_url: &str) -> String {
 /// Parses the graph document body into its node projection.
 fn parse_graph_nodes(url: &str, body: &[u8]) -> Result<Vec<GraphNode>, DriftError> {
     let document = parse_graph_document(url, body)?;
-    Ok(document
-        .nodes
+    Ok(convert_to_graph_nodes(document.nodes))
+}
+
+/// Converts graph document nodes into live graph nodes.
+fn convert_to_graph_nodes(nodes: Vec<GraphNodeDocument>) -> Vec<GraphNode> {
+    nodes
         .into_iter()
         .map(|node| GraphNode {
             public_id: node.public_id,
             kind: node.kind,
             state: node.state,
         })
-        .collect())
+        .collect()
 }
 
 /// Parses one graph document body, naming the url on failure.
@@ -224,12 +230,15 @@ pub fn check_graph_watch(
             changed: false,
             etag: etag.map(str::to_string),
             revision: None,
+            nodes: Vec::new(),
         }),
         keys::HTTP_OK_STATUS => {
             let document = parse_graph_document(&url, &response.body)?;
-            let revision = document.revision;
+            let revision = document.revision.clone();
+            let nodes = convert_to_graph_nodes(document.nodes);
             let current_etag =
                 get_graph_response_header(&response.headers, keys::HTTP_ETAG_HEADER_NAME)
+                    .filter(|value| !value.is_empty())
                     .or_else(|| revision.clone());
             let changed = match etag {
                 Some(watched) => current_etag.as_deref() != Some(watched),
@@ -239,6 +248,7 @@ pub fn check_graph_watch(
                 changed,
                 etag: current_etag,
                 revision,
+                nodes,
             })
         }
         _ => Err(build_graph_status_error(&url, response.status)),

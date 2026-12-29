@@ -389,6 +389,20 @@ fn build_padded_health_request(target_bytes: usize) -> String {
     build_raw_request(&build_health_line(keys::SERVE_HTTP_VERSION), &[pad_line])
 }
 
+/// Waits until the spawned serve listener accepts connections.
+fn wait_for_serve_port(port: u16) {
+    for _attempt in 0..test_keys::SERVE_TEST_CONNECT_ATTEMPTS {
+        match std::net::TcpStream::connect((test_keys::SERVE_TEST_LOOPBACK_HOST, port)) {
+            Ok(_stream) => return,
+            Err(_error) => {}
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_RETRY_DELAY_MILLIS,
+        ));
+    }
+    panic!("serve listener accepts connections on port {}", port);
+}
+
 /// Exchanges one raw request with the server and returns the response text.
 fn exchange(port: u16, request_text: &str) -> String {
     let mut last_error = None;
@@ -491,6 +505,7 @@ fn server_answers_valid_and_rejects_malformed_requests() {
     std::thread::spawn(move || {
         let _ = run_server(state);
     });
+    wait_for_serve_port(port);
 
     let valid_line = build_health_line(keys::SERVE_HTTP_VERSION);
     let valid_text = exchange(port, &build_raw_request(&valid_line, &[]));
@@ -1952,6 +1967,7 @@ fn drift_watch_records_detected_drift_in_the_op_log() {
     std::thread::spawn(move || {
         let _ = run_server(state);
     });
+    wait_for_serve_port(port);
 
     let mut detected = false;
     for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
@@ -1979,5 +1995,32 @@ fn drift_watch_records_detected_drift_in_the_op_log() {
     assert_eq!(
         read_string_array(&record.record.detail, keys::SERVE_ORPHANED_KEY),
         vec![test_keys::SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID.to_string()]
+    );
+}
+
+#[test]
+fn drift_unmatched_public_id_cannot_satisfy_a_declared_label() {
+    let (_directory, mut state) = build_example_state();
+    let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
+    let labels: Vec<String> = targets.iter().map(build_target_label).collect();
+    let document = build_drift_graph_document(vec![build_graph_node_document(
+        labels[0].clone(),
+        keys::GRAPH_NODE_STATE_ALIVE,
+    )]);
+    let (graph_url, _captured) = spawn_graph_server(document);
+    state.arguments.otti_server = Some(graph_url);
+    state.arguments.otti_read_token = test_keys::SERVE_TEST_READ_TOKEN.to_string();
+
+    let response = serve_get_read(&state, keys::SERVE_DRIFT_PATH);
+    assert_eq!(response.status, keys::HTTP_OK_STATUS);
+    let body = read_json(&response);
+    assert_eq!(
+        body.get(keys::SERVE_OTTI_AVAILABLE_KEY),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(read_string_array(&body, keys::SERVE_MISSING_KEY), labels);
+    assert_eq!(
+        read_string_array(&body, keys::SERVE_ORPHANED_KEY),
+        vec![labels[0].clone()]
     );
 }

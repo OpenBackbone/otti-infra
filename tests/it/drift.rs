@@ -193,6 +193,24 @@ fn watch_without_a_watched_etag_reports_change() {
 }
 
 #[test]
+fn watch_empty_etag_header_falls_back_to_the_revision() {
+    let watched = Some(test_keys::DRIFT_TEST_WATCHED_ETAG);
+    let current = Some(test_keys::DRIFT_TEST_CURRENT_ETAG);
+    let body = build_graph_body(test_keys::DRIFT_TEST_CURRENT_ETAG);
+    let (watch, _recorded) = run_watch_status(keys::HTTP_OK_STATUS, body, Some(""), watched);
+    assert_watch(&watch, true, current, current);
+}
+
+#[test]
+fn watch_etag_header_wins_over_the_document_revision() {
+    let watched = Some(test_keys::DRIFT_TEST_WATCHED_ETAG);
+    let current = Some(test_keys::DRIFT_TEST_CURRENT_ETAG);
+    let body = build_graph_body(test_keys::DRIFT_TEST_WATCHED_ETAG);
+    let (watch, _recorded) = run_watch_status(keys::HTTP_OK_STATUS, body, current, watched);
+    assert_watch(&watch, true, current, watched);
+}
+
+#[test]
 fn watch_error_status_fails_naming_the_status() {
     let outcome = common::build_http_response(keys::SERVE_HTTP_INTERNAL_ERROR, Vec::new());
     let (result, _recorded) = run_watch(vec![outcome], Some(test_keys::DRIFT_TEST_WATCHED_ETAG));

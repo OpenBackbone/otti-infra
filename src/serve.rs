@@ -27,7 +27,7 @@ use std::fmt;
 use std::io::{Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Settings of one service process.
@@ -198,17 +198,20 @@ pub fn run_server(state: ServeState) -> Result<(), ServeError> {
             ],
         ))
     })?;
-    start_drift_watch(&state);
+    let watch_stop = Arc::new((Mutex::new(false), Condvar::new()));
+    start_drift_watch(&state, Arc::clone(&watch_stop));
     loop {
         match listener.accept() {
             Ok((stream, _address)) => handle_connection(stream, &state),
             Err(error) => match is_retryable_accept_error(&error) {
                 true => {}
                 false => {
-                    return Err(ServeError::new(build_templated_text(
+                    let failure = ServeError::new(build_templated_text(
                         keys::SERVE_ACCEPT_MESSAGE,
                         &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(&error))],
-                    )));
+                    ));
+                    stop_drift_watch(&watch_stop);
+                    return Err(failure);
                 }
             },
         }
@@ -235,7 +238,7 @@ struct DriftWatchState {
 ///
 /// Poll and append failures never stop the watch: the next sweep
 /// still reports whatever drift remains.
-fn start_drift_watch(state: &ServeState) {
+fn start_drift_watch(state: &ServeState, stop: Arc<(Mutex<bool>, Condvar)>) {
     let server = match &state.arguments.otti_server {
         Some(server)
             if !state.arguments.otti_read_token.is_empty()
@@ -257,13 +260,21 @@ fn start_drift_watch(state: &ServeState) {
         reference: state.arguments.reference.clone(),
         interval_seconds: state.arguments.drift_watch_interval_seconds,
     };
-    std::thread::spawn(move || poll_drift_watch(watch));
+    std::thread::spawn(move || poll_drift_watch(watch, stop));
 }
 
-/// Polls the Otti graph conditionally until the process stops.
-fn poll_drift_watch(watch: DriftWatchState) {
+/// Polls the Otti graph conditionally until the process stops or the
+/// listener loop stops the watch.
+///
+/// The watched revision advances only after a changed response has
+/// been fully processed from its own body, so a failed record append
+/// retries on the next poll instead of losing the revision.
+fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
     let mut etag: Option<String> = None;
     loop {
+        if is_drift_watch_stopped(&stop) {
+            return;
+        }
         match check_graph_watch(
             &UreqHttpRequester,
             &watch.server_url,
@@ -271,38 +282,59 @@ fn poll_drift_watch(watch: DriftWatchState) {
             etag.as_deref(),
         ) {
             Ok(result) => {
-                if let Some(current) = &result.etag {
+                let processed = match result.changed {
+                    true => record_detected_drift(&watch, &result.nodes),
+                    false => true,
+                };
+                if processed && let Some(current) = &result.etag {
                     etag = Some(current.clone());
-                }
-                if result.changed {
-                    record_detected_drift(&watch);
                 }
             }
             Err(_error) => {}
         }
-        std::thread::sleep(Duration::from_secs(watch.interval_seconds));
+        wait_for_drift_watch_interval(&stop, watch.interval_seconds);
     }
 }
 
-/// Fetches the live graph after a revision change and records drift.
-///
-/// An empty report records nothing; a failed append is surfaced on
-/// stderr and the next changed revision retries the detection.
-fn record_detected_drift(watch: &DriftWatchState) {
-    let nodes = match fetch_graph_nodes(&UreqHttpRequester, &watch.server_url, &watch.token) {
-        Ok(nodes) => nodes,
-        Err(_error) => return,
+/// Returns whether the drift watch was asked to stop.
+fn is_drift_watch_stopped(stop: &Arc<(Mutex<bool>, Condvar)>) -> bool {
+    *stop.0.lock().expect("drift watch stop lock")
+}
+
+/// Asks the drift watch thread to stop and wakes its interval wait.
+fn stop_drift_watch(stop: &Arc<(Mutex<bool>, Condvar)>) {
+    *stop.0.lock().expect("drift watch stop lock") = true;
+    stop.1.notify_all();
+}
+
+/// Waits one watch interval, waking early when the watch is stopped.
+fn wait_for_drift_watch_interval(stop: &Arc<(Mutex<bool>, Condvar)>, seconds: u64) {
+    let guard = match stop.0.lock() {
+        Ok(guard) => guard,
+        Err(poison) => poison.into_inner(),
     };
+    let _wait = stop.1.wait_timeout(guard, Duration::from_secs(seconds));
+}
+
+/// Records drift detected in one changed graph response.
+///
+/// Returns whether the response was fully processed: an empty report
+/// records nothing, a failed append is surfaced on stderr and reports
+/// false so the watched revision is not advanced past it.
+fn record_detected_drift(watch: &DriftWatchState, nodes: &[GraphNode]) -> bool {
     let declared: Vec<String> = watch.targets.iter().map(get_target_label).collect();
-    let (alive, stopped) = get_live_label_sets(&nodes, &watch.targets);
-    let report = build_drift_report(&declared, &alive, &stopped);
+    let live = get_live_label_sets(nodes, &watch.targets);
+    let report = build_drift_report_for_targets(&declared, &live);
     match report.missing.is_empty() && report.stopped.is_empty() && report.orphaned.is_empty() {
-        true => {}
+        true => true,
         false => {
             let record = build_drift_op_log_record(&watch.reference, &report);
             match watch.op_log.append(&record) {
-                Ok(_entry) => {}
-                Err(error) => surface_op_log_record_failure(&error),
+                Ok(_entry) => true,
+                Err(error) => {
+                    surface_op_log_record_failure(&error);
+                    false
+                }
             }
         }
     }
@@ -1228,7 +1260,7 @@ fn build_drift_response(state: &ServeState) -> HttpResponse {
         Ok(targets) => {
             let declared: Vec<String> = targets.iter().map(get_target_label).collect();
             let (report, otti_available) = match get_live_label_sets_from_otti(state, &targets) {
-                Some((alive, stopped)) => (build_drift_report(&declared, &alive, &stopped), true),
+                Some(live) => (build_drift_report_for_targets(&declared, &live), true),
                 None => (DriftReport::default(), false),
             };
             let mut body = build_drift_detail(&report);
@@ -1242,20 +1274,43 @@ fn build_drift_response(state: &ServeState) -> HttpResponse {
     }
 }
 
+/// Live labels projected from the Otti graph.
+///
+/// Alive and stopped hold only labels of declared targets a container
+/// node matched exactly; orphaned holds the public ids of unmatched
+/// containers in its own namespace, so a public id spelled like a
+/// declared label can never satisfy that target.
+#[derive(Default)]
+struct LiveLabelSets {
+    /// Declared labels with an alive matched container.
+    alive: BTreeSet<String>,
+    /// Declared labels with a stopped matched container.
+    stopped: BTreeSet<String>,
+    /// Public ids of unmatched alive or stopped containers.
+    orphaned: BTreeSet<String>,
+}
+
+/// Builds one drift report from declared labels and live label sets.
+fn build_drift_report_for_targets(declared: &[String], live: &LiveLabelSets) -> DriftReport {
+    let mut report = build_drift_report(declared, &live.alive, &live.stopped);
+    report.orphaned = live.orphaned.iter().cloned().collect();
+    report
+}
+
 /// Returns the alive and stopped labels of the declared targets, plus
 /// whether the Otti graph could be read at all.
 fn get_live_labels(state: &ServeState, targets: &[Target]) -> (Vec<String>, Vec<String>, bool) {
     match get_live_label_sets_from_otti(state, targets) {
-        Some((alive_set, stopped_set)) => {
+        Some(live) => {
             let declared: Vec<String> = targets.iter().map(get_target_label).collect();
             let alive: Vec<String> = declared
                 .iter()
-                .filter(|label| alive_set.contains(*label))
+                .filter(|label| live.alive.contains(*label))
                 .cloned()
                 .collect();
             let stopped: Vec<String> = declared
                 .iter()
-                .filter(|label| stopped_set.contains(*label) && !alive_set.contains(*label))
+                .filter(|label| live.stopped.contains(*label) && !live.alive.contains(*label))
                 .cloned()
                 .collect();
             (alive, stopped, true)
@@ -1265,10 +1320,7 @@ fn get_live_labels(state: &ServeState, targets: &[Target]) -> (Vec<String>, Vec<
 }
 
 /// Returns the live label sets of the Otti graph, when it can be read.
-fn get_live_label_sets_from_otti(
-    state: &ServeState,
-    targets: &[Target],
-) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
+fn get_live_label_sets_from_otti(state: &ServeState, targets: &[Target]) -> Option<LiveLabelSets> {
     let server = match &state.arguments.otti_server {
         Some(server) if !state.arguments.otti_read_token.is_empty() => server,
         _ => return None,
@@ -1279,43 +1331,58 @@ fn get_live_label_sets_from_otti(
     }
 }
 
-/// Projects live graph nodes onto alive and stopped label sets.
+/// Projects live graph nodes onto live label sets.
 ///
 /// A container node with a `host/project/service` public id accounts
 /// for the declared target on that host with that project name; any
-/// other container node is reported under its own public id, which is
-/// how orphaned live workloads surface.
-fn get_live_label_sets(
-    nodes: &[GraphNode],
-    targets: &[Target],
-) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut alive = BTreeSet::new();
-    let mut stopped = BTreeSet::new();
+/// other alive or stopped container is orphaned under its own public
+/// id, which is how orphaned live workloads surface.
+fn get_live_label_sets(nodes: &[GraphNode], targets: &[Target]) -> LiveLabelSets {
+    let mut live = LiveLabelSets::default();
     for node in nodes {
         if node.kind == keys::GRAPH_NODE_KIND_CONTAINER {
-            let label = get_node_label(node, targets);
-            match node.state.as_str() {
-                keys::GRAPH_NODE_STATE_ALIVE => {
-                    alive.insert(label);
-                }
-                keys::GRAPH_NODE_STATE_STOPPED => {
-                    stopped.insert(label);
-                }
-                _ => {}
+            insert_live_node(&mut live, node, targets);
+        }
+    }
+    live
+}
+
+/// Inserts one container node into the live label sets.
+fn insert_live_node(live: &mut LiveLabelSets, node: &GraphNode, targets: &[Target]) {
+    match get_matched_target_label(node, targets) {
+        Some(label) => match node.state.as_str() {
+            keys::GRAPH_NODE_STATE_ALIVE => {
+                live.alive.insert(label);
+            }
+            keys::GRAPH_NODE_STATE_STOPPED => {
+                live.stopped.insert(label);
+            }
+            _ => {}
+        },
+        None => {
+            if is_live_node_state(&node.state) {
+                live.orphaned.insert(node.public_id.clone());
             }
         }
     }
-    (alive, stopped)
 }
 
-/// Returns the label one live container node accounts for.
-fn get_node_label(node: &GraphNode, targets: &[Target]) -> String {
+/// Returns whether one node state counts as a live workload state.
+fn is_live_node_state(state: &str) -> bool {
+    matches!(
+        state,
+        keys::GRAPH_NODE_STATE_ALIVE | keys::GRAPH_NODE_STATE_STOPPED
+    )
+}
+
+/// Returns the declared label one live container node accounts for.
+fn get_matched_target_label(node: &GraphNode, targets: &[Target]) -> Option<String> {
     for target in targets {
         if node_matches_target(node, target) {
-            return get_target_label(target);
+            return Some(get_target_label(target));
         }
     }
-    node.public_id.clone()
+    None
 }
 
 /// Returns whether one graph node belongs to one declared target.
