@@ -424,6 +424,7 @@ pub const WORKFLOW_TEST_REPOSITORY: &str = "owner/repo";
 pub const WORKFLOW_TEST_INVALID_REPOSITORY: &str = "noslash";
 /// Workflow file name in workflow dispatcher tests.
 pub const WORKFLOW_TEST_WORKFLOW_NAME: &str = "deploy.yml";
+pub const WORKFLOW_TEST_EXCLUDED_PROJECT: &str = "legacy";
 /// Run id existing before a dispatch in workflow dispatcher tests.
 pub const WORKFLOW_TEST_EXISTING_RUN_ID: u64 = 41;
 /// Run id created by a dispatch in workflow dispatcher tests.
@@ -454,3 +455,13 @@ pub const WORKFLOW_TEST_QUOTED_WORKFLOW_NAME: &str = "deploy%20workflow.yml";
 pub const WORKFLOW_TEST_QUOTABLE_REPOSITORY: &str = "own er/repo";
 /// Quoted form of the quotable repository in workflow dispatcher tests.
 pub const WORKFLOW_TEST_QUOTED_REPOSITORY: &str = "own%20er/repo";
+/// Run id returned by the fake apply dispatcher in serve tests.
+pub const SERVE_TEST_APPLY_RUN_ID: &str = "run-42";
+/// Stale plan digest presented by the serve apply conflict test.
+pub const SERVE_TEST_APPLY_STALE_PLAN_ID: &str = "stale-plan";
+/// Dispatch failure text of the failing fake apply dispatcher.
+pub const SERVE_TEST_APPLY_DISPATCH_ERROR: &str = "dispatch boom";
+/// Poll attempts while waiting for a background apply outcome in tests.
+pub const SERVE_TEST_APPLY_WAIT_ATTEMPTS: u32 = 180;
+/// Poll delay while waiting for a background apply outcome in tests.
+pub const SERVE_TEST_APPLY_WAIT_DELAY_MILLIS: u64 = 10;

@@ -1699,7 +1699,7 @@ pub const JSON_SURROGATE_MASK: u32 = 0x3ff;
 /// Range width of one UTF-16 surrogate half.
 pub const JSON_SURROGATE_RANGE: u32 = 0x400;
 /// HTTP status code reporting an Otti change conflict.
-pub const OTTI_CONFLICT_STATUS: u16 = 409;
+pub const HTTP_CONFLICT_STATUS: u16 = 409;
 /// First HTTP status code treated as a request failure.
 pub const HTTP_ERROR_STATUS_MINIMUM: u16 = 400;
 /// Last HTTP status code treated as a request failure.
@@ -2610,3 +2610,114 @@ pub const WORKFLOW_RUN_UNKNOWN_STATUS_MESSAGE: &str =
 pub const COUNT_PLACEHOLDER: &str = "{count}";
 /// Error template when one dispatch created several new runs.
 pub const WORKFLOW_RUN_AMBIGUOUS_MESSAGE: &str = "dispatch of workflow `{workflow}` created {count} new runs at `{path}`; cannot correlate the dispatched run";
+/// HTTP status of a request accepted for asynchronous processing.
+pub const HTTP_ACCEPTED_STATUS: u16 = 202;
+/// HTTP status of a failed upstream call.
+pub const HTTP_BAD_GATEWAY_STATUS: u16 = 502;
+/// HTTP status of a service that is not configured to serve the request.
+pub const HTTP_SERVICE_UNAVAILABLE_STATUS: u16 = 503;
+/// Reason phrase of an accepted response.
+pub const SERVE_REASON_ACCEPTED: &str = "Accepted";
+/// Reason phrase of a conflict response.
+pub const SERVE_REASON_CONFLICT: &str = "Conflict";
+/// Reason phrase of a bad-gateway response.
+pub const SERVE_REASON_BAD_GATEWAY: &str = "Bad Gateway";
+/// Reason phrase of a service-unavailable response.
+pub const SERVE_REASON_SERVICE_UNAVAILABLE: &str = "Service Unavailable";
+/// Path of the plan-bound apply endpoint.
+pub const SERVE_APPLY_PATH: &str = "/apply";
+/// JSON key of the target selection of an apply request.
+pub const SERVE_SELECTION_KEY: &str = "selection";
+/// JSON key of the removal labels of an apply plan.
+pub const SERVE_REMOVALS_KEY: &str = "removals";
+/// JSON key of the workflow run id of an apply response.
+pub const SERVE_RUN_ID_KEY: &str = "run_id";
+/// JSON key of the missing decision of a decision-required response.
+pub const SERVE_DECISION_KEY: &str = "decision";
+/// Error code word of a decision-required response.
+pub const SERVE_DECISION_REQUIRED_CODE: &str = "decision_required";
+/// Op log result word of an accepted apply.
+pub const SERVE_RESULT_ACCEPTED: &str = "accepted";
+/// Op log result word of a dispatched apply.
+pub const SERVE_RESULT_DISPATCHED: &str = "dispatched";
+/// Op log result word of a succeeded apply.
+pub const SERVE_RESULT_SUCCEEDED: &str = "succeeded";
+/// Op log result word of a failed apply.
+pub const SERVE_RESULT_FAILED: &str = "failed";
+/// Error template when an apply request body cannot be parsed.
+pub const SERVE_APPLY_INVALID_BODY_MESSAGE: &str = "invalid apply request body: {detail}";
+/// Error detail when an apply selection has the wrong shape.
+pub const SERVE_APPLY_INVALID_SELECTION_DETAIL: &str =
+    "selection fields must be arrays of strings, booleans or a string";
+/// Error detail when an apply data disposition is not retain or purge.
+pub const SERVE_APPLY_INVALID_DISPOSITION_DETAIL: &str = "data_disposition must be retain or purge";
+/// Error template when a presented plan id does not match the current plan.
+pub const SERVE_APPLY_PLAN_MISMATCH_MESSAGE: &str =
+    "plan_id does not match the current plan: expected `{expected}`, got `{actual}`";
+/// Error message when no workflow dispatcher is configured.
+pub const SERVE_APPLY_DISPATCHER_MISSING_MESSAGE: &str = "workflow dispatcher is not configured";
+/// Error message when no deploy workflow is configured.
+pub const SERVE_APPLY_WORKFLOW_MISSING_MESSAGE: &str = "deploy workflow is not configured";
+/// Default poll interval of background run polling, in seconds.
+pub const SERVE_DEFAULT_POLL_INTERVAL_SECONDS: u64 = 10;
+/// Maximum polls of background run polling before the run is failed.
+pub const SERVE_POLL_MAXIMUM_ATTEMPTS: u64 = 360;
+/// Seconds of one day for timestamp formatting.
+pub const SERVE_TIMESTAMP_SECONDS_PER_DAY: u64 = 86400;
+/// Seconds of one hour for timestamp formatting.
+pub const SERVE_TIMESTAMP_SECONDS_PER_HOUR: u64 = 3600;
+/// Seconds of one minute for timestamp formatting.
+pub const SERVE_TIMESTAMP_SECONDS_PER_MINUTE: u64 = 60;
+/// Days shifted by the civil calendar conversion epoch.
+pub const SERVE_TIMESTAMP_EPOCH_SHIFT_DAYS: u64 = 719468;
+/// Days of one 400-year civil calendar era.
+pub const SERVE_TIMESTAMP_ERA_DAYS: u64 = 146097;
+/// Years of one 400-year civil calendar era.
+pub const SERVE_TIMESTAMP_YEARS_PER_ERA: u64 = 400;
+/// Days of one 100-year civil calendar span within an era.
+pub const SERVE_TIMESTAMP_CENTURY_DAYS: u64 = 36524;
+/// Days of one 4-year civil calendar span within an era.
+pub const SERVE_TIMESTAMP_QUADRENNIUM_DAYS: u64 = 1460;
+/// Days of one civil calendar year for the era year-of-era computation.
+pub const SERVE_TIMESTAMP_YEAR_DAYS: u64 = 365;
+/// Days matched by one 153-day five-month civil calendar block.
+pub const SERVE_TIMESTAMP_MONTH_BLOCK_DAYS: u64 = 153;
+/// Separator of the date and time fields of a timestamp.
+pub const SERVE_TIMESTAMP_DATE_TIME_SEPARATOR: &str = "T";
+/// Separator of the fields of a timestamp date.
+pub const SERVE_TIMESTAMP_DATE_SEPARATOR: &str = "-";
+/// Separator of the fields of a timestamp time.
+pub const SERVE_TIMESTAMP_TIME_SEPARATOR: &str = ":";
+/// Suffix of a UTC timestamp.
+pub const SERVE_TIMESTAMP_UTC_SUFFIX: &str = "Z";
+/// JSON key of the all-workloads flag of an apply selection.
+pub const SERVE_APPLY_ALL_WORKLOADS_KEY: &str = "all_workloads";
+/// JSON key of the excluded projects of an apply selection.
+pub const SERVE_APPLY_EXCLUDE_PROJECTS_KEY: &str = "exclude_projects";
+/// JSON key of the manual-workload flag of an apply selection.
+pub const SERVE_APPLY_INCLUDE_MANUAL_KEY: &str = "include_manual";
+/// Error detail when an apply plan id is not a string.
+pub const SERVE_APPLY_INVALID_PLAN_ID_DETAIL: &str = "plan_id must be a string";
+/// Error detail when an apply request body is not a JSON object.
+pub const SERVE_APPLY_INVALID_BODY_SHAPE_DETAIL: &str = "apply request body must be a JSON object";
+/// HTTP status of a request understood but refusing a missing decision.
+pub const HTTP_UNPROCESSABLE_ENTITY_STATUS: u16 = 422;
+/// Reason phrase of an unprocessable-entity response.
+pub const SERVE_REASON_UNPROCESSABLE_ENTITY: &str = "Unprocessable Entity";
+/// Error when an apply executes while another apply owns the lifecycle.
+pub const SERVE_APPLY_IN_PROGRESS_MESSAGE: &str = "an apply is already in progress";
+/// Message naming a post-dispatch op log append failure.
+pub const SERVE_APPLY_RECORD_FAILED_MESSAGE: &str =
+    "cannot record apply outcome in op log: {error}";
+/// Months in one five-month block of the civil calendar conversion.
+pub const SERVE_TIMESTAMP_MONTH_BLOCK_MONTHS: u64 = 5;
+/// Offset of the month-block step of the civil calendar conversion.
+pub const SERVE_TIMESTAMP_MONTH_BLOCK_OFFSET: u64 = 2;
+/// Years of one leap cycle in the civil calendar conversion.
+pub const SERVE_TIMESTAMP_LEAP_CYCLE_YEARS: u64 = 4;
+/// Years of one century in the civil calendar conversion.
+pub const SERVE_TIMESTAMP_CENTURY_YEARS: u64 = 100;
+/// Months from a March-based month prime past December to January.
+pub const SERVE_TIMESTAMP_MONTH_PRIME_YEAR_END_OFFSET: u64 = 9;
+/// Months from a March-based month prime to its calendar month.
+pub const SERVE_TIMESTAMP_MONTH_PRIME_OFFSET: u64 = 3;

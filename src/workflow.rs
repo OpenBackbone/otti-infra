@@ -312,6 +312,14 @@ impl HttpWorkflowDispatcher {
     }
 }
 
+/// Returns the workflow input spelling of one boolean selection facet.
+fn build_boolean_workflow_input(value: bool) -> &'static str {
+    match value {
+        true => keys::JSON_TRUE_VALUE,
+        false => keys::JSON_FALSE_VALUE,
+    }
+}
+
 /// Builds the JSON body of one workflow dispatch request.
 fn build_dispatch_body(reference: &str, inputs: &WorkflowInputs) -> Vec<u8> {
     let mut dispatch_inputs = Map::new();
@@ -329,13 +337,7 @@ fn build_dispatch_body(reference: &str, inputs: &WorkflowInputs) -> Vec<u8> {
     );
     dispatch_inputs.insert(
         keys::WORKFLOW_INPUT_DRY_RUN_KEY.to_string(),
-        Value::String(
-            match inputs.dry_run {
-                true => keys::JSON_TRUE_VALUE,
-                false => keys::JSON_FALSE_VALUE,
-            }
-            .to_string(),
-        ),
+        Value::String(build_boolean_workflow_input(inputs.dry_run).to_string()),
     );
     match &inputs.data_disposition {
         Some(DataDisposition::Retain) => {
@@ -359,6 +361,22 @@ fn build_dispatch_body(reference: &str, inputs: &WorkflowInputs) -> Vec<u8> {
     dispatch_inputs.insert(
         keys::HOSTS_KEY.to_string(),
         Value::String(inputs.selection.hosts.join(keys::VIA_SEPARATOR)),
+    );
+    dispatch_inputs.insert(
+        keys::SERVE_APPLY_EXCLUDE_PROJECTS_KEY.to_string(),
+        Value::String(inputs.selection.exclude_projects.join(keys::VIA_SEPARATOR)),
+    );
+    dispatch_inputs.insert(
+        keys::SCOPE_FLAG.to_string(),
+        Value::String(inputs.selection.scope.clone().unwrap_or_default()),
+    );
+    dispatch_inputs.insert(
+        keys::SERVE_APPLY_ALL_WORKLOADS_KEY.to_string(),
+        Value::String(build_boolean_workflow_input(inputs.selection.all_workloads).to_string()),
+    );
+    dispatch_inputs.insert(
+        keys::SERVE_APPLY_INCLUDE_MANUAL_KEY.to_string(),
+        Value::String(build_boolean_workflow_input(inputs.selection.include_manual).to_string()),
     );
     dispatch_inputs.insert(
         keys::WORKFLOW_INPUT_INGRESS_KEY.to_string(),

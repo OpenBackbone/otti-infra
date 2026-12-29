@@ -4,17 +4,20 @@ use crate::common;
 use crate::common::constant as test_keys;
 use otti_infra::config::load_config;
 use otti_infra::constant as keys;
+use otti_infra::error::WorkflowError;
 use otti_infra::git_sync::GitSync;
 use otti_infra::op_log::OpLog;
 use otti_infra::otti_client::HttpResponse;
 use otti_infra::serve::{ServeArguments, ServeHttpRequest, ServeState, handle_request, run_server};
 use otti_infra::ssh_transport::SystemProcessRunner;
-use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use otti_infra::teardown::DataDisposition;
+use otti_infra::workflow::{WorkflowDispatcher, WorkflowInputs, WorkflowRun, WorkflowRunStatus};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Builds one serve state over the example config in one directory.
 fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
@@ -32,20 +35,22 @@ fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
             otti_write_token: String::new(),
             workflow: None,
             auto_reconcile: false,
+            poll_interval_seconds: 0,
         },
         config: load_config(config_directory).expect("example config loads"),
-        op_log: OpLog::new(
+        op_log: Arc::new(OpLog::new(
             directory
                 .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME)
                 .join(test_keys::OP_LOG_TEST_LOG_FILENAME),
-        ),
+        )),
         git_sync: GitSync {
             runner: Box::new(SystemProcessRunner),
             repository_directory: directory.to_path_buf(),
             remote_url: String::new(),
         },
         dispatcher: None,
-        applied_labels: BTreeSet::new(),
+        applied_labels: Arc::new(Mutex::new(BTreeSet::new())),
+        apply_in_progress: Arc::new(Mutex::new(false)),
     }
 }
 
@@ -68,6 +73,17 @@ fn build_request_with_query(
     token: Option<&str>,
     query: BTreeMap<String, String>,
 ) -> ServeHttpRequest {
+    build_request_with_query_and_body(method, path, token, query, Vec::new())
+}
+
+/// Builds one request carrying query parameters and a raw body.
+fn build_request_with_query_and_body(
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    query: BTreeMap<String, String>,
+    body: Vec<u8>,
+) -> ServeHttpRequest {
     let mut headers = BTreeMap::new();
     if let Some(token) = token {
         headers.insert(
@@ -80,7 +96,7 @@ fn build_request_with_query(
         path: path.to_string(),
         query,
         headers,
-        body: Vec::new(),
+        body,
     }
 }
 
@@ -694,13 +710,19 @@ fn build_target_label(target: &Value) -> String {
 
 #[test]
 fn status_without_otti_reports_declared_applied_pending_orphaned() {
-    let (_directory, mut state) = build_example_state();
+    let (_directory, state) = build_example_state();
     let declared = read_string_array(&serve_status_body(&state), keys::SERVE_DECLARED_KEY);
     assert!(!declared.is_empty(), "declared targets listed");
     let applied_label = declared[0].clone();
-    state.applied_labels.insert(applied_label.clone());
     state
         .applied_labels
+        .lock()
+        .expect("applied labels lock")
+        .insert(applied_label.clone());
+    state
+        .applied_labels
+        .lock()
+        .expect("applied labels lock")
         .insert(test_keys::SERVE_TEST_ORPHAN_LABEL.to_string());
 
     let body = serve_status_body(&state);
@@ -1045,4 +1067,755 @@ fn diff_with_broken_instance_reports_bad_request() {
         .and_then(Value::as_str)
         .expect("error message present");
     assert!(!message.is_empty(), "render failure reported");
+}
+
+/// Dispatches recorded by one fake apply dispatcher.
+type FakeApplyRecorded = Arc<Mutex<Vec<(String, String, WorkflowInputs)>>>;
+
+/// A workflow dispatcher scripting run statuses without a git host.
+struct FakeApplyDispatcher {
+    /// Dispatches received, as workflow, reference and inputs.
+    recorded: FakeApplyRecorded,
+    /// Run statuses replayed by polling; running when exhausted.
+    statuses: Arc<Mutex<VecDeque<WorkflowRunStatus>>>,
+    /// Dispatch failure text, when the dispatcher always fails.
+    dispatch_error: Option<String>,
+}
+
+impl WorkflowDispatcher for FakeApplyDispatcher {
+    fn dispatch(
+        &self,
+        workflow: &str,
+        reference: &str,
+        inputs: &WorkflowInputs,
+    ) -> Result<WorkflowRun, WorkflowError> {
+        self.recorded.lock().expect("recorded lock").push((
+            workflow.to_string(),
+            reference.to_string(),
+            inputs.clone(),
+        ));
+        match &self.dispatch_error {
+            Some(message) => Err(WorkflowError::new(message.clone())),
+            None => Ok(WorkflowRun {
+                id: test_keys::SERVE_TEST_APPLY_RUN_ID.to_string(),
+            }),
+        }
+    }
+
+    fn get_run_status(&self, _run: &WorkflowRun) -> Result<WorkflowRunStatus, WorkflowError> {
+        Ok(self
+            .statuses
+            .lock()
+            .expect("statuses lock")
+            .pop_front()
+            .unwrap_or(WorkflowRunStatus::Running))
+    }
+}
+
+/// Builds an apply state with a fake dispatcher and a deploy workflow.
+fn build_apply_state(
+    statuses: Vec<WorkflowRunStatus>,
+    dispatch_error: Option<String>,
+) -> (tempfile::TempDir, ServeState, FakeApplyRecorded) {
+    let (directory, mut state) = build_example_state();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let dispatcher: Arc<dyn WorkflowDispatcher + Send + Sync> = Arc::new(FakeApplyDispatcher {
+        recorded: Arc::clone(&recorded),
+        statuses: Arc::new(Mutex::new(VecDeque::from(statuses))),
+        dispatch_error,
+    });
+    state.dispatcher = Some(dispatcher);
+    state.arguments.workflow = Some(test_keys::WORKFLOW_TEST_WORKFLOW_NAME.to_string());
+    (directory, state, recorded)
+}
+
+/// Gate state shared between one gated dispatcher and its test.
+struct GatedApplyGate {
+    /// Whether the poll reached the dispatcher.
+    entered: bool,
+    /// Whether the test released the poll.
+    released: bool,
+}
+
+/// A dispatcher whose poll waits at a gate the test releases.
+struct GatedApplyDispatcher {
+    /// Gate shared with the test.
+    gate: Arc<(Mutex<GatedApplyGate>, Condvar)>,
+    /// Status replayed once the gate is released.
+    status: WorkflowRunStatus,
+}
+
+impl WorkflowDispatcher for GatedApplyDispatcher {
+    fn dispatch(
+        &self,
+        _workflow: &str,
+        _reference: &str,
+        _inputs: &WorkflowInputs,
+    ) -> Result<WorkflowRun, WorkflowError> {
+        Ok(WorkflowRun {
+            id: test_keys::SERVE_TEST_APPLY_RUN_ID.to_string(),
+        })
+    }
+
+    fn get_run_status(&self, _run: &WorkflowRun) -> Result<WorkflowRunStatus, WorkflowError> {
+        let (lock, released_signal) = &*self.gate;
+        let mut gate = lock.lock().expect("gate lock");
+        gate.entered = true;
+        released_signal.notify_all();
+        while !gate.released {
+            gate = released_signal.wait(gate).expect("gate lock");
+        }
+        Ok(self.status)
+    }
+}
+
+/// Builds an apply state whose poll blocks at a releasable gate.
+fn build_gated_apply_state(
+    status: WorkflowRunStatus,
+) -> (
+    tempfile::TempDir,
+    ServeState,
+    Arc<(Mutex<GatedApplyGate>, Condvar)>,
+) {
+    let (directory, mut state) = build_example_state();
+    let gate = Arc::new((
+        Mutex::new(GatedApplyGate {
+            entered: false,
+            released: false,
+        }),
+        Condvar::new(),
+    ));
+    let dispatcher: Arc<dyn WorkflowDispatcher + Send + Sync> = Arc::new(GatedApplyDispatcher {
+        gate: Arc::clone(&gate),
+        status,
+    });
+    state.dispatcher = Some(dispatcher);
+    state.arguments.workflow = Some(test_keys::WORKFLOW_TEST_WORKFLOW_NAME.to_string());
+    (directory, state, gate)
+}
+
+/// Releases one gated poll to its scripted status.
+fn release_gated_apply(gate: &Arc<(Mutex<GatedApplyGate>, Condvar)>) {
+    let (lock, released_signal) = &**gate;
+    let mut state = lock.lock().expect("gate lock");
+    state.released = true;
+    released_signal.notify_all();
+}
+
+/// Waits until the gated poll reached the gate.
+fn wait_for_gated_apply_entered(gate: &Arc<(Mutex<GatedApplyGate>, Condvar)>) {
+    for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
+        if gate.0.lock().expect("gate lock").entered {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
+        ));
+    }
+    panic!("gated poll entered");
+}
+
+/// Waits until no apply execution owns the apply slot.
+fn wait_for_apply_slot_free(state: &ServeState) {
+    for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
+        if !*state.apply_in_progress.lock().expect("apply lock") {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
+        ));
+    }
+    panic!("apply slot freed");
+}
+
+/// Sends one apply POST with a JSON body and returns status and body.
+fn serve_apply(state: &ServeState, body: &Value, token: &str) -> (u16, Value) {
+    let response = handle_request(
+        state,
+        &build_request_with_query_and_body(
+            keys::HTTP_METHOD_POST,
+            keys::SERVE_APPLY_PATH,
+            Some(token),
+            BTreeMap::new(),
+            serde_json::to_vec(body).expect("apply body serializes"),
+        ),
+    );
+    (
+        response.status,
+        serde_json::from_slice(&response.body).expect("apply response parses"),
+    )
+}
+
+/// Previews a plan and returns its digest and target labels.
+fn preview_apply_plan(state: &ServeState, body: &Value) -> (String, Vec<String>) {
+    let (status, response) = serve_apply(state, body, test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_OK_STATUS);
+    let plan_id = response
+        .get(keys::OP_LOG_PLAN_ID_KEY)
+        .and_then(Value::as_str)
+        .expect("preview plan id")
+        .to_string();
+    let targets = read_string_array(&response, keys::TARGETS_KEY);
+    (plan_id, targets)
+}
+
+/// Executes one previewed plan with an optional data disposition.
+fn execute_apply_plan(
+    state: &ServeState,
+    plan_id: &str,
+    disposition: Option<&str>,
+) -> (u16, Value) {
+    let mut body = Map::new();
+    body.insert(
+        keys::OP_LOG_PLAN_ID_KEY.to_string(),
+        Value::String(plan_id.to_string()),
+    );
+    if let Some(disposition) = disposition {
+        body.insert(
+            keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY.to_string(),
+            Value::String(disposition.to_string()),
+        );
+    }
+    serve_apply(
+        state,
+        &Value::Object(body),
+        test_keys::SERVE_TEST_WRITE_TOKEN,
+    )
+}
+
+/// Executes one previewed plan carrying the same selection object.
+fn execute_apply_plan_with_selection(
+    state: &ServeState,
+    plan_id: &str,
+    selection: &Value,
+) -> (u16, Value) {
+    let mut body = Map::new();
+    body.insert(keys::SERVE_SELECTION_KEY.to_string(), selection.clone());
+    body.insert(
+        keys::OP_LOG_PLAN_ID_KEY.to_string(),
+        Value::String(plan_id.to_string()),
+    );
+    serve_apply(
+        state,
+        &Value::Object(body),
+        test_keys::SERVE_TEST_WRITE_TOKEN,
+    )
+}
+
+/// Reads the result words recorded in the state op log, in order.
+fn read_apply_results(state: &ServeState) -> Vec<String> {
+    state
+        .op_log
+        .read_entries()
+        .expect("op log reads")
+        .iter()
+        .map(|entry| entry.record.result.clone())
+        .collect()
+}
+
+/// Polls the op log until the apply outcome is recorded.
+fn wait_for_apply_results(state: &ServeState) -> Vec<String> {
+    for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
+        let results = read_apply_results(state);
+        if let Some(last) = results.last() {
+            match last.as_str() {
+                keys::SERVE_RESULT_SUCCEEDED | keys::SERVE_RESULT_FAILED => {
+                    wait_for_apply_slot_free(state);
+                    return results;
+                }
+                _other => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
+        ));
+    }
+    read_apply_results(state)
+}
+
+/// Reads the applied labels recorded in the state, sorted.
+fn read_applied_labels(state: &ServeState) -> Vec<String> {
+    state
+        .applied_labels
+        .lock()
+        .expect("applied labels lock")
+        .iter()
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn apply_preview_returns_plan_without_dispatching() {
+    let (_directory, state, recorded) = build_apply_state(Vec::new(), None);
+
+    let (status, body) = serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_OK_STATUS);
+    let plan_id = body
+        .get(keys::OP_LOG_PLAN_ID_KEY)
+        .and_then(Value::as_str)
+        .expect("preview plan id");
+    assert_eq!(plan_id.len(), 64);
+    assert!(
+        !read_string_array(&body, keys::TARGETS_KEY).is_empty(),
+        "preview targets listed"
+    );
+    assert!(read_string_array(&body, keys::SERVE_REMOVALS_KEY).is_empty());
+    assert_eq!(
+        body.get(keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY),
+        Some(&Value::Null)
+    );
+    assert_eq!(
+        body.get(keys::OP_LOG_REFERENCE_KEY).and_then(Value::as_str),
+        Some(test_keys::OP_LOG_TEST_REFERENCE)
+    );
+    assert!(recorded.lock().expect("recorded lock").is_empty());
+    assert!(read_apply_results(&state).is_empty());
+}
+
+#[test]
+fn apply_execute_dispatches_and_records_the_outcome() {
+    let (_directory, state, recorded) = build_apply_state(
+        vec![WorkflowRunStatus::Running, WorkflowRunStatus::Succeeded],
+        None,
+    );
+    let selection = json!({
+        keys::SERVE_APPLY_ALL_WORKLOADS_KEY: true,
+        keys::SERVE_APPLY_EXCLUDE_PROJECTS_KEY: [
+            test_keys::WORKFLOW_TEST_EXCLUDED_PROJECT,
+        ],
+        keys::SCOPE_FLAG: keys::SCOPE_WORKLOADS,
+        keys::SERVE_APPLY_INCLUDE_MANUAL_KEY: true,
+    });
+    let (plan_id, targets) =
+        preview_apply_plan(&state, &json!({ keys::SERVE_SELECTION_KEY: selection }));
+
+    let (status, body) = execute_apply_plan_with_selection(&state, &plan_id, &selection);
+    assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
+    assert_eq!(
+        body.get(keys::SERVE_RUN_ID_KEY).and_then(Value::as_str),
+        Some(test_keys::SERVE_TEST_APPLY_RUN_ID)
+    );
+
+    let recorded = recorded.lock().expect("recorded lock");
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].0, test_keys::WORKFLOW_TEST_WORKFLOW_NAME);
+    assert_eq!(recorded[0].1, test_keys::OP_LOG_TEST_REFERENCE);
+    assert_eq!(recorded[0].2.plan_id, plan_id);
+    assert_eq!(
+        recorded[0].2.base_reference,
+        test_keys::OP_LOG_TEST_REFERENCE
+    );
+    assert_eq!(recorded[0].2.actor, keys::OTTI_DEFAULT_ACTOR);
+    assert!(!recorded[0].2.dry_run);
+    assert!(recorded[0].2.selection.all_workloads);
+    assert_eq!(
+        recorded[0].2.selection.exclude_projects,
+        vec![test_keys::WORKFLOW_TEST_EXCLUDED_PROJECT.to_string()]
+    );
+    assert_eq!(
+        recorded[0].2.selection.scope,
+        Some(keys::SCOPE_WORKLOADS.to_string())
+    );
+    assert!(recorded[0].2.selection.include_manual);
+    assert_eq!(recorded[0].2.data_disposition, None);
+    drop(recorded);
+
+    assert_eq!(
+        wait_for_apply_results(&state),
+        vec![
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_SUCCEEDED
+        ]
+    );
+    let mut expected_applied = targets.clone();
+    expected_applied.sort();
+    assert_eq!(read_applied_labels(&state), expected_applied);
+
+    let entries = state.op_log.read_entries().expect("op log reads");
+    for entry in &entries {
+        assert_eq!(entry.record.operation, keys::APPLY_COMMAND);
+        assert_eq!(entry.record.plan_id.as_deref(), Some(plan_id.as_str()));
+        assert_eq!(entry.record.timestamp.len(), 20);
+        assert!(
+            entry
+                .record
+                .timestamp
+                .ends_with(keys::SERVE_TIMESTAMP_UTC_SUFFIX)
+        );
+        assert!(
+            entry
+                .record
+                .timestamp
+                .contains(keys::SERVE_TIMESTAMP_DATE_TIME_SEPARATOR)
+        );
+    }
+}
+
+#[test]
+fn apply_execute_with_a_stale_plan_id_conflicts() {
+    let (_directory, state, recorded) = build_apply_state(Vec::new(), None);
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, body) =
+        execute_apply_plan(&state, test_keys::SERVE_TEST_APPLY_STALE_PLAN_ID, None);
+    assert_eq!(status, keys::HTTP_CONFLICT_STATUS);
+    let error = body
+        .get(keys::ERROR_KEY)
+        .and_then(Value::as_str)
+        .expect("conflict error");
+    assert!(error.contains(&plan_id), "expected plan reported: {error}");
+    assert!(
+        error.contains(test_keys::SERVE_TEST_APPLY_STALE_PLAN_ID),
+        "presented plan reported: {error}"
+    );
+    assert!(recorded.lock().expect("recorded lock").is_empty());
+    assert!(read_apply_results(&state).is_empty());
+}
+
+#[test]
+fn apply_requires_the_write_scope() {
+    let (_directory, state, recorded) = build_apply_state(Vec::new(), None);
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+
+    let (preview_status, preview_body) =
+        serve_apply(&state, &json!({}), test_keys::SERVE_TEST_READ_TOKEN);
+    assert_eq!(preview_status, keys::SERVE_HTTP_UNAUTHORIZED);
+    assert_eq!(
+        preview_body.get(keys::ERROR_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_UNAUTHORIZED_MESSAGE)
+    );
+
+    let mut body = Map::new();
+    body.insert(
+        keys::OP_LOG_PLAN_ID_KEY.to_string(),
+        Value::String(plan_id.clone()),
+    );
+    let (execute_status, _execute_body) = serve_apply(
+        &state,
+        &Value::Object(body),
+        test_keys::SERVE_TEST_READ_TOKEN,
+    );
+    assert_eq!(execute_status, keys::SERVE_HTTP_UNAUTHORIZED);
+    assert!(recorded.lock().expect("recorded lock").is_empty());
+}
+
+#[test]
+fn apply_with_removals_requires_a_data_disposition_decision() {
+    let (_directory, state, recorded) = build_apply_state(vec![WorkflowRunStatus::Succeeded], None);
+    state
+        .applied_labels
+        .lock()
+        .expect("applied labels lock")
+        .insert(test_keys::SERVE_TEST_ORPHAN_LABEL.to_string());
+
+    let (status, body) = serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_UNPROCESSABLE_ENTITY_STATUS);
+    assert_eq!(
+        body.get(keys::ERROR_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_DECISION_REQUIRED_CODE)
+    );
+    assert_eq!(
+        body.get(keys::SERVE_DECISION_KEY).and_then(Value::as_str),
+        Some(keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY)
+    );
+    assert!(
+        read_string_array(&body, keys::SERVE_REMOVALS_KEY)
+            .contains(&test_keys::SERVE_TEST_ORPHAN_LABEL.to_string())
+    );
+
+    let purge_body = json!({
+        keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY: keys::PURGE_VALUE,
+    });
+    let (plan_id, targets) = preview_apply_plan(&state, &purge_body);
+    let (execute_status, _execute_body) =
+        execute_apply_plan(&state, &plan_id, Some(keys::PURGE_VALUE));
+    assert_eq!(execute_status, keys::HTTP_ACCEPTED_STATUS);
+    assert_eq!(
+        wait_for_apply_results(&state),
+        vec![
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_SUCCEEDED
+        ]
+    );
+    let recorded = recorded.lock().expect("recorded lock");
+    assert_eq!(recorded[0].2.data_disposition, Some(DataDisposition::Purge));
+    drop(recorded);
+
+    let mut expected_applied = targets.clone();
+    expected_applied.sort();
+    assert_eq!(read_applied_labels(&state), expected_applied);
+}
+
+#[test]
+fn apply_without_dispatcher_or_workflow_is_unavailable() {
+    let (_directory, mut state, _recorded) = build_apply_state(Vec::new(), None);
+    state.dispatcher = None;
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+    let (status, body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_SERVICE_UNAVAILABLE_STATUS);
+    assert_eq!(
+        body.get(keys::ERROR_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_APPLY_DISPATCHER_MISSING_MESSAGE)
+    );
+
+    let (_directory, mut state, _recorded) = build_apply_state(Vec::new(), None);
+    state.arguments.workflow = None;
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+    let (status, body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_SERVICE_UNAVAILABLE_STATUS);
+    assert_eq!(
+        body.get(keys::ERROR_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_APPLY_WORKFLOW_MISSING_MESSAGE)
+    );
+}
+
+#[test]
+fn apply_dispatch_failure_reports_bad_gateway_and_a_failed_record() {
+    let (_directory, state, _recorded) = build_apply_state(
+        Vec::new(),
+        Some(test_keys::SERVE_TEST_APPLY_DISPATCH_ERROR.to_string()),
+    );
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_BAD_GATEWAY_STATUS);
+    let error = body
+        .get(keys::ERROR_KEY)
+        .and_then(Value::as_str)
+        .expect("dispatch error");
+    assert!(
+        error.contains(test_keys::SERVE_TEST_APPLY_DISPATCH_ERROR),
+        "dispatch failure reported: {error}"
+    );
+    assert_eq!(
+        wait_for_apply_results(&state),
+        vec![keys::SERVE_RESULT_ACCEPTED, keys::SERVE_RESULT_FAILED]
+    );
+    assert!(read_applied_labels(&state).is_empty());
+}
+
+#[test]
+fn apply_poll_exhaustion_records_a_failed_outcome() {
+    let (_directory, state, _recorded) = build_apply_state(Vec::new(), None);
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, _body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
+    assert_eq!(
+        wait_for_apply_results(&state),
+        vec![
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_FAILED
+        ]
+    );
+    assert!(read_applied_labels(&state).is_empty());
+}
+
+#[test]
+fn apply_rejects_malformed_request_bodies() {
+    let (_directory, state, recorded) = build_apply_state(Vec::new(), None);
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (b"not-json".to_vec(), "invalid apply request body"),
+        (
+            serde_json::to_vec(&json!({
+                keys::SERVE_SELECTION_KEY: {
+                    keys::WORKFLOW_INPUT_PROJECTS_KEY: "demo",
+                },
+            }))
+            .expect("case body serializes"),
+            keys::SERVE_APPLY_INVALID_SELECTION_DETAIL,
+        ),
+        (
+            serde_json::to_vec(&json!({
+                keys::SERVE_SELECTION_KEY: {
+                    test_keys::OP_LOG_TEST_UNKNOWN_FIELD: true,
+                },
+            }))
+            .expect("case body serializes"),
+            keys::SERVE_APPLY_INVALID_SELECTION_DETAIL,
+        ),
+        (
+            serde_json::to_vec(&json!({
+                keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY: "shred",
+            }))
+            .expect("case body serializes"),
+            keys::SERVE_APPLY_INVALID_DISPOSITION_DETAIL,
+        ),
+        (
+            serde_json::to_vec(&json!({
+                keys::OP_LOG_PLAN_ID_KEY: 42,
+            }))
+            .expect("case body serializes"),
+            keys::SERVE_APPLY_INVALID_PLAN_ID_DETAIL,
+        ),
+    ];
+    for (body, expected) in cases {
+        let response = handle_request(
+            &state,
+            &build_request_with_query_and_body(
+                keys::HTTP_METHOD_POST,
+                keys::SERVE_APPLY_PATH,
+                Some(test_keys::SERVE_TEST_WRITE_TOKEN),
+                BTreeMap::new(),
+                body,
+            ),
+        );
+        assert_eq!(response.status, keys::HTTP_ERROR_STATUS_MINIMUM);
+        let parsed: Value = serde_json::from_slice(&response.body).expect("error response parses");
+        let error = parsed
+            .get(keys::ERROR_KEY)
+            .and_then(Value::as_str)
+            .expect("error text");
+        assert!(error.contains(expected), "detail reported: {error}");
+    }
+    assert!(recorded.lock().expect("recorded lock").is_empty());
+}
+
+#[test]
+fn apply_subset_selection_never_classifies_declared_targets_as_removals() {
+    let (_directory, state, _recorded) = build_apply_state(Vec::new(), None);
+    let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
+    let workloads: Vec<&Value> = targets
+        .iter()
+        .filter(|target| read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_WORKLOAD)
+        .collect();
+    let ingress_targets: Vec<&Value> = targets
+        .iter()
+        .filter(|target| read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_INGRESS)
+        .collect();
+    assert!(!workloads.is_empty(), "a declared workload exists");
+    assert!(
+        !ingress_targets.is_empty(),
+        "a declared ingress target exists"
+    );
+    let first = workloads[0];
+    {
+        let mut applied = state.applied_labels.lock().expect("applied labels lock");
+        applied.insert(build_target_label(first));
+        applied.insert(build_target_label(ingress_targets[0]));
+    }
+
+    let body = json!({
+        keys::SERVE_SELECTION_KEY: {
+            keys::WORKFLOW_INPUT_PROJECTS_KEY: [read_target_field(first, keys::NAME_KEY)],
+        },
+    });
+    let (status, response) = serve_apply(&state, &body, test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_OK_STATUS);
+    assert!(read_string_array(&response, keys::SERVE_REMOVALS_KEY).is_empty());
+    assert_eq!(
+        read_string_array(&response, keys::TARGETS_KEY),
+        vec![build_target_label(first)]
+    );
+}
+
+#[test]
+fn apply_execution_serializes_overlapping_runs() {
+    let (_directory, state, gate) = build_gated_apply_state(WorkflowRunStatus::Succeeded);
+    let (plan_id, targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, _body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
+    wait_for_gated_apply_entered(&gate);
+
+    let (overlap_status, overlap_body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(overlap_status, keys::HTTP_CONFLICT_STATUS);
+    assert_eq!(
+        overlap_body.get(keys::ERROR_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_APPLY_IN_PROGRESS_MESSAGE)
+    );
+
+    let (preview_status, _preview_body) =
+        serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(preview_status, keys::HTTP_OK_STATUS);
+
+    release_gated_apply(&gate);
+    let results = wait_for_apply_results(&state);
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[2], keys::SERVE_RESULT_SUCCEEDED);
+    let mut expected_applied = targets.clone();
+    expected_applied.sort();
+    assert_eq!(read_applied_labels(&state), expected_applied);
+
+    let (again_status, _again_body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(again_status, keys::HTTP_ACCEPTED_STATUS);
+    assert_eq!(
+        wait_for_apply_results(&state),
+        vec![
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_SUCCEEDED,
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_SUCCEEDED,
+        ]
+    );
+}
+
+#[test]
+fn apply_poll_success_without_a_durable_record_keeps_applied_labels() {
+    let (directory, state, gate) = build_gated_apply_state(WorkflowRunStatus::Succeeded);
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, _body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
+    wait_for_gated_apply_entered(&gate);
+
+    let log_path = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME)
+        .join(test_keys::OP_LOG_TEST_LOG_FILENAME);
+    let mut log_file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log_path)
+        .expect("op log opens");
+    writeln!(log_file, "{}", test_keys::WORKFLOW_TEST_MALFORMED_BODY).expect("corruption writes");
+    drop(log_file);
+
+    release_gated_apply(&gate);
+    wait_for_apply_slot_free(&state);
+    assert!(
+        read_applied_labels(&state).is_empty(),
+        "applied labels require a durable success record"
+    );
+}
+
+#[test]
+fn applied_manual_workload_is_never_a_removal() {
+    let (_directory, state, _recorded) = build_apply_state(Vec::new(), None);
+    let manual_label = format!(
+        "{}:{}",
+        keys::TARGET_KIND_WORKLOAD,
+        test_keys::WORKER_AGENT_PROJECT
+    );
+    state
+        .applied_labels
+        .lock()
+        .expect("applied labels lock")
+        .insert(manual_label.clone());
+
+    let (status, body) = serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(
+        status,
+        keys::HTTP_OK_STATUS,
+        "manual workload spared: {body}"
+    );
+    assert!(read_string_array(&body, keys::SERVE_REMOVALS_KEY).is_empty());
+
+    let selection_body = json!({
+        keys::SERVE_SELECTION_KEY: {
+            keys::WORKFLOW_INPUT_PROJECTS_KEY: [test_keys::WORKER_AGENT_PROJECT],
+            keys::SERVE_APPLY_INCLUDE_MANUAL_KEY: true,
+        },
+    });
+    let (status, body) = serve_apply(&state, &selection_body, test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_OK_STATUS);
+    assert_eq!(
+        read_string_array(&body, keys::TARGETS_KEY),
+        vec![manual_label]
+    );
+    assert!(read_string_array(&body, keys::SERVE_REMOVALS_KEY).is_empty());
 }

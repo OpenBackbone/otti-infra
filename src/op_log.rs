@@ -180,7 +180,7 @@ fn build_path_error(template: &str, path: &Path, error: &std::io::Error) -> OpLo
 }
 
 /// Returns the lowercase hex SHA-256 digest of one byte string.
-fn build_hex_digest(content: &[u8]) -> String {
+pub(crate) fn build_hex_digest(content: &[u8]) -> String {
     let digest = Sha256::digest(content);
     let mut hex = String::with_capacity(digest.len() * 2);
     for byte in digest {
