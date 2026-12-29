@@ -3344,7 +3344,7 @@ pub(crate) fn get_route_project<'a>(route: &'a Value, key: &str) -> Option<&'a s
 }
 
 /// Indexes route documents by their `name`, when they have one.
-fn get_routes_by_name(routes: &[Value]) -> BTreeMap<String, Value> {
+pub(crate) fn get_routes_by_name(routes: &[Value]) -> BTreeMap<String, Value> {
     let mut by_name = BTreeMap::new();
     for route in routes {
         if let Some(name) = route.get(keys::NAME_KEY).and_then(Value::as_str) {

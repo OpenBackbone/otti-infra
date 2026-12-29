@@ -10,7 +10,6 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
 
 /// Rendered artifacts keyed by repository-relative output path.
 pub type RenderedOutputs = BTreeMap<String, String>;
@@ -639,15 +638,12 @@ fn append_native_services(config: &Config, otti: &Value, document: &mut Map<Stri
 
 /// Maps route names to their route documents.
 pub(crate) fn build_route_by_name(config: &Config) -> BTreeMap<String, Value> {
-    let mut route_by_name = BTreeMap::new();
-    if let Some(routes) = &config.routes {
-        for route in crate::config::get_route_documents(routes) {
-            if let Some(name) = get_optional_string_field_value(route, keys::NAME_KEY) {
-                route_by_name.insert(name, route.clone());
-            }
+    match &config.routes {
+        Some(routes) => {
+            crate::config::get_routes_by_name(crate::config::get_route_documents(routes))
         }
+        None => BTreeMap::new(),
     }
-    route_by_name
 }
 
 /// Builds one native-service entry of an agent document.
@@ -2266,15 +2262,12 @@ pub(crate) fn get_role_host_id(config: &Config, role_key: &str) -> String {
     }
 }
 
-/// Fallback empty object returned for a role with no matching host document.
-static EMPTY_HOST: OnceLock<Value> = OnceLock::new();
-
 /// Returns the host document assigned to one instance role.
 pub(crate) fn get_role_host<'a>(config: &'a Config, role_key: &str) -> &'a Value {
     let host_id = get_role_host_id(config, role_key);
     match config.hosts_by_id.get(&host_id) {
         Some(host) => host,
-        None => EMPTY_HOST.get_or_init(|| Value::Object(Map::new())),
+        None => keys::EMPTY_HOST.get_or_init(|| Value::Object(Map::new())),
     }
 }
 

@@ -486,6 +486,8 @@ pub const RESERVED_TRAEFIK_FILE_NAMES: [&str; 2] = ["edge", "dashboard"];
 pub(crate) static SCHEMA_VALIDATORS: OnceLock<
     Mutex<BTreeMap<String, std::sync::Arc<jsonschema::Validator>>>,
 > = OnceLock::new();
+/// Fallback empty object returned for a role with no matching host document.
+pub(crate) static EMPTY_HOST: OnceLock<serde_json::Value> = OnceLock::new();
 /// Cache of the compiled image registry pattern.
 pub(crate) static IMAGE_REGISTRY_CACHE: OnceLock<regex::Regex> = OnceLock::new();
 /// Cache of the compiled image repository component pattern.
@@ -1315,6 +1317,8 @@ pub const TAR_SIZE_OFFSET: usize = TAR_GID_OFFSET + TAR_SHORT_FIELD_SIZE;
 pub const TAR_MTIME_OFFSET: usize = TAR_SIZE_OFFSET + TAR_LONG_FIELD_SIZE;
 /// Offset of the tar checksum field.
 pub const TAR_CHECKSUM_OFFSET: usize = TAR_MTIME_OFFSET + TAR_LONG_FIELD_SIZE;
+/// ASCII space byte substituted for the tar header checksum field during hashing.
+pub const TAR_CHECKSUM_SPACE_BYTE: i128 = b' ' as i128;
 /// Offset of the tar type flag.
 pub const TAR_TYPE_OFFSET: usize = TAR_CHECKSUM_OFFSET + TAR_SHORT_FIELD_SIZE;
 /// Offset of the tar magic field.

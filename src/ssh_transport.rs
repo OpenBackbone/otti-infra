@@ -1935,7 +1935,7 @@ fn tar_checksum(block: &[u8], signed: bool) -> i128 {
     let mut total: i128 = 0;
     for (index, byte) in block.iter().enumerate() {
         let contribution = match (checksum_range.contains(&index), signed) {
-            (true, _) => 32,
+            (true, _) => keys::TAR_CHECKSUM_SPACE_BYTE,
             (false, true) => i128::from(*byte as i8),
             (false, false) => i128::from(*byte),
         };
