@@ -336,7 +336,7 @@ fn dispatch_discovers_a_run_listed_after_a_delay() {
     );
     assert_eq!(
         crate::common::read_recorded_http_requests(&requests).len(),
-        4
+        test_keys::WORKFLOW_TEST_DISCOVERY_REQUEST_COUNT
     );
 }
 

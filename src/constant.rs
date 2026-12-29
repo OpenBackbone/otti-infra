@@ -2271,10 +2271,9 @@ pub const OP_LOG_CONTENT_READ_MESSAGE: &str = "{path}: cannot read content artif
 /// Error template when stored content does not match its address.
 pub const OP_LOG_CONTENT_CONFLICT_MESSAGE: &str =
     "{path}: stored content does not match its content address";
-/// Suffix of temporary files written while repairing a content artifact.
-pub const OP_LOG_CONTENT_TEMP_SUFFIX: &str = ".repair-";
-/// Attempts to create one temporary content artifact before giving up.
-pub const OP_LOG_CONTENT_TEMP_ATTEMPTS: u32 = 100;
+/// Error template when a stored content artifact is not a regular file.
+pub const OP_LOG_CONTENT_NOT_REGULAR_MESSAGE: &str =
+    "{path}: content artifact is not a regular file";
 
 /// Error when the final op log line has no terminating newline.
 pub const OP_LOG_UNTERMINATED_LINE_MESSAGE: &str = "unterminated final line";

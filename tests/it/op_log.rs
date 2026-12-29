@@ -417,23 +417,84 @@ fn concurrent_appends_serialize_into_one_consecutive_chain() {
     log.verify_chain().expect("chain verifies");
 }
 
+/// Creates one symlink content artifact and returns the store and target.
+fn build_symlink_artifact(directory: &std::path::Path) -> (PathBuf, PathBuf) {
+    let store = directory.join(test_keys::OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME);
+    std::fs::create_dir_all(&store).expect("store creates");
+    let target = directory.join(test_keys::OP_LOG_TEST_ELSEWHERE_NAME);
+    let artifact = store.join(test_keys::OP_LOG_TEST_CONTENT_ADDRESS);
+    std::os::unix::fs::symlink(&target, &artifact).expect("symlink creates");
+    (store, target)
+}
+
 #[test]
 fn content_address_refuses_a_dangling_symlink_artifact() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let store = directory
-        .path()
-        .join(test_keys::OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME);
-    std::fs::create_dir_all(&store).expect("store creates");
-    let target = directory.path().join(test_keys::OP_LOG_TEST_ELSEWHERE_NAME);
-    let artifact = store.join(test_keys::OP_LOG_TEST_CONTENT_ADDRESS);
-    std::os::unix::fs::symlink(&target, &artifact).expect("symlink creates");
+    let (store, target) = build_symlink_artifact(directory.path());
 
     let error = build_content_address(&store, test_keys::OP_LOG_TEST_CONTENT)
         .expect_err("dangling artifact refused");
     assert!(
-        error.0.contains("cannot read content artifact"),
-        "read failure reported: {}",
+        error.0.contains("content artifact is not a regular file"),
+        "non-regular artifact reported: {}",
         error.0
     );
     assert!(!target.exists(), "symlink target stays uncreated");
+}
+
+#[test]
+fn content_address_refuses_a_symlink_to_matching_content() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (store, target) = build_symlink_artifact(directory.path());
+    std::fs::write(&target, test_keys::OP_LOG_TEST_CONTENT).expect("target writes");
+
+    let error = build_content_address(&store, test_keys::OP_LOG_TEST_CONTENT)
+        .expect_err("symlink artifact refused");
+    assert!(
+        error.0.contains("content artifact is not a regular file"),
+        "non-regular artifact reported: {}",
+        error.0
+    );
+    assert_eq!(
+        std::fs::read(&target).expect("target reads"),
+        test_keys::OP_LOG_TEST_CONTENT
+    );
+}
+
+#[test]
+fn append_detects_same_length_tamper_with_restored_mtime() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let (log, path, mut lines) = build_two_entry_lines(directory.path());
+    let original_length = std::fs::metadata(&path).expect("metadata reads").len();
+    let original_modified = std::fs::metadata(&path)
+        .expect("metadata reads")
+        .modified()
+        .expect("mtime available");
+    std::thread::sleep(std::time::Duration::from_millis(
+        test_keys::OP_LOG_TEST_CTIME_SETTLE_MILLIS,
+    ));
+    let marker = test_keys::OP_LOG_TEST_TIMESTAMP;
+    let start = find_marker(&lines[0], marker);
+    let replacement = test_keys::OP_LOG_TEST_TAMPERED_TIMESTAMP;
+    lines[0].replace_range(start..start + replacement.len(), replacement);
+    write_log_lines(&path, &lines);
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&path)
+        .expect("log opens");
+    file.set_times(std::fs::FileTimes::new().set_modified(original_modified))
+        .expect("mtime restored");
+    let rewritten = std::fs::metadata(&path).expect("metadata reads");
+    assert_eq!(rewritten.len(), original_length);
+    assert_eq!(
+        rewritten.modified().expect("mtime available"),
+        original_modified
+    );
+
+    let message = assert_append_refused_preserves(&log, &path);
+    assert!(
+        message.contains("hash mismatch"),
+        "tamper refused: {}",
+        message
+    );
 }
