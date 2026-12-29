@@ -756,7 +756,10 @@ fn spawn_graph_server_text(body_text: String) -> (String, Arc<Mutex<String>>) {
             let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
         }
     });
-    (format!("http://{}", address), captured)
+    (
+        format!("{}{}", test_keys::SERVE_TEST_HTTP_URL_PREFIX, address),
+        captured,
+    )
 }
 
 /// Repeating graph server whose thread is joined when it stops.
@@ -772,20 +775,19 @@ struct RepeatingGraphServer {
 impl RepeatingGraphServer {
     /// Returns the base url of the graph server.
     fn get_url(&self) -> String {
-        format!("http://{}", self.address)
+        format!("{}{}", test_keys::SERVE_TEST_HTTP_URL_PREFIX, self.address)
     }
 
-    /// Asks the graph loop to stop, wakes its accept call, and joins its
-    /// thread.
+    /// Asks the graph loop to stop and joins its thread.
     fn stop(mut self) {
         self.shutdown_graph_server();
     }
 
-    /// Signals stop, wakes the blocked accept with one empty connection,
-    /// and joins the graph thread when it is still running.
+    /// Signals stop and joins the graph thread when it is still
+    /// running. The loop polls the flag between accepts, so shutdown
+    /// needs no wakeup connection.
     fn shutdown_graph_server(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
-        let _woken = std::net::TcpStream::connect(self.address);
         if let Some(handle) = self.handle.take() {
             let _joined = handle.join();
         }
@@ -809,21 +811,22 @@ fn spawn_repeating_graph_server(document: Value) -> RepeatingGraphServer {
     let body_text = document.to_string();
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
+    let _nonblocking = listener.set_nonblocking(true);
     let handle = std::thread::spawn(move || {
         loop {
+            match thread_stop.load(Ordering::SeqCst) {
+                true => break,
+                false => {}
+            }
             match listener.accept() {
-                Ok((mut stream, _peer)) => match thread_stop.load(Ordering::SeqCst) {
-                    true => break,
-                    false => {
-                        let _received = read_graph_request_text(&mut stream);
-                        let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
-                    }
-                },
-                Err(_error) => {
-                    if thread_stop.load(Ordering::SeqCst) {
-                        break;
-                    }
+                Ok((mut stream, _peer)) => {
+                    let _blocking = stream.set_nonblocking(false);
+                    let _received = read_graph_request_text(&mut stream);
+                    let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
                 }
+                Err(_error) => std::thread::sleep(std::time::Duration::from_millis(
+                    test_keys::SERVE_TEST_RETRY_DELAY_MILLIS,
+                )),
             }
         }
     });

@@ -235,17 +235,17 @@ impl ServeServer {
         self.address
     }
 
-    /// Asks the listener loop to stop, wakes its accept call, and joins
-    /// its thread, returning the loop outcome.
+    /// Asks the listener loop to stop and joins its thread, returning
+    /// the loop outcome.
     pub fn stop(mut self) -> Result<(), ServeError> {
         self.shutdown_serve_server()
     }
 
-    /// Signals stop, wakes the blocked accept with one empty connection,
-    /// and joins the listener thread when it is still running.
+    /// Signals stop and joins the listener thread when it is still
+    /// running. The loop polls the signal between accepts, so shutdown
+    /// needs no wakeup connection.
     fn shutdown_serve_server(&mut self) -> Result<(), ServeError> {
         request_stop(&self.stop);
-        let _woken = TcpStream::connect(self.address);
         match self.handle.take() {
             Some(handle) => match handle.join() {
                 Ok(result) => result,
@@ -284,26 +284,33 @@ fn build_bind_error(bind_address: &str, error: &std::io::Error) -> ServeError {
 /// Runs the HTTP listener loop over one bound listener until it fails
 /// or the stop signal is raised.
 ///
-/// The stop signal is checked after every accept, so the empty wakeup
-/// connection a stop sends is dropped unanswered instead of handled.
+/// The listener is nonblocking and the stop signal is polled between
+/// accepts, so a stop never depends on a wakeup connection succeeding;
+/// accepted streams are put back in blocking mode for their handler.
 fn run_serve_loop(
     state: ServeState,
     listener: TcpListener,
     stop: Arc<(Mutex<bool>, Condvar)>,
 ) -> Result<(), ServeError> {
+    let _nonblocking = listener.set_nonblocking(true);
     let mut watch_handle = start_drift_watch(&state, Arc::clone(&stop));
     loop {
+        match is_stop_requested(&stop) {
+            true => {
+                finish_drift_watch(&stop, watch_handle.take());
+                return Ok(());
+            }
+            false => {}
+        }
         match listener.accept() {
-            Ok((stream, _address)) => match is_stop_requested(&stop) {
-                true => {
-                    drop(stream);
-                    finish_drift_watch(&stop, watch_handle.take());
-                    return Ok(());
-                }
-                false => handle_connection(stream, &state),
-            },
+            Ok((stream, _address)) => {
+                let _blocking = stream.set_nonblocking(false);
+                handle_connection(stream, &state)
+            }
             Err(error) => match is_retryable_accept_error(&error) {
-                true => {}
+                true => std::thread::sleep(std::time::Duration::from_millis(
+                    keys::SERVE_ACCEPT_POLL_MILLIS,
+                )),
                 false => {
                     let failure = ServeError::new(build_templated_text(
                         keys::SERVE_ACCEPT_MESSAGE,

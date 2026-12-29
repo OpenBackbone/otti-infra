@@ -2397,6 +2397,8 @@ pub const SERVE_ACCEPT_MESSAGE: &str = "cannot accept serve connections: {error}
 pub const SERVE_THREAD_FAILED_MESSAGE: &str = "cannot join serve server thread";
 /// Milliseconds a finished serve connection drains leftover input.
 pub const SERVE_DRAIN_TIMEOUT_MILLIS: u64 = 250;
+/// Milliseconds the serve listener waits between accept polls.
+pub const SERVE_ACCEPT_POLL_MILLIS: u64 = 10;
 
 /// Git `clone` subcommand.
 pub const GIT_CLONE_ARG: &str = "clone";
