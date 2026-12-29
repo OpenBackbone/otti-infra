@@ -189,8 +189,11 @@ fn missing_log_reads_as_empty_and_verifies() {
 #[test]
 fn verify_chain_detects_tampered_record_detail() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let (log, path) =
-        tamper_first_entry_marker(directory.path(), test_keys::OP_LOG_TEST_RESULT, "failed");
+    let (log, path) = tamper_first_entry_marker(
+        directory.path(),
+        test_keys::OP_LOG_TEST_RESULT,
+        test_keys::OP_LOG_TEST_TAMPERED_RESULT,
+    );
     assert_first_entry_hash_mismatch(&log, &path);
 }
 
@@ -379,7 +382,11 @@ fn read_entries_rejects_a_missing_null_plan_id() {
 #[test]
 fn verify_chain_detects_tampered_nested_detail() {
     let directory = tempfile::tempdir().expect("tempdir");
-    let (log, path) = tamper_first_entry_marker(directory.path(), test_keys::DEMO_PROJECT, "evil");
+    let (log, path) = tamper_first_entry_marker(
+        directory.path(),
+        test_keys::DEMO_PROJECT,
+        test_keys::OP_LOG_TEST_TAMPERED_TARGET,
+    );
     assert_first_entry_hash_mismatch(&log, &path);
 }
 
@@ -387,8 +394,8 @@ fn verify_chain_detects_tampered_nested_detail() {
 fn concurrent_appends_serialize_into_one_consecutive_chain() {
     let directory = tempfile::tempdir().expect("tempdir");
     let log = OpLog::new(build_log_path(directory.path()));
-    let thread_count = 4;
-    let appends_per_thread = 2;
+    let thread_count = test_keys::OP_LOG_TEST_THREAD_COUNT;
+    let appends_per_thread = test_keys::OP_LOG_TEST_APPENDS_PER_THREAD;
     std::thread::scope(|scope| {
         for _ in 0..thread_count {
             scope.spawn(|| {
@@ -417,7 +424,7 @@ fn content_address_refuses_a_dangling_symlink_artifact() {
         .path()
         .join(test_keys::OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME);
     std::fs::create_dir_all(&store).expect("store creates");
-    let target = directory.path().join("elsewhere-bytes");
+    let target = directory.path().join(test_keys::OP_LOG_TEST_ELSEWHERE_NAME);
     let artifact = store.join(test_keys::OP_LOG_TEST_CONTENT_ADDRESS);
     std::os::unix::fs::symlink(&target, &artifact).expect("symlink creates");
 

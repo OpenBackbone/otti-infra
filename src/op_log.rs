@@ -56,7 +56,10 @@ pub struct OpLogEntry {
 ///
 /// One service process owns the log: appends are serialized through an
 /// internal lock so concurrent callers cannot both extend the same tail
-/// entry. Cross-process writers are not supported.
+/// entry. Cross-process writers are not supported, and the lock covers
+/// one instance only: construct exactly one `OpLog` per log path and
+/// share that instance (the serve state owns the single instance), never
+/// independent instances for the same path.
 #[derive(Debug)]
 pub struct OpLog {
     /// Path of the JSON-lines log file.
@@ -67,6 +70,9 @@ pub struct OpLog {
 
 impl OpLog {
     /// Opens the log at one path; the file is created on first append.
+    ///
+    /// Construct exactly one instance per path and share it: separate
+    /// instances for one path are not serialized against each other.
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -386,20 +392,8 @@ fn build_invalid_field_error(field: &str) -> OpLogError {
 
 /// Rejects entry fields outside the accepted entry schema.
 fn verify_entry_fields(object: &Map<String, Value>) -> Result<(), OpLogError> {
-    let accepted_fields: [&str; 10] = [
-        keys::OP_LOG_SEQUENCE_KEY,
-        keys::OP_LOG_PREVIOUS_HASH_KEY,
-        keys::OP_LOG_HASH_KEY,
-        keys::OP_LOG_TIMESTAMP_KEY,
-        keys::ACTOR_KEY,
-        keys::OP_LOG_OPERATION_KEY,
-        keys::OP_LOG_PLAN_ID_KEY,
-        keys::OP_LOG_REFERENCE_KEY,
-        keys::OP_LOG_RESULT_KEY,
-        keys::DETAIL_KEY,
-    ];
     for field in object.keys() {
-        match accepted_fields.contains(&field.as_str()) {
+        match keys::OP_LOG_ENTRY_FIELDS.contains(&field.as_str()) {
             true => {}
             false => {
                 return Err(OpLogError::new(build_templated_text(

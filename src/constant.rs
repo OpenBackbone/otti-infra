@@ -2296,3 +2296,17 @@ pub const OP_LOG_CONTENT_CONFLICT_MESSAGE: &str =
 pub const OP_LOG_UNTERMINATED_LINE_MESSAGE: &str = "unterminated final line";
 /// Error template when an op log entry carries an unrecognized field.
 pub const OP_LOG_UNKNOWN_FIELD_MESSAGE: &str = "op log entry field `{field}` is not recognized";
+
+/// Fields every op log entry carries, in stored order.
+pub const OP_LOG_ENTRY_FIELDS: [&str; 10] = [
+    OP_LOG_SEQUENCE_KEY,
+    OP_LOG_PREVIOUS_HASH_KEY,
+    OP_LOG_HASH_KEY,
+    OP_LOG_TIMESTAMP_KEY,
+    ACTOR_KEY,
+    OP_LOG_OPERATION_KEY,
+    OP_LOG_PLAN_ID_KEY,
+    OP_LOG_REFERENCE_KEY,
+    OP_LOG_RESULT_KEY,
+    DETAIL_KEY,
+];

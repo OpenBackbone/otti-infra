@@ -322,3 +322,14 @@ pub const OP_LOG_TEST_ARTIFACTS_DIRECTORY_NAME: &str = "artifacts";
 pub const OP_LOG_TEST_DIGEST_LENGTH: usize = 64;
 /// Field name the strict-schema test adds to an entry.
 pub const OP_LOG_TEST_UNKNOWN_FIELD: &str = "extra";
+
+/// Result text replacing the real one in the tamper test.
+pub const OP_LOG_TEST_TAMPERED_RESULT: &str = "failed";
+/// Target name replacing the real one in the nested-detail tamper test.
+pub const OP_LOG_TEST_TAMPERED_TARGET: &str = "evil";
+/// Threads appending concurrently in the serialization test.
+pub const OP_LOG_TEST_THREAD_COUNT: usize = 4;
+/// Appends each concurrent thread makes in the serialization test.
+pub const OP_LOG_TEST_APPENDS_PER_THREAD: usize = 2;
+/// Symlink target name in the dangling-artifact test.
+pub const OP_LOG_TEST_ELSEWHERE_NAME: &str = "elsewhere-bytes";
