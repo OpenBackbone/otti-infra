@@ -5,12 +5,23 @@
 //! with symlink guards, and retains or purges its data directory only as
 //! the operator's explicit `data_disposition` says.
 
-use crate::apply::{OttiClientFactory, TransportFactory};
+use crate::apply::{
+    ApplyArguments, OttiClientFactory, TransportFactory, append_intent_part,
+    close_change_after_apply, get_git_short_sha, get_or_create_transport, get_sorted_target_names,
+    get_target_label, read_otti_token, report_open_change_after_failure, resolve_actor,
+    resolve_otti_server_url,
+};
 use crate::config::Config;
 use crate::constant as keys;
 use crate::error::ApplyError;
-use crate::ssh_transport::RemoteTransport;
-use crate::topology::Target;
+use crate::otti_client::OttiClient;
+use crate::render_emitters::build_templated_text;
+use crate::ssh_transport::{
+    RemoteTransport, SystemProcessRunner, build_remote_preamble, get_target_directory,
+    quote_shell_value,
+};
+use crate::topology::{Target, TargetSelection, resolve_targets};
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 /// What happens to a torn-down workload's data directory.
@@ -78,8 +89,49 @@ pub fn resolve_teardown_targets(
     config: &Config,
     arguments: &TeardownArguments,
 ) -> Result<Vec<Target>, ApplyError> {
-    let _ = (config, arguments);
-    todo!()
+    let selection = TargetSelection {
+        projects: arguments.projects.clone(),
+        hosts: arguments.hosts.clone(),
+        ingress: None,
+        all_workloads: false,
+        exclude_projects: Vec::new(),
+        scope: None,
+        include_manual: false,
+        changed_files: Vec::new(),
+        repository_root: None,
+    };
+    let targets = resolve_targets(config, &selection).map_err(|error| ApplyError::new(error.0))?;
+    refuse_teardown_targets(&targets)?;
+    Ok(targets)
+}
+
+/// Refuses ingress components and the protected `gitea` workload.
+fn refuse_teardown_targets(targets: &[Target]) -> Result<(), ApplyError> {
+    for target in targets {
+        if target.kind == keys::TARGET_KIND_INGRESS {
+            return Err(ApplyError::new(build_templated_text(
+                keys::TEARDOWN_REFUSE_INGRESS_MESSAGE,
+                &[(keys::NAME_PLACEHOLDER, &target.name)],
+            )));
+        }
+        if target.name == keys::GITEA_PROJECT {
+            return Err(ApplyError::new(build_templated_text(
+                keys::TEARDOWN_REFUSE_PROTECTED_MESSAGE,
+                &[(keys::NAME_PLACEHOLDER, &target.name)],
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Returns the explicit data disposition, refusing to guess one.
+fn get_required_data_disposition(
+    arguments: &TeardownArguments,
+) -> Result<DataDisposition, ApplyError> {
+    match arguments.data_disposition {
+        Some(disposition) => Ok(disposition),
+        None => Err(ApplyError::new(keys::TEARDOWN_DISPOSITION_REQUIRED_MESSAGE)),
+    }
 }
 
 /// Builds the remote script tearing down one target on its host.
@@ -89,8 +141,25 @@ pub fn build_teardown_script(
     target: &Target,
     disposition: &DataDisposition,
 ) -> String {
-    let _ = (transport, remote_dir, target, disposition);
-    todo!()
+    let directory = get_target_directory(remote_dir, target);
+    let data_directory = format!("{}{}", keys::DATA_DIRECTORY_PREFIX, target.name);
+    let preamble = build_remote_preamble(transport.get_force_sudo());
+    let data_removal = match disposition {
+        DataDisposition::Retain => keys::TEARDOWN_DATA_RETAIN_COMMAND,
+        DataDisposition::Purge => keys::TEARDOWN_DATA_PURGE_COMMAND,
+    };
+    build_templated_text(
+        keys::TEARDOWN_SCRIPT_TEMPLATE,
+        &[
+            (keys::PREAMBLE_PLACEHOLDER, preamble.trim_end()),
+            (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
+            (
+                keys::DATA_DIRECTORY_PLACEHOLDER,
+                &quote_shell_value(&data_directory),
+            ),
+            (keys::DATA_REMOVAL_PLACEHOLDER, data_removal),
+        ],
+    )
 }
 
 /// Tears down one target: compose down, then guarded directory removal.
@@ -99,8 +168,23 @@ pub fn teardown_target(
     arguments: &TeardownArguments,
     target: &Target,
 ) -> Result<(), ApplyError> {
-    let _ = (transport, arguments, target);
-    todo!()
+    let disposition = get_required_data_disposition(arguments)?;
+    teardown_target_inner(transport, arguments, target, &disposition).map_err(ApplyError::new)
+}
+
+/// Runs one teardown script, keeping transport failures addressable by label.
+fn teardown_target_inner(
+    transport: &dyn RemoteTransport,
+    arguments: &TeardownArguments,
+    target: &Target,
+    disposition: &DataDisposition,
+) -> Result<(), String> {
+    transport.set_force_sudo(arguments.sudo);
+    let script = build_teardown_script(transport, &arguments.remote_dir, target, disposition);
+    transport
+        .run_script(&script, None, true, &[])
+        .map_err(|error| error.0)?;
+    Ok(())
 }
 
 /// Tears down all targets inside one Otti change.
@@ -111,12 +195,140 @@ pub fn run_teardown(
     transport_factory: &mut TransportFactory<'_>,
     otti_client_factory: Option<&mut OttiClientFactory<'_>>,
 ) -> Result<(), ApplyError> {
-    let _ = (
+    let disposition = get_required_data_disposition(arguments)?;
+    refuse_teardown_targets(targets)?;
+    let apply_arguments = build_apply_arguments(arguments);
+
+    let mut token: Option<String> = None;
+    if !arguments.no_otti {
+        token = Some(match read_otti_token(&apply_arguments)? {
+            Some(token) => token,
+            None => {
+                return Err(ApplyError::new(keys::APPLY_OTTI_TOKEN_REQUIRED_MESSAGE));
+            }
+        });
+    }
+
+    let mut client: Option<OttiClient> = None;
+    let mut change_id: Option<String> = None;
+    if !arguments.no_otti {
+        let server_url = resolve_otti_server_url(&apply_arguments, config)?;
+        let token_text = token.as_deref().expect("token read above");
+        let created_client = match otti_client_factory {
+            Some(factory) => factory(&server_url, token_text),
+            None => OttiClient::new(&server_url, token_text),
+        }
+        .map_err(ApplyError::from)?;
+        let revision = get_git_short_sha(&SystemProcessRunner, &arguments.config);
+        let intent = build_teardown_intent(targets, revision.as_deref());
+        let actor = resolve_actor(&apply_arguments);
+        let touches: Vec<String> = targets
+            .iter()
+            .map(|target| target.host_id.clone())
+            .collect::<BTreeSet<String>>()
+            .into_iter()
+            .collect();
+        change_id = Some(created_client.open_change(&intent, &actor, &touches)?);
+        println!(
+            "{}",
+            build_templated_text(
+                keys::OTTI_OPENED_CHANGE_MESSAGE,
+                &[(
+                    keys::CHANGE_PLACEHOLDER,
+                    change_id.as_deref().unwrap_or_default()
+                )],
+            )
+        );
+        client = Some(created_client);
+    }
+
+    let mut transports: HashMap<String, Box<dyn RemoteTransport>> = HashMap::new();
+    let outcome = teardown_all_targets(
         config,
         targets,
         arguments,
+        &disposition,
         transport_factory,
-        otti_client_factory,
+        &mut transports,
     );
-    todo!()
+    let mut closed = false;
+    let outcome = match outcome {
+        Ok(()) => close_change_after_apply(&client, &change_id, &mut closed),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = outcome {
+        report_open_change_after_failure(&apply_arguments, &client, &change_id, closed);
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Builds the shared apply-shaped arguments carrying token, Otti and ssh flags.
+fn build_apply_arguments(arguments: &TeardownArguments) -> ApplyArguments {
+    ApplyArguments {
+        otti_server: arguments.otti_server.clone(),
+        otti_token_file: arguments.otti_token_file.clone(),
+        otti_actor: arguments.otti_actor.clone(),
+        no_otti: arguments.no_otti,
+        close_on_error: arguments.close_on_error,
+        ssh_key: arguments.ssh_key.clone(),
+        ssh_options: arguments.ssh_options.clone(),
+        sudo: arguments.sudo,
+        ..ApplyArguments::default()
+    }
+}
+
+/// Tears down every target in order, wrapping failures with the target label.
+fn teardown_all_targets(
+    config: &Config,
+    targets: &[Target],
+    arguments: &TeardownArguments,
+    disposition: &DataDisposition,
+    transport_factory: &mut TransportFactory<'_>,
+    transports: &mut HashMap<String, Box<dyn RemoteTransport>>,
+) -> Result<(), ApplyError> {
+    for target in targets {
+        let transport_result =
+            get_or_create_transport(transports, config, transport_factory, &target.host_id);
+        let transport = match transport_result {
+            Ok(transport) => transport,
+            Err(error) => {
+                return Err(ApplyError::new(build_templated_text(
+                    keys::TEARDOWN_FAILED_MESSAGE,
+                    &[
+                        (keys::LABEL_PLACEHOLDER, &get_target_label(target)),
+                        (keys::ERROR_PLACEHOLDER, &error.to_string()),
+                    ],
+                )));
+            }
+        };
+        teardown_target_inner(transport.as_ref(), arguments, target, disposition).map_err(
+            |message| {
+                ApplyError::new(build_templated_text(
+                    keys::TEARDOWN_FAILED_MESSAGE,
+                    &[
+                        (keys::LABEL_PLACEHOLDER, &get_target_label(target)),
+                        (keys::ERROR_PLACEHOLDER, &message),
+                    ],
+                ))
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Builds the Otti change intent of one teardown run.
+fn build_teardown_intent(targets: &[Target], revision: Option<&str>) -> String {
+    let workloads = get_sorted_target_names(targets, keys::TARGET_KIND_WORKLOAD);
+    let mut intent = keys::TEARDOWN_INTENT_PREFIX.to_string();
+    append_intent_part(&mut intent, keys::WORKLOADS_INTENT_PREFIX, &workloads);
+    if let Some(revision_text) = revision
+        && !revision_text.is_empty()
+    {
+        intent.push_str(&build_templated_text(
+            keys::INTENT_REVISION_TEMPLATE,
+            &[(keys::REVISION_PLACEHOLDER, revision_text)],
+        ));
+    }
+    intent
 }

@@ -1,6 +1,5 @@
 //! Integration tests for the Otti HTTP client.
 
-use crate::common::constant as test_keys;
 use otti_infra::otti_client::{
     HttpRequest, HttpRequester, HttpResponse, OttiClient, UreqHttpRequester,
 };
@@ -28,10 +27,7 @@ fn build_client(
 
 /// Builds one success response from a fixture file.
 fn ok_fixture(file_name: &str) -> Result<HttpResponse, String> {
-    crate::common::build_http_response(
-        test_keys::HTTP_SUCCESS_STATUS,
-        crate::common::read_otti_client_case_bytes(file_name),
-    )
+    crate::common::build_http_response(200, crate::common::read_otti_client_case_bytes(file_name))
 }
 
 /// Builds one error response from a fixture file.

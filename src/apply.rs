@@ -281,7 +281,7 @@ pub fn build_change_intent(targets: &[Target], revision: Option<&str>) -> String
 }
 
 /// Returns the sorted names of targets of one kind.
-fn get_sorted_target_names(targets: &[Target], kind: &str) -> Vec<String> {
+pub(crate) fn get_sorted_target_names(targets: &[Target], kind: &str) -> Vec<String> {
     let mut names: Vec<String> = targets
         .iter()
         .filter(|target| target.kind == kind)
@@ -292,7 +292,7 @@ fn get_sorted_target_names(targets: &[Target], kind: &str) -> Vec<String> {
 }
 
 /// Appends one `prefix=name,...` part to a change intent.
-fn append_intent_part(intent: &mut String, prefix: &str, names: &[String]) {
+pub(crate) fn append_intent_part(intent: &mut String, prefix: &str, names: &[String]) {
     if names.is_empty() {
         return;
     }
@@ -327,7 +327,7 @@ pub fn collect_changed_paths(
 }
 
 /// Returns the short human-readable label of one target.
-fn get_target_label(target: &Target) -> String {
+pub(crate) fn get_target_label(target: &Target) -> String {
     build_templated_text(
         keys::TARGET_LABEL_TEMPLATE,
         &[
@@ -1290,7 +1290,7 @@ pub fn diff_target(
 }
 
 /// Returns the cached transport of one host, creating it on first use.
-fn get_or_create_transport<'a>(
+pub(crate) fn get_or_create_transport<'a>(
     cache: &'a mut HashMap<String, Box<dyn RemoteTransport>>,
     config: &Config,
     factory: &mut TransportFactory<'_>,
@@ -1491,7 +1491,7 @@ fn apply_all_bundles(
 }
 
 /// Closes the open change after a successful apply, when one is open.
-fn close_change_after_apply(
+pub(crate) fn close_change_after_apply(
     client: &Option<OttiClient>,
     change_id: &Option<String>,
     closed: &mut bool,
@@ -1511,7 +1511,7 @@ fn close_change_after_apply(
 }
 
 /// Reports an open Otti change left behind by a failed apply.
-fn report_open_change_after_failure(
+pub(crate) fn report_open_change_after_failure(
     arguments: &ApplyArguments,
     client: &Option<OttiClient>,
     change_id: &Option<String>,

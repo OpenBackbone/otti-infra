@@ -2175,3 +2175,41 @@ pub const UNICODE_DECIMAL_DIGIT_ZERO_STARTS: [u32; 68] = [
     0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
     0x1fbf0,
 ];
+
+/// `teardown` command name.
+pub const TEARDOWN_COMMAND: &str = "teardown";
+/// `--data-disposition` flag name.
+pub const DATA_DISPOSITION_FLAG: &str = "data-disposition";
+/// Data disposition retaining the data directory.
+pub const RETAIN_VALUE: &str = "retain";
+/// Data disposition deleting the data directory.
+pub const PURGE_VALUE: &str = "purge";
+/// Accepted `--data-disposition` values.
+pub const DATA_DISPOSITION_VALUES: [&str; 2] = [RETAIN_VALUE, PURGE_VALUE];
+/// Display name of the data disposition argument.
+pub const DISPOSITION_VALUE_NAME: &str = "DISPOSITION";
+/// Change intent prefix of one teardown run.
+pub const TEARDOWN_INTENT_PREFIX: &str = "homelab teardown";
+/// Wrapped error template for one failed teardown target.
+pub const TEARDOWN_FAILED_MESSAGE: &str = "teardown failed for {label}: {error}";
+/// Error when no explicit data disposition was given.
+pub const TEARDOWN_DISPOSITION_REQUIRED_MESSAGE: &str =
+    "data disposition is required: pass --data-disposition retain or purge";
+/// Error when a teardown target is an ingress component.
+pub const TEARDOWN_REFUSE_INGRESS_MESSAGE: &str =
+    "refusing to tear down ingress component `{name}`";
+/// Error when a teardown target is a protected workload.
+pub const TEARDOWN_REFUSE_PROTECTED_MESSAGE: &str =
+    "refusing to tear down protected workload `{name}`";
+/// Placeholder of the data directory in templated scripts.
+pub const DATA_DIRECTORY_PLACEHOLDER: &str = "{data_directory}";
+/// Placeholder of the data removal step in the teardown script.
+pub const DATA_REMOVAL_PLACEHOLDER: &str = "{data_removal}";
+/// Script step deleting the data directory of one torn-down workload.
+pub const TEARDOWN_DATA_PURGE_COMMAND: &str = "$PRIV rm -rf -- \"$data\"";
+/// Script step retaining the data directory of one torn-down workload.
+pub const TEARDOWN_DATA_RETAIN_COMMAND: &str = ": data directory retained";
+/// Remote script tearing down one workload with symlink guards.
+pub const TEARDOWN_SCRIPT_TEMPLATE: &str = "{preamble}\ndir={directory}\ndata={data_directory}\nif $PRIV test -L \"$dir\"; then\n  echo 'refusing symlink bundle directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$data\"; then\n  echo 'refusing symlink data directory' >&2\n  exit 2\nfi\ncompose_file=\nif [ -f \"$dir/compose.yaml\" ]; then\n  compose_file=compose.yaml\nelif [ -f \"$dir/docker-compose.yml\" ]; then\n  compose_file=docker-compose.yml\nfi\nif [ -n \"$compose_file\" ]; then\n  (cd \"$dir\" && $DOCKER compose -f \"$compose_file\" down --remove-orphans)\nfi\n$PRIV rm -rf -- \"$dir\"\n{data_removal}\n";
+/// `down` compose subcommand.
+pub const COMPOSE_DOWN_COMMAND: &str = "down";
