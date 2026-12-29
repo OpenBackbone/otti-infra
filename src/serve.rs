@@ -1645,12 +1645,37 @@ fn get_reason_phrase(status: u16) -> &'static str {
     }
 }
 
+/// Returns the selection covering every workload a removal may spare.
+///
+/// Every non-scaffold configured workload counts, manual ones included:
+/// `all_workloads` expands only pipeline workloads, so the declared
+/// topology alone would classify an applied manual workload (even an
+/// explicitly selected one) as a removal. Only a workload that left
+/// the config entirely can become a removal.
+fn build_removal_declared_selection(config: &Config) -> TargetSelection {
+    TargetSelection {
+        projects: config
+            .workloads
+            .iter()
+            .filter(|(_name, workload)| {
+                workload.get(keys::MODE_KEY).and_then(Value::as_str)
+                    != Some(keys::WORKLOAD_MODE_SCAFFOLD)
+            })
+            .map(|(name, _workload)| name.clone())
+            .collect(),
+        include_manual: true,
+        ingress: Some(keys::INGRESS_GROUP_ALL.to_string()),
+        ..TargetSelection::default()
+    }
+}
+
 /// Builds the plan of one apply request against the applied labels.
 ///
-/// Removed targets become teardown removals: applied labels no declared
-/// target accounts for. The declared set is the full topology, not the
-/// requested selection, so applying a subset never classifies the rest
-/// as removals. The caller decides the removals' explicit data
+/// Removed targets become teardown removals: applied labels no remaining
+/// configured target accounts for. The sparing set is every configured
+/// workload plus the full ingress topology, not the requested
+/// selection, so applying a subset never classifies the rest as
+/// removals. The caller decides the removals' explicit data
 /// disposition before accepting the plan.
 pub fn build_apply_plan(
     config: &Config,
@@ -1660,7 +1685,7 @@ pub fn build_apply_plan(
     data_disposition: Option<DataDisposition>,
 ) -> Result<ApplyPlan, ServeError> {
     let targets = resolve_targets(config, selection).map_err(|error| ServeError(error.0))?;
-    let declared_targets = resolve_targets(config, &build_declared_selection())
+    let declared_targets = resolve_targets(config, &build_removal_declared_selection(config))
         .map_err(|error| ServeError(error.0))?;
     let declared: BTreeSet<String> = declared_targets.iter().map(get_target_label).collect();
     let removals: Vec<String> = applied_labels

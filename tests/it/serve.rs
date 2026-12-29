@@ -1212,6 +1212,7 @@ fn wait_for_gated_apply_entered(gate: &Arc<(Mutex<GatedApplyGate>, Condvar)>) {
             test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
         ));
     }
+    panic!("gated poll entered");
 }
 
 /// Waits until no apply execution owns the apply slot.
@@ -1224,6 +1225,7 @@ fn wait_for_apply_slot_free(state: &ServeState) {
             test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
         ));
     }
+    panic!("apply slot freed");
 }
 
 /// Sends one apply POST with a JSON body and returns status and body.
@@ -1317,7 +1319,10 @@ fn wait_for_apply_results(state: &ServeState) -> Vec<String> {
         let results = read_apply_results(state);
         if let Some(last) = results.last() {
             match last.as_str() {
-                keys::SERVE_RESULT_SUCCEEDED | keys::SERVE_RESULT_FAILED => return results,
+                keys::SERVE_RESULT_SUCCEEDED | keys::SERVE_RESULT_FAILED => {
+                    wait_for_apply_slot_free(state);
+                    return results;
+                }
                 _other => {}
             }
         }
@@ -1776,4 +1781,41 @@ fn apply_poll_success_without_a_durable_record_keeps_applied_labels() {
         read_applied_labels(&state).is_empty(),
         "applied labels require a durable success record"
     );
+}
+
+#[test]
+fn applied_manual_workload_is_never_a_removal() {
+    let (_directory, state, _recorded) = build_apply_state(Vec::new(), None);
+    let manual_label = format!(
+        "{}:{}",
+        keys::TARGET_KIND_WORKLOAD,
+        test_keys::WORKER_AGENT_PROJECT
+    );
+    state
+        .applied_labels
+        .lock()
+        .expect("applied labels lock")
+        .insert(manual_label.clone());
+
+    let (status, body) = serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(
+        status,
+        keys::HTTP_OK_STATUS,
+        "manual workload spared: {body}"
+    );
+    assert!(read_string_array(&body, keys::SERVE_REMOVALS_KEY).is_empty());
+
+    let selection_body = json!({
+        keys::SERVE_SELECTION_KEY: {
+            keys::WORKFLOW_INPUT_PROJECTS_KEY: [test_keys::WORKER_AGENT_PROJECT],
+            keys::SERVE_APPLY_INCLUDE_MANUAL_KEY: true,
+        },
+    });
+    let (status, body) = serve_apply(&state, &selection_body, test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_OK_STATUS);
+    assert_eq!(
+        read_string_array(&body, keys::TARGETS_KEY),
+        vec![manual_label]
+    );
+    assert!(read_string_array(&body, keys::SERVE_REMOVALS_KEY).is_empty());
 }
