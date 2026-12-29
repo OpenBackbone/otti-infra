@@ -295,12 +295,9 @@ fn run_serve_loop(
     let _nonblocking = listener.set_nonblocking(true);
     let mut watch_handle = start_drift_watch(&state, Arc::clone(&stop));
     loop {
-        match is_stop_requested(&stop) {
-            true => {
-                finish_drift_watch(&stop, watch_handle.take());
-                return Ok(());
-            }
-            false => {}
+        if is_stop_requested(&stop) {
+            finish_drift_watch(&stop, watch_handle.take());
+            return Ok(());
         }
         match listener.accept() {
             Ok((stream, _address)) => {

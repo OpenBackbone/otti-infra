@@ -814,9 +814,8 @@ fn spawn_repeating_graph_server(document: Value) -> RepeatingGraphServer {
     let _nonblocking = listener.set_nonblocking(true);
     let handle = std::thread::spawn(move || {
         loop {
-            match thread_stop.load(Ordering::SeqCst) {
-                true => break,
-                false => {}
+            if thread_stop.load(Ordering::SeqCst) {
+                break;
             }
             match listener.accept() {
                 Ok((mut stream, _peer)) => {
