@@ -277,3 +277,9 @@ pub const SCRIPTED_OTTI_TOKEN: &str = "secret-token";
 pub const SCRIPTED_OTTI_SERVER_URL: &str = "http://otti.example:9000";
 /// Fixture directory of the teardown script stub programs.
 pub const TEARDOWN_STUBS_NAME: &str = "teardown_stubs";
+/// Stub program names installed into the fake bin directory.
+pub const TEARDOWN_STUB_NAMES: [&str; 3] = ["id", "sudo", "docker"];
+/// Stub program name the teardown script invokes for privilege escalation.
+pub const TEARDOWN_SUDO_STUB_NAME: &str = "sudo";
+/// Failing sudo stub fixture name for inspection-failure regression tests.
+pub const TEARDOWN_FAILING_SUDO_STUB_NAME: &str = "sudo-failing";

@@ -27,12 +27,11 @@ fi
 bundle_exists=
 if $PRIV test -e "$dir"; then
   bundle_exists=1
+elif $PRIV test ! -e "$dir"; then
+  bundle_exists=
 else
-  inspect_status=$?
-  if [ "$inspect_status" -ne 1 ]; then
-    echo 'cannot inspect bundle directory' >&2
-    exit 2
-  fi
+  echo 'cannot inspect bundle directory' >&2
+  exit 2
 fi
 if [ -n "$bundle_exists" ]; then
   compose_file=

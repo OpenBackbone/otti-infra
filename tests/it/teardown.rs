@@ -358,20 +358,27 @@ fn leaves_otti_change_open_after_teardown_failure_without_close_on_error() {
 }
 
 /// Copies one stub program fixture into the bin directory, executable.
-fn copy_stub_program(bin: &std::path::Path, name: &str) {
-    let source = test_keys::fixture_directory(test_keys::TEARDOWN_STUBS_NAME).join(name);
-    let target = bin.join(name);
+fn copy_stub_program(bin: &std::path::Path, source_name: &str, target_name: &str) {
+    let source = test_keys::fixture_directory(test_keys::TEARDOWN_STUBS_NAME).join(source_name);
+    let target = bin.join(target_name);
     std::fs::copy(&source, &target).expect("stub copies");
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755))
-        .expect("stub executable");
+    std::fs::set_permissions(
+        &target,
+        std::fs::Permissions::from_mode(otti_infra::constant::BUNDLE_EXECUTABLE_MODE),
+    )
+    .expect("stub executable");
 }
 
-/// Builds the stub bin directory (id, sudo, docker) for script execution.
-fn build_stub_bin(directory: &std::path::Path) -> std::path::PathBuf {
+/// Builds the stub bin directory for script execution, with one sudo stub.
+fn build_stub_bin(directory: &std::path::Path, sudo_source: &str) -> std::path::PathBuf {
     let bin = directory.join("fake-bin");
     std::fs::create_dir_all(&bin).expect("stub bin creates");
-    for name in ["id", "sudo", "docker"] {
-        copy_stub_program(&bin, name);
+    for name in test_keys::TEARDOWN_STUB_NAMES {
+        let source_name = match name == test_keys::TEARDOWN_SUDO_STUB_NAME {
+            true => sudo_source,
+            false => name,
+        };
+        copy_stub_program(&bin, source_name, name);
     }
     bin
 }
@@ -380,12 +387,14 @@ fn build_stub_bin(directory: &std::path::Path) -> std::path::PathBuf {
 ///
 /// Both roots are fixture directories under one tempdir, so retain and purge
 /// execution only ever touches disposable files.
+/// Executes one teardown script with one chosen sudo stub fixture.
 fn run_teardown_script(
     directory: &std::path::Path,
     remote_root: &std::path::Path,
     data_root: &std::path::Path,
     disposition: &DataDisposition,
     docker_exit: &str,
+    sudo_source: &str,
 ) -> (bool, String, String, String) {
     let transport = FakeTransport::new(None);
     let target = build_fabricated_target(
@@ -401,7 +410,7 @@ fn run_teardown_script(
     );
     let script_path = directory.join("teardown.sh");
     std::fs::write(&script_path, &script).expect("script writes");
-    let bin = build_stub_bin(directory);
+    let bin = build_stub_bin(directory, sudo_source);
     let log_path = directory.join("docker.log");
     let parent_path = std::env::var("PATH").unwrap_or_default();
     let output = std::process::Command::new("/bin/sh")
@@ -433,6 +442,7 @@ fn run_retain_teardown_script(
         data_root,
         &DataDisposition::Retain,
         docker_exit,
+        test_keys::TEARDOWN_SUDO_STUB_NAME,
     )
 }
 
@@ -568,6 +578,33 @@ fn script_fails_closed_without_compose_file() {
     assert!(bundle.exists(), "bundle survives discovery failure");
 }
 
+/// Fails closed when privilege inspection itself fails, without deleting.
+#[test]
+fn script_fails_closed_when_inspection_fails() {
+    let fixture = build_behavior_fixture();
+    let (success, _stdout, stderr, docker_log) = run_teardown_script(
+        fixture.directory.path(),
+        &fixture.remote_root,
+        &fixture.data_root,
+        &DataDisposition::Retain,
+        "0",
+        test_keys::TEARDOWN_FAILING_SUDO_STUB_NAME,
+    );
+    assert!(!success);
+    assert!(
+        stderr.contains("cannot inspect bundle directory"),
+        "{stderr}"
+    );
+    assert!(
+        fixture.bundle.exists(),
+        "bundle survives inspection failure"
+    );
+    assert!(
+        !docker_log.split('\n').any(|line| line == "down"),
+        "compose never ran: {docker_log}"
+    );
+}
+
 /// Removes the bundle once and stays successful on a repeated teardown.
 #[test]
 fn script_teardown_is_idempotent() {
@@ -598,6 +635,7 @@ fn script_retain_preserves_and_purge_removes_data() {
         &data_root,
         &DataDisposition::Purge,
         "0",
+        test_keys::TEARDOWN_SUDO_STUB_NAME,
     );
     assert!(purged, "purge teardown succeeds: {stderr}");
     assert!(!data_directory.exists(), "fixture data purged");
