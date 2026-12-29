@@ -199,7 +199,7 @@ pub fn run_server(state: ServeState) -> Result<(), ServeError> {
         ))
     })?;
     let watch_stop = Arc::new((Mutex::new(false), Condvar::new()));
-    start_drift_watch(&state, Arc::clone(&watch_stop));
+    let watch_handle = start_drift_watch(&state, Arc::clone(&watch_stop));
     loop {
         match listener.accept() {
             Ok((stream, _address)) => handle_connection(stream, &state),
@@ -211,6 +211,9 @@ pub fn run_server(state: ServeState) -> Result<(), ServeError> {
                         &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(&error))],
                     ));
                     stop_drift_watch(&watch_stop);
+                    if let Some(handle) = watch_handle {
+                        let _joined = handle.join();
+                    }
                     return Err(failure);
                 }
             },
@@ -238,7 +241,10 @@ struct DriftWatchState {
 ///
 /// Poll and append failures never stop the watch: the next sweep
 /// still reports whatever drift remains.
-fn start_drift_watch(state: &ServeState, stop: Arc<(Mutex<bool>, Condvar)>) {
+fn start_drift_watch(
+    state: &ServeState,
+    stop: Arc<(Mutex<bool>, Condvar)>,
+) -> Option<std::thread::JoinHandle<()>> {
     let server = match &state.arguments.otti_server {
         Some(server)
             if !state.arguments.otti_read_token.is_empty()
@@ -246,11 +252,11 @@ fn start_drift_watch(state: &ServeState, stop: Arc<(Mutex<bool>, Condvar)>) {
         {
             server.clone()
         }
-        _ => return,
+        _ => return None,
     };
     let targets = match resolve_targets(&state.config, &build_declared_selection()) {
         Ok(targets) => targets,
-        Err(_error) => return,
+        Err(_error) => return None,
     };
     let watch = DriftWatchState {
         op_log: Arc::clone(&state.op_log),
@@ -260,7 +266,7 @@ fn start_drift_watch(state: &ServeState, stop: Arc<(Mutex<bool>, Condvar)>) {
         reference: state.arguments.reference.clone(),
         interval_seconds: state.arguments.drift_watch_interval_seconds,
     };
-    std::thread::spawn(move || poll_drift_watch(watch, stop));
+    Some(std::thread::spawn(move || poll_drift_watch(watch, stop)))
 }
 
 /// Polls the Otti graph conditionally until the process stops or the
@@ -282,6 +288,9 @@ fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
             etag.as_deref(),
         ) {
             Ok(result) => {
+                if is_drift_watch_stopped(&stop) {
+                    return;
+                }
                 let processed = match result.changed {
                     true => record_detected_drift(&watch, &result.nodes),
                     false => true,
@@ -308,12 +317,18 @@ fn stop_drift_watch(stop: &Arc<(Mutex<bool>, Condvar)>) {
 }
 
 /// Waits one watch interval, waking early when the watch is stopped.
+///
+/// The predicate is rechecked inside the wait, so a stop signalled
+/// while a graph request was in flight (before this wait began) is
+/// not lost.
 fn wait_for_drift_watch_interval(stop: &Arc<(Mutex<bool>, Condvar)>, seconds: u64) {
     let guard = match stop.0.lock() {
         Ok(guard) => guard,
         Err(poison) => poison.into_inner(),
     };
-    let _wait = stop.1.wait_timeout(guard, Duration::from_secs(seconds));
+    let _wait = stop
+        .1
+        .wait_timeout_while(guard, Duration::from_secs(seconds), |stopped| !*stopped);
 }
 
 /// Records drift detected in one changed graph response.
