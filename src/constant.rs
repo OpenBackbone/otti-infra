@@ -494,6 +494,16 @@ pub(crate) static IMAGE_REPOSITORY_COMPONENT_CACHE: OnceLock<regex::Regex> = Onc
 pub(crate) static IMAGE_TAG_CACHE: OnceLock<regex::Regex> = OnceLock::new();
 /// Cache of the compiled image digest pattern.
 pub(crate) static IMAGE_DIGEST_CACHE: OnceLock<regex::Regex> = OnceLock::new();
+/// Cache of the compiled project name pattern.
+pub(crate) static PROJECT_NAME_CACHE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(PROJECT_NAME_PATTERN).expect("project pattern compiles")
+    });
+/// Cache of the compiled hostname label pattern.
+pub(crate) static HOSTNAME_LABEL_CACHE: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| {
+        regex::Regex::new(HOSTNAME_LABEL_PATTERN).expect("hostname pattern compiles")
+    });
 /// Label for a workload's `build_on` host in error messages.
 pub const BUILD_ON_HOST_LABEL: &str = "build_on host";
 /// The `image` document key.
@@ -510,10 +520,6 @@ pub const RENDER_COMMAND: &str = "render";
 pub const OUT_FLAG: &str = "out";
 /// Line ending every rendered artifact uses.
 pub const LINE_ENDING: &str = "\n";
-/// Text encoding every rendered artifact is written in.
-pub const UTF8_ENCODING: &str = "utf-8";
-/// Indent of rendered JSON documents.
-pub const JSON_INDENT: usize = 2;
 /// Separator joining `via` chain labels in one string.
 pub const COMMA_SEPARATOR: &str = ", ";
 /// Separator joining TSV fields.
@@ -593,8 +599,6 @@ pub const OUTPUT_TRAEFIK_ROUTE_PREFIX: &str = "ingress/traefik/";
 pub const OUTPUT_COMPOSE_OVERRIDE_PREFIX: &str = "ingress/compose/";
 /// Output prefix of the per-workload rendered files.
 pub const OUTPUT_WORKLOAD_PREFIX: &str = "workloads/";
-/// Output prefix of the per-agent rendered files.
-pub const OUTPUT_AGENT_PREFIX: &str = "agents/";
 /// File name of one workload's rendered env file.
 pub const OUTPUT_WORKLOAD_ENV_FILENAME: &str = ".env";
 /// File name of one workload's rendered Compose override.
@@ -1455,8 +1459,6 @@ pub const TAR_BAD_CHECKSUM_MESSAGE: &str = "bad checksum";
 pub const TAR_TRUNCATED_HEADER_MESSAGE: &str = "truncated header";
 /// Error detail of truncated tar member data.
 pub const TAR_TRUNCATED_DATA_MESSAGE: &str = "unexpected end of data";
-/// Error detail of a malformed PAX extended header record.
-pub const TAR_INVALID_PAX_RECORD_MESSAGE: &str = "invalid PAX record";
 /// Replacement for a single quote inside a shlex-quoted value.
 pub const SHELL_QUOTE_ESCAPE: &str = "'\"'\"'";
 /// Shell-quoted form of the empty string.
@@ -1542,22 +1544,10 @@ pub const TAR_TYPE_DIRECTORY: u8 = b'5';
 pub const TAR_GNU_TYPE_FLAGS: &[u8] = b"LKS";
 /// Tar type flags CPython tarfile treats as supported entry kinds.
 pub const TAR_SUPPORTED_TYPE_FLAGS: &[u8] = b"0\x001256734LKS";
-/// Offset of the link name field in a tar header block.
-pub const TAR_LINKNAME_OFFSET: usize = 157;
-/// Offset of the user name field in a tar header block.
-pub const TAR_UNAME_OFFSET: usize = 265;
-/// Offset of the group name field in a tar header block.
-pub const TAR_GNAME_OFFSET: usize = 297;
 /// Offset of the major device field in a tar header block.
 pub const TAR_DEVMAJOR_OFFSET: usize = 329;
 /// Offset of the minor device field in a tar header block.
 pub const TAR_DEVMINOR_OFFSET: usize = 337;
-/// Width of the link name field in a tar header block.
-pub const TAR_LINKNAME_FIELD_SIZE: usize = 100;
-/// Width of the user name field in a tar header block.
-pub const TAR_UNAME_FIELD_SIZE: usize = 32;
-/// Width of the group name field in a tar header block.
-pub const TAR_GNAME_FIELD_SIZE: usize = 32;
 /// Width of the device fields in a tar header block.
 pub const TAR_DEVICE_FIELD_SIZE: usize = 8;
 /// Width of the prefix field in a tar header block.
@@ -1755,12 +1745,6 @@ pub const UTF8_INVALID_START_BYTE_REASON: &str = "invalid start byte";
 pub const UTF8_INVALID_CONTINUATION_BYTE_REASON: &str = "invalid continuation byte";
 /// Reason of a truncated utf-8 sequence at the end of the data.
 pub const UTF8_UNEXPECTED_END_REASON: &str = "unexpected end of data";
-/// Lead bytes of two-byte utf-8 sequences.
-pub const UTF8_TWO_BYTE_LEAD_RANGE: std::ops::RangeInclusive<u8> = 0xC2..=0xDF;
-/// Lead bytes of three-byte utf-8 sequences.
-pub const UTF8_THREE_BYTE_LEAD_RANGE: std::ops::RangeInclusive<u8> = 0xE0..=0xEF;
-/// Lead bytes of four-byte utf-8 sequences.
-pub const UTF8_FOUR_BYTE_LEAD_RANGE: std::ops::RangeInclusive<u8> = 0xF0..=0xF4;
 /// Continuation bytes of utf-8 sequences.
 pub const UTF8_CONTINUATION_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0xBF;
 /// Second bytes allowed after a 0xE0 lead byte.
@@ -1926,8 +1910,6 @@ pub const AUTHELIA_OWNER: &str = "65532:65532";
 pub const AUTHELIA_CHANGED_MARKER: &str = "authelia-config: changed";
 /// Marker printed when the Authelia configuration is unchanged.
 pub const AUTHELIA_UNCHANGED_MARKER: &str = "authelia-config: unchanged";
-/// Bare changed line also accepted from the Authelia render script.
-pub const AUTHELIA_CHANGED_LINE: &str = "changed";
 /// Caddy live configuration directory on hosts.
 pub const CADDY_ETC_DIRECTORY: &str = "/data/caddy/etc";
 /// Lock file serializing Caddyfile installs on hosts.
@@ -2211,8 +2193,6 @@ pub const TEARDOWN_DATA_PURGE_COMMAND: &str = "$PRIV rm -rf -- \"$data\"";
 pub const TEARDOWN_DATA_RETAIN_COMMAND: &str = ": data directory retained";
 /// Remote script tearing down one workload with symlink guards.
 pub const TEARDOWN_SCRIPT_TEMPLATE: &str = include_str!("templates/teardown_script.sh");
-/// `down` compose subcommand.
-pub const COMPOSE_DOWN_COMMAND: &str = "down";
 
 /// Placeholder of the remote bundle root in templated scripts.
 pub const REMOTE_ROOT_PLACEHOLDER: &str = "{remote_root}";
@@ -2412,20 +2392,10 @@ pub const GIT_ADD_ARG: &str = "add";
 pub const GIT_REMOVE_ARG: &str = "remove";
 /// Git `prune` subcommand (also the worktree prune subcommand).
 pub const GIT_PRUNE_ARG: &str = "prune";
-/// Git `init` subcommand.
-pub const GIT_INIT_ARG: &str = "init";
-/// Git `commit` subcommand.
-pub const GIT_COMMIT_ARG: &str = "commit";
-/// Git `-m` message flag.
-pub const GIT_MESSAGE_ARG: &str = "-m";
-/// Git `-c` configuration flag.
-pub const GIT_CONFIG_FLAG: &str = "-c";
 /// Git `-C` directory flag.
 pub const GIT_CWD_ARG: &str = "-C";
 /// Git `--force` flag.
 pub const GIT_FORCE_FLAG: &str = "--force";
-/// Git `--all` flag.
-pub const GIT_ALL_FLAG: &str = "--all";
 /// Git `--prune` flag.
 pub const GIT_PRUNE_FLAG: &str = "--prune";
 /// Git `--verify` flag.
@@ -2438,10 +2408,6 @@ pub const GIT_COMMIT_SUFFIX: &str = "^{commit}";
 pub const GIT_DEFAULT_REMOTE: &str = "origin";
 /// Marker entry of a git repository directory.
 pub const GIT_REPOSITORY_MARKER: &str = ".git";
-/// Git user name configuration key.
-pub const GIT_USER_NAME_KEY: &str = "user.name";
-/// Git user email configuration key.
-pub const GIT_USER_EMAIL_KEY: &str = "user.email";
 /// Seconds a git clone may take in the service.
 pub const GIT_CLONE_TIMEOUT_SECONDS: u64 = 300;
 /// Seconds a git fetch or checkout may take in the service.
@@ -2521,10 +2487,6 @@ pub const JSON_HEX_LETTER_OFFSET: u32 = 10;
 pub const GIT_STATUS_ARG: &str = "status";
 /// Git flag rendering status as stable machine-readable lines.
 pub const GIT_PORCELAIN_FLAG: &str = "--porcelain";
-/// JSON key of the human id of one graph node document.
-pub const GRAPH_NODE_PUBLIC_ID_KEY: &str = "public_id";
-/// JSON key of the liveness state of one graph node document.
-pub const GRAPH_NODE_STATE_KEY: &str = "state";
 /// HTTP status of a response without a body.
 pub const HTTP_NO_CONTENT_STATUS: u16 = 204;
 /// Path prefix of the repository endpoints of the git host API.
@@ -2541,10 +2503,6 @@ pub const WORKFLOW_API_RUN_PREFIX: &str = "/actions/runs/";
 pub const WORKFLOW_DISPATCH_REF_KEY: &str = "ref";
 /// JSON key of the inputs of one workflow dispatch request.
 pub const WORKFLOW_DISPATCH_INPUTS_KEY: &str = "inputs";
-/// JSON key of the run list of one workflow runs document.
-pub const WORKFLOW_RUNS_KEY: &str = "workflow_runs";
-/// JSON key of the conclusion of one workflow run document.
-pub const WORKFLOW_RUN_CONCLUSION_KEY: &str = "conclusion";
 /// JSON key of the plan id dispatch input.
 pub const WORKFLOW_INPUT_PROJECTS_KEY: &str = "projects";
 /// JSON key of the base reference dispatch input.
@@ -2730,10 +2688,6 @@ pub const HTTP_NOT_MODIFIED_STATUS: u16 = 304;
 pub const HTTP_IF_NONE_MATCH_HEADER: &str = "If-None-Match";
 /// Response header name of the current graph revision etag, lowercased.
 pub const HTTP_ETAG_HEADER_NAME: &str = "etag";
-/// JSON key of the revision of one graph document.
-pub const GRAPH_REVISION_KEY: &str = "revision";
-/// JSON key of the nodes of one graph document.
-pub const GRAPH_NODES_KEY: &str = "nodes";
 /// Path of the report-only drift sweep endpoint.
 pub const SERVE_DRIFT_PATH: &str = "/drift";
 /// JSON key of the missing labels of a drift report.
@@ -2774,8 +2728,6 @@ pub const SERVE_WORKFLOW_BASE_URL_FLAG: &str = "workflow-base-url";
 pub const SERVE_WORKFLOW_REPOSITORY_FLAG: &str = "workflow-repository";
 /// Flag carrying the workflow dispatcher token.
 pub const SERVE_WORKFLOW_TOKEN_FLAG: &str = "workflow-token";
-/// Flag enabling drift auto-reconcile sweeps.
-pub const SERVE_AUTO_RECONCILE_FLAG: &str = "auto-reconcile";
 /// Flag naming the seconds between background run polls.
 pub const SERVE_POLL_INTERVAL_FLAG: &str = "poll-interval-seconds";
 /// Flag naming the seconds between background drift watch polls.
@@ -2796,5 +2748,3 @@ pub const SERVE_WORKFLOW_CONFIGURATION_MESSAGE: &str =
     "serve workflow requires --workflow-base-url, --workflow-repository and a workflow token";
 /// Flag carrying the Otti read token.
 pub const SERVE_OTTI_READ_TOKEN_FLAG: &str = "otti-read-token";
-/// Flag carrying the Otti write token.
-pub const SERVE_OTTI_WRITE_TOKEN_FLAG: &str = "otti-write-token";

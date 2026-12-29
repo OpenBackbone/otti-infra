@@ -2008,6 +2008,16 @@ fn image_pattern(pattern: &'static str) -> &'static regex::Regex {
     cell.get_or_init(|| regex::Regex::new(pattern).expect("image pattern compiles"))
 }
 
+/// Returns the compiled project name pattern.
+pub(crate) fn get_project_name_pattern() -> &'static regex::Regex {
+    &keys::PROJECT_NAME_CACHE
+}
+
+/// Returns the compiled hostname label pattern.
+fn get_hostname_label_pattern() -> &'static regex::Regex {
+    &keys::HOSTNAME_LABEL_CACHE
+}
+
 /// Splits the sha256 digest off an image reference, validating its shape.
 fn split_image_digest(
     reference: &str,
@@ -2364,10 +2374,10 @@ fn load_workloads(
 ) -> Result<BTreeMap<String, Value>, ConfigError> {
     let directory = config_directory.join(keys::WORKLOADS_DIRECTORY);
     let paths = get_workload_paths(&directory)?;
-    let project_pattern = regex::Regex::new(keys::PROJECT_NAME_PATTERN).expect("project pattern");
+    let project_pattern = get_project_name_pattern();
     let mut workloads = BTreeMap::new();
     for path in paths {
-        let (project, document) = load_workload(&path, hosts_by_id, instance, &project_pattern)?;
+        let (project, document) = load_workload(&path, hosts_by_id, instance, project_pattern)?;
         workloads.insert(project, document);
     }
     Ok(workloads)
@@ -3230,14 +3240,13 @@ fn parse_routes(
     )?;
     let reserved_labels = get_reserved_labels(document_object);
     let portal = get_optional_bool_field(document_object, keys::PORTAL_KEY);
-    let hostname_pattern =
-        regex::Regex::new(keys::HOSTNAME_LABEL_PATTERN).expect("hostname pattern");
+    let hostname_pattern = get_hostname_label_pattern();
     let mut state = RouteParseState {
         zone: &zone,
         portal_host: format!("login.{zone}"),
         portal,
         reserved_labels,
-        hostname_pattern: &hostname_pattern,
+        hostname_pattern,
         hosts_by_id,
         workloads,
         seen_hostnames: HashSet::new(),
