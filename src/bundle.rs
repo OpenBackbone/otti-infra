@@ -6,10 +6,13 @@ use crate::config::{Config, build_python_string_repr};
 use crate::constant as keys;
 use crate::error::{BundleError, EnvError};
 use crate::render_emitters::{RenderedOutputs, build_templated_text};
-use crate::render_workloads::{blueprint_service, render_workload_env};
+use crate::render_workloads::{
+    ManifestValue, blueprint_service_manifest, get_manifest_map_value, render_workload_env,
+};
 use crate::topology::Target;
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Files and manifest for one target's deployment directory.
@@ -17,8 +20,8 @@ use std::path::{Path, PathBuf};
 pub struct Bundle {
     /// The target this bundle deploys.
     pub target: Target,
-    /// The blueprint `service.yaml` document, or an empty object.
-    pub service: Value,
+    /// The typed blueprint `service.yaml` document, or an empty mapping.
+    pub service: ManifestValue,
     /// Bundle files by relative POSIX path.
     pub files: BTreeMap<String, Vec<u8>>,
     /// File modes by relative POSIX path.
@@ -26,6 +29,16 @@ pub struct Bundle {
 }
 
 impl Bundle {
+    /// Creates an empty bundle for one target, with an empty service document.
+    pub fn new(target: Target) -> Self {
+        Self {
+            target,
+            service: ManifestValue::Map(Vec::new()),
+            files: BTreeMap::new(),
+            modes: BTreeMap::new(),
+        }
+    }
+
     /// Adds one regular file, rejecting unsafe or duplicate paths.
     pub fn add_file(
         &mut self,
@@ -102,10 +115,10 @@ impl Bundle {
 
     /// Returns the required env key names declared by `service.yaml`.
     pub fn get_env_keys(&self) -> Result<Vec<String>, BundleError> {
-        let items = match self.service.get(keys::ENV_KEYS_KEY) {
+        let items = match get_manifest_map_value(&self.service, keys::ENV_KEYS_KEY) {
             None => Vec::new(),
-            Some(value) if is_falsy_json_value(value) => Vec::new(),
-            Some(Value::Array(items)) => items.clone(),
+            Some(value) if is_falsy_manifest_value(value) => Vec::new(),
+            Some(ManifestValue::Seq(items)) => items.clone(),
             Some(_) => {
                 return Err(BundleError::new(build_templated_text(
                     keys::ENV_KEYS_MESSAGE,
@@ -116,7 +129,7 @@ impl Bundle {
         let mut env_keys = Vec::new();
         for item in items {
             match item {
-                Value::String(key) if !key.is_empty() => env_keys.push(key),
+                ManifestValue::Str(key) if !key.is_empty() => env_keys.push(key),
                 _ => {
                     return Err(BundleError::new(build_templated_text(
                         keys::ENV_KEYS_MESSAGE,
@@ -161,6 +174,38 @@ impl Bundle {
             archive.resize(archive.len() + (keys::TAR_RECORD_SIZE - remainder), 0);
         }
         archive
+    }
+}
+
+/// Converts one JSON value to the typed manifest representation.
+///
+/// JSON scalars have no timestamp or binary kind, so those YAML kinds can
+/// only arrive through a loaded `service.yaml`, never through this bridge.
+pub fn convert_to_manifest_value(value: &Value) -> ManifestValue {
+    match value {
+        Value::Null => ManifestValue::Null,
+        Value::Bool(flag) => ManifestValue::Bool(*flag),
+        Value::Number(number) => match number.as_f64() {
+            Some(fraction) if !number.is_i64() && !number.is_u64() => {
+                ManifestValue::Float(fraction)
+            }
+            _ => ManifestValue::Int(number.to_string()),
+        },
+        Value::String(text) => ManifestValue::Str(text.clone()),
+        Value::Array(items) => {
+            ManifestValue::Seq(items.iter().map(convert_to_manifest_value).collect())
+        }
+        Value::Object(fields) => ManifestValue::Map(
+            fields
+                .iter()
+                .map(|(field_key, field_value)| {
+                    (
+                        ManifestValue::Str(field_key.clone()),
+                        convert_to_manifest_value(field_value),
+                    )
+                })
+                .collect(),
+        ),
     }
 }
 
@@ -216,10 +261,10 @@ pub fn build_bundle(
 
 /// Chooses the Compose file named by `service.yaml` or the conventional one.
 pub fn select_compose_file(bundle: &Bundle) -> Result<String, BundleError> {
-    match bundle.service.get(keys::COMPOSE_KEY) {
+    match get_manifest_map_value(&bundle.service, keys::COMPOSE_KEY) {
         None => select_conventional_compose_file(bundle),
-        Some(Value::Null) => select_conventional_compose_file(bundle),
-        Some(Value::String(configured)) if !configured.is_empty() => {
+        Some(ManifestValue::Null) => select_conventional_compose_file(bundle),
+        Some(ManifestValue::Str(configured)) if !configured.is_empty() => {
             let mut candidate = configured.as_str();
             while let Some(stripped) = candidate.strip_prefix(keys::CURRENT_DIRECTORY_PREFIX) {
                 candidate = stripped;
@@ -241,11 +286,11 @@ pub fn select_compose_file(bundle: &Bundle) -> Result<String, BundleError> {
 
 /// Returns the configured or conventional pre/post hook path, if any.
 pub fn get_hook_path(bundle: &Bundle, phase: &str) -> Result<Option<String>, BundleError> {
-    let configured = match bundle.service.get(keys::HOOKS_KEY) {
-        Some(Value::Object(hooks)) => match hooks.get(phase) {
+    let configured = match get_manifest_map_value(&bundle.service, keys::HOOKS_KEY) {
+        Some(hooks @ ManifestValue::Map(_)) => match get_manifest_map_value(hooks, phase) {
             None => None,
-            Some(Value::Null) => None,
-            Some(Value::String(hook)) if !hook.is_empty() => Some(hook.clone()),
+            Some(ManifestValue::Null) => None,
+            Some(ManifestValue::Str(hook)) if !hook.is_empty() => Some(hook.clone()),
             Some(_) => {
                 return Err(BundleError::new(build_templated_text(
                     keys::HOOK_CONFIG_MESSAGE,
@@ -286,7 +331,7 @@ pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, EnvError> {
     let mut index = 0;
     while index < lines.len() {
         let line_number = index + 1;
-        let stripped = lines[index].trim();
+        let stripped = strip_python_whitespace(&lines[index]);
         index += 1;
         if stripped.is_empty() || stripped.starts_with('#') {
             continue;
@@ -297,19 +342,19 @@ pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, EnvError> {
                 &[("{line}", &line_number.to_string())],
             )));
         };
-        let key = stripped[..equals_index].trim();
+        let key = strip_python_whitespace(&stripped[..equals_index]);
         if !is_valid_env_key(key) {
             return Err(EnvError::new(build_templated_text(
                 keys::ENV_KEY_MESSAGE,
                 &[("{line}", &line_number.to_string())],
             )));
         }
-        let mut value = stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..]
-            .trim()
-            .to_string();
-        if !value.is_empty() && !quoted_value_is_terminated(&value) {
+        let mut value =
+            strip_python_whitespace(&stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..])
+                .to_string();
+        if !value.is_empty() && !is_quoted_value_terminated(&value) {
             let mut parts = vec![value];
-            while !quoted_value_is_terminated(&parts.join(keys::LINE_ENDING)) {
+            while !is_quoted_value_terminated(&parts.join(keys::LINE_ENDING)) {
                 if index >= lines.len() {
                     return Err(EnvError::new(build_templated_text(
                         keys::ENV_UNTERMINATED_MESSAGE,
@@ -319,7 +364,7 @@ pub fn parse_env(text: &str) -> Result<BTreeMap<String, String>, EnvError> {
                 parts.push(lines[index].clone());
                 index += 1;
             }
-            value = parts.join(keys::LINE_ENDING).trim().to_string();
+            value = strip_python_whitespace(&parts.join(keys::LINE_ENDING)).to_string();
         }
         values.insert(key.to_string(), value);
     }
@@ -347,7 +392,7 @@ pub fn validate_env_keys(
 ) -> Result<(), EnvError> {
     for key in required_keys {
         let is_present = match env_values.get(key) {
-            Some(value) => !unquote_env_value(value).trim().is_empty(),
+            Some(value) => !strip_python_whitespace(&unquote_env_value(value)).is_empty(),
             None => false,
         };
         if !is_present {
@@ -373,22 +418,7 @@ fn build_workload_bundle(
             keys::UNKNOWN_WORKLOAD_MESSAGE.replace("{}", project),
         ));
     }
-    let (blueprint, service) = match blueprint_service(config, repository_root, project) {
-        Ok(Some(found)) => found,
-        Ok(None) => {
-            let directory = repository_root
-                .join(keys::PLATFORM_BLUEPRINTS_PATH)
-                .join(project);
-            return Err(BundleError::new(build_templated_text(
-                keys::SOURCE_DIRECTORY_MISSING_MESSAGE,
-                &[
-                    ("{target}", project),
-                    ("{directory}", &directory.display().to_string()),
-                ],
-            )));
-        }
-        Err(error) => return Err(BundleError::new(error.to_string())),
-    };
+    let (blueprint, service) = get_workload_blueprint(config, repository_root, project)?;
     let mut bundle = Bundle {
         target: target.clone(),
         service,
@@ -396,6 +426,43 @@ fn build_workload_bundle(
         modes: BTreeMap::new(),
     };
     add_source_directory(&mut bundle, &blueprint)?;
+    add_workload_env_file(&mut bundle, config, repository_root, outputs)?;
+    add_workload_rendered_files(&mut bundle, outputs)?;
+    Ok(bundle)
+}
+
+/// Loads one workload's blueprint directory and typed service document.
+fn get_workload_blueprint(
+    config: &Config,
+    repository_root: &Path,
+    project: &str,
+) -> Result<(PathBuf, ManifestValue), BundleError> {
+    match blueprint_service_manifest(config, repository_root, project) {
+        Ok(Some(found)) => Ok(found),
+        Ok(None) => {
+            let directory = repository_root
+                .join(keys::PLATFORM_BLUEPRINTS_PATH)
+                .join(project);
+            Err(BundleError::new(build_templated_text(
+                keys::SOURCE_DIRECTORY_MISSING_MESSAGE,
+                &[
+                    ("{target}", project),
+                    ("{directory}", &directory.display().to_string()),
+                ],
+            )))
+        }
+        Err(error) => Err(BundleError::new(error.to_string())),
+    }
+}
+
+/// Adds the rendered or blueprint-rendered env file to one workload bundle.
+fn add_workload_env_file(
+    bundle: &mut Bundle,
+    config: &Config,
+    repository_root: &Path,
+    outputs: &RenderedOutputs,
+) -> Result<(), BundleError> {
+    let project = &bundle.target.name;
     let env_key = format!(
         "{}{}{}{}",
         keys::OUTPUT_WORKLOAD_PREFIX,
@@ -404,43 +471,44 @@ fn build_workload_bundle(
         keys::OUTPUT_WORKLOAD_ENV_FILENAME
     );
     if outputs.contains_key(&env_key) {
-        add_rendered_file(
-            &mut bundle,
-            outputs,
-            &env_key,
-            keys::ENV_RENDERED_FILENAME,
-            true,
-        )?;
-    } else {
-        let is_pipeline = match config.workloads.get(project) {
-            Some(workload) => match workload.get(keys::MODE_KEY) {
-                None => true,
-                Some(mode) => mode.as_str() == Some(keys::WORKLOAD_MODE_PIPELINE),
-            },
-            None => true,
-        };
-        if is_pipeline {
-            return Err(BundleError::new(build_templated_text(
-                keys::WORKLOAD_ENV_MISSING_MESSAGE,
-                &[("{env_key}", &env_key), ("{project}", project)],
-            )));
-        }
-        match render_workload_env(config, repository_root, project) {
-            Ok(rendered_env) => {
-                bundle.add_file(
-                    keys::ENV_RENDERED_FILENAME,
-                    rendered_env.as_bytes(),
-                    keys::BUNDLE_FILE_MODE,
-                )?;
-            }
-            Err(error) => {
-                return Err(BundleError::new(build_templated_text(
-                    keys::WORKLOAD_ENV_RENDER_MESSAGE,
-                    &[("{project}", project), ("{error}", &error.to_string())],
-                )));
-            }
-        }
+        add_rendered_file(bundle, outputs, &env_key, keys::ENV_RENDERED_FILENAME, true)?;
+        return Ok(());
     }
+    let is_pipeline = match config.workloads.get(project) {
+        Some(workload) => match workload.get(keys::MODE_KEY) {
+            None => true,
+            Some(mode) => mode.as_str() == Some(keys::WORKLOAD_MODE_PIPELINE),
+        },
+        None => true,
+    };
+    if is_pipeline {
+        return Err(BundleError::new(build_templated_text(
+            keys::WORKLOAD_ENV_MISSING_MESSAGE,
+            &[("{env_key}", &env_key), ("{project}", project)],
+        )));
+    }
+    match render_workload_env(config, repository_root, project) {
+        Ok(rendered_env) => {
+            bundle.add_file(
+                keys::ENV_RENDERED_FILENAME,
+                rendered_env.as_bytes(),
+                keys::BUNDLE_FILE_MODE,
+            )?;
+            Ok(())
+        }
+        Err(error) => Err(BundleError::new(build_templated_text(
+            keys::WORKLOAD_ENV_RENDER_MESSAGE,
+            &[("{project}", project), ("{error}", &error.to_string())],
+        ))),
+    }
+}
+
+/// Adds the optional rendered files of one workload bundle.
+fn add_workload_rendered_files(
+    bundle: &mut Bundle,
+    outputs: &RenderedOutputs,
+) -> Result<(), BundleError> {
+    let project = bundle.target.name.clone();
     let override_key = format!(
         "{}{}{}{}",
         keys::OUTPUT_WORKLOAD_PREFIX,
@@ -449,7 +517,7 @@ fn build_workload_bundle(
         keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME
     );
     add_rendered_file(
-        &mut bundle,
+        bundle,
         outputs,
         &override_key,
         keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
@@ -457,21 +525,21 @@ fn build_workload_bundle(
     )?;
     if project == keys::OBSERVABILITY_PROJECT {
         add_rendered_file(
-            &mut bundle,
+            bundle,
             outputs,
             keys::OUTPUT_OBSERVABILITY_PROMETHEUS,
             keys::PROMETHEUS_BUNDLE_PATH,
             true,
         )?;
         add_rendered_file(
-            &mut bundle,
+            bundle,
             outputs,
             keys::OUTPUT_TARGETS_YML,
             keys::OUTPUT_TARGETS_YML,
             true,
         )?;
     }
-    Ok(bundle)
+    Ok(())
 }
 
 /// Assembles one ingress component's source files and rendered files.
@@ -489,7 +557,7 @@ fn build_ingress_bundle(
     }
     let mut bundle = Bundle {
         target: target.clone(),
-        service: Value::Object(Map::new()),
+        service: ManifestValue::Map(Vec::new()),
         files: BTreeMap::new(),
         modes: BTreeMap::new(),
     };
@@ -498,75 +566,95 @@ fn build_ingress_bundle(
         .join(component);
     add_source_directory(&mut bundle, &source)?;
     match component.as_str() {
-        keys::VIA_TRAEFIK => {
-            add_rendered_file(
-                &mut bundle,
-                outputs,
-                keys::OUTPUT_TRAEFIK_ENV,
-                keys::ENV_RENDERED_FILENAME,
-                true,
-            )?;
-            add_rendered_file(
-                &mut bundle,
-                outputs,
-                keys::OUTPUT_TRAEFIK_COMPOSE_OVERRIDE,
-                keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
-                false,
-            )?;
-            for source_key in outputs.keys() {
-                let Some(relative) = source_key.strip_prefix(keys::OUTPUT_TRAEFIK_ROUTE_PREFIX)
-                else {
-                    continue;
-                };
-                if !relative.ends_with(keys::YAML_SUFFIX) {
-                    continue;
-                }
-                if relative == keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME {
-                    continue;
-                }
-                let destination = format!("{}{}", keys::DYNAMIC_ROUTES_PREFIX, relative);
-                bundle.add_file(
-                    &destination,
-                    outputs[source_key].as_bytes(),
-                    keys::BUNDLE_FILE_MODE,
-                )?;
-            }
-        }
-        keys::INGRESS_CADDY_COMPONENT => {
-            add_rendered_file(
-                &mut bundle,
-                outputs,
-                keys::OUTPUT_INGRESS_CADDYFILE,
-                keys::CADDYFILE_FILENAME,
-                true,
-            )?;
-            add_rendered_file(
-                &mut bundle,
-                outputs,
-                keys::CADDY_COMPOSE_OVERRIDE_KEY,
-                keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
-                false,
-            )?;
-        }
-        _ => {
-            // Membership above leaves only the Authelia component.
-            add_rendered_file(
-                &mut bundle,
-                outputs,
-                keys::OUTPUT_AUTHELIA_CONFIG,
-                keys::AUTHELIA_BUNDLE_CONFIG_FILENAME,
-                true,
-            )?;
-            add_rendered_file(
-                &mut bundle,
-                outputs,
-                keys::AUTHELIA_COMPOSE_OVERRIDE_KEY,
-                keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
-                false,
-            )?;
-        }
+        keys::VIA_TRAEFIK => add_traefik_rendered_files(&mut bundle, outputs)?,
+        keys::INGRESS_CADDY_COMPONENT => add_caddy_rendered_files(&mut bundle, outputs)?,
+        // Membership above leaves only the Authelia component.
+        _ => add_authelia_rendered_files(&mut bundle, outputs)?,
     }
     Ok(bundle)
+}
+
+/// Adds the rendered files of one Traefik ingress bundle.
+fn add_traefik_rendered_files(
+    bundle: &mut Bundle,
+    outputs: &RenderedOutputs,
+) -> Result<(), BundleError> {
+    add_rendered_file(
+        bundle,
+        outputs,
+        keys::OUTPUT_TRAEFIK_ENV,
+        keys::ENV_RENDERED_FILENAME,
+        true,
+    )?;
+    add_rendered_file(
+        bundle,
+        outputs,
+        keys::OUTPUT_TRAEFIK_COMPOSE_OVERRIDE,
+        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
+        false,
+    )?;
+    for source_key in outputs.keys() {
+        let Some(relative) = source_key.strip_prefix(keys::OUTPUT_TRAEFIK_ROUTE_PREFIX) else {
+            continue;
+        };
+        if !relative.ends_with(keys::YAML_SUFFIX) {
+            continue;
+        }
+        if relative == keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME {
+            continue;
+        }
+        let destination = format!("{}{}", keys::DYNAMIC_ROUTES_PREFIX, relative);
+        bundle.add_file(
+            &destination,
+            outputs[source_key].as_bytes(),
+            keys::BUNDLE_FILE_MODE,
+        )?;
+    }
+    Ok(())
+}
+
+/// Adds the rendered files of one Caddy ingress bundle.
+fn add_caddy_rendered_files(
+    bundle: &mut Bundle,
+    outputs: &RenderedOutputs,
+) -> Result<(), BundleError> {
+    add_rendered_file(
+        bundle,
+        outputs,
+        keys::OUTPUT_INGRESS_CADDYFILE,
+        keys::CADDYFILE_FILENAME,
+        true,
+    )?;
+    add_rendered_file(
+        bundle,
+        outputs,
+        keys::CADDY_COMPOSE_OVERRIDE_KEY,
+        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
+        false,
+    )?;
+    Ok(())
+}
+
+/// Adds the rendered files of one Authelia ingress bundle.
+fn add_authelia_rendered_files(
+    bundle: &mut Bundle,
+    outputs: &RenderedOutputs,
+) -> Result<(), BundleError> {
+    add_rendered_file(
+        bundle,
+        outputs,
+        keys::OUTPUT_AUTHELIA_CONFIG,
+        keys::AUTHELIA_BUNDLE_CONFIG_FILENAME,
+        true,
+    )?;
+    add_rendered_file(
+        bundle,
+        outputs,
+        keys::AUTHELIA_COMPOSE_OVERRIDE_KEY,
+        keys::OUTPUT_WORKLOAD_OVERRIDE_FILENAME,
+        false,
+    )?;
+    Ok(())
 }
 
 /// Adds every regular file under one blueprint or ingress directory.
@@ -655,7 +743,6 @@ fn collect_source_paths(directory: &Path, paths: &mut Vec<PathBuf>) {
 
 /// Returns a normalized mode preserving only the executable bit of one source.
 fn get_source_file_mode(path: &Path) -> u32 {
-    use std::os::unix::fs::PermissionsExt;
     match std::fs::metadata(path) {
         Ok(metadata) if metadata.permissions().mode() & keys::SOURCE_ANY_EXECUTABLE_MASK != 0 => {
             keys::BUNDLE_EXECUTABLE_MODE
@@ -695,7 +782,7 @@ fn add_rendered_file(
 
 /// Returns the first conventional Compose file present in the bundle.
 fn select_conventional_compose_file(bundle: &Bundle) -> Result<String, BundleError> {
-    for name in keys::DEFAULT_COMPOSE_FILENAMES {
+    for name in keys::BLUEPRINT_COMPOSE_FILENAMES {
         if bundle.files.contains_key(name) {
             return Ok(name.to_string());
         }
@@ -706,16 +793,39 @@ fn select_conventional_compose_file(bundle: &Bundle) -> Result<String, BundleErr
     )))
 }
 
-/// Returns whether one JSON value is falsy under Python truthiness.
-fn is_falsy_json_value(value: &Value) -> bool {
+/// Returns whether one manifest value is falsy under Python truthiness.
+fn is_falsy_manifest_value(value: &ManifestValue) -> bool {
     match value {
-        Value::Null => true,
-        Value::Bool(flag) => !*flag,
-        Value::Number(number) => number.as_f64().is_some_and(|number| number == 0.0),
-        Value::String(text) => text.is_empty(),
-        Value::Array(items) => items.is_empty(),
-        Value::Object(fields) => fields.is_empty(),
+        ManifestValue::Null => true,
+        ManifestValue::Bool(flag) => !*flag,
+        ManifestValue::Int(text) => text.parse::<i128>().is_ok_and(|number| number == 0),
+        ManifestValue::Float(number) => *number == 0.0,
+        ManifestValue::Timestamp(_) => false,
+        ManifestValue::Str(text) => text.is_empty(),
+        ManifestValue::Bytes(data) => data.is_empty(),
+        ManifestValue::Seq(items) => items.is_empty(),
+        ManifestValue::Map(entries) => entries.is_empty(),
     }
+}
+
+/// Returns whether one character is whitespace under Python `str.isspace`.
+fn is_python_whitespace(character: char) -> bool {
+    character.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&character)
+}
+
+/// Strips Python-whitespace characters from both ends of one text.
+fn strip_python_whitespace(value: &str) -> &str {
+    value.trim_matches(is_python_whitespace)
+}
+
+/// Strips Python-whitespace characters from the start of one text.
+fn trim_start_python_whitespace(value: &str) -> &str {
+    value.trim_start_matches(is_python_whitespace)
+}
+
+/// Strips Python-whitespace characters from the end of one text.
+fn trim_end_python_whitespace(value: &str) -> &str {
+    value.trim_end_matches(is_python_whitespace)
 }
 
 /// Splits env text into lines on Python `splitlines` boundaries.
@@ -752,7 +862,7 @@ fn is_valid_env_key(key: &str) -> bool {
 }
 
 /// Returns whether a quoted value beginning with its quote is closed.
-fn quoted_value_is_terminated(value: &str) -> bool {
+fn is_quoted_value_terminated(value: &str) -> bool {
     let mut characters = value.chars();
     let Some(quote) = characters.next() else {
         return true;
@@ -779,7 +889,7 @@ fn quoted_value_is_terminated(value: &str) -> bool {
 
 /// Returns an env value with quotes and inline comments stripped.
 fn unquote_env_value(value: &str) -> String {
-    let text = value.trim();
+    let text = strip_python_whitespace(value);
     let mut quoted_indices = text.char_indices();
     if let Some((_, quote)) = quoted_indices.next()
         && (quote == '\'' || quote == '"')
@@ -795,7 +905,7 @@ fn unquote_env_value(value: &str) -> String {
                 continue;
             }
             if character == quote {
-                let trailing = text[index + character.len_utf8()..].trim_start();
+                let trailing = trim_start_python_whitespace(&text[index + character.len_utf8()..]);
                 if trailing.is_empty() || trailing.starts_with('#') {
                     return text[quote.len_utf8()..index].to_string();
                 }
@@ -806,10 +916,8 @@ fn unquote_env_value(value: &str) -> String {
     }
     let mut previous: Option<char> = None;
     for (index, character) in text.char_indices() {
-        if character == '#'
-            && (index == 0 || previous.is_some_and(|previous| previous.is_whitespace()))
-        {
-            return text[..index].trim_end().to_string();
+        if character == '#' && (index == 0 || previous.is_some_and(is_python_whitespace)) {
+            return trim_end_python_whitespace(&text[..index]).to_string();
         }
         previous = Some(character);
     }
@@ -828,7 +936,7 @@ fn append_tar_entry(archive: &mut Vec<u8>, path: &str, data: &[u8], mode: u32) {
         ));
         append_tar_data(archive, pax_data);
     }
-    let header_size = if data.len() >= keys::TAR_INLINE_SIZE_LIMIT {
+    let header_size = if data.len() >= keys::TAR_PAX_SIZE_THRESHOLD {
         0
     } else {
         data.len()
@@ -899,7 +1007,7 @@ fn convert_to_tar_name(name: &str) -> String {
 /// Builds PAX extended header data for one entry, when it cannot fit ustar.
 fn build_pax_data(path: &str, size: usize) -> Option<Vec<u8>> {
     let path_needs_pax = path.chars().count() > keys::TAR_NAME_FIELD_SIZE || !path.is_ascii();
-    let size_needs_pax = size >= keys::TAR_INLINE_SIZE_LIMIT;
+    let size_needs_pax = size >= keys::TAR_PAX_SIZE_THRESHOLD;
     if !path_needs_pax && !size_needs_pax {
         return None;
     }

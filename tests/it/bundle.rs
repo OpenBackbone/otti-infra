@@ -1,8 +1,8 @@
 //! Deployment bundles through the public API, against Python oracle fixtures.
 
 use otti_infra::bundle::{
-    Bundle, build_bundle, get_hook_path, merge_env, parse_env, select_compose_file,
-    validate_env_keys, validate_relative_path,
+    Bundle, build_bundle, convert_to_manifest_value, get_hook_path, merge_env, parse_env,
+    select_compose_file, validate_env_keys, validate_relative_path,
 };
 use otti_infra::config::{Config, load_config};
 use otti_infra::constant::{
@@ -11,7 +11,6 @@ use otti_infra::constant::{
 };
 use otti_infra::render_emitters::RenderedOutputs;
 use otti_infra::topology::Target;
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -23,7 +22,7 @@ use crate::common::constant as test_keys;
 fn builds_demo_workload_bundle_matching_python() {
     let config = load_bundle_config();
     let outputs = read_rendered_outputs();
-    let bundle = build_bundle(&config, &bundle_root(), &build_demo_target(), &outputs)
+    let bundle = build_bundle(&config, &get_bundle_root(), &build_demo_target(), &outputs)
         .expect("demo bundle builds");
     assert_eq!(
         bundle.get_managed_paths(),
@@ -41,10 +40,7 @@ fn builds_demo_workload_bundle_matching_python() {
         bundle.get_manifest_text(),
         ".env.rendered\ncompose.override.yaml\ncompose.yaml\nhooks/pre-deploy.sh\nservice.yaml\n"
     );
-    let rendered_env = read_rendered_text(&format!(
-        "{}{}{}{}",
-        OUTPUT_WORKLOAD_PREFIX, "demo", PATH_SEPARATOR, OUTPUT_WORKLOAD_ENV_FILENAME
-    ));
+    let rendered_env = read_rendered_text(&build_demo_env_key());
     assert_eq!(
         bundle.get_env_rendered_text().expect("env text reads"),
         Some(rendered_env)
@@ -85,8 +81,8 @@ fn builds_traefik_ingress_bundle_matching_python() {
         group: Some("routing".to_string()),
         mode: WORKLOAD_MODE_PIPELINE.to_string(),
     };
-    let bundle =
-        build_bundle(&config, &bundle_root(), &target, &outputs).expect("traefik bundle builds");
+    let bundle = build_bundle(&config, &get_bundle_root(), &target, &outputs)
+        .expect("traefik bundle builds");
     assert_eq!(
         bundle.get_managed_paths(),
         [
@@ -109,27 +105,13 @@ fn builds_traefik_ingress_bundle_matching_python() {
 /// renderer emitted none.
 #[test]
 fn renders_manual_workload_env_from_blueprint() {
-    let (_directory, config_directory) = common::build_example_config(None);
-    let workload_path = config_directory
-        .join("workloads")
-        .join(test_keys::DEMO_WORKLOAD_FILE);
-    let workload_text = std::fs::read_to_string(&workload_path).expect("workload reads");
-    std::fs::write(
-        &workload_path,
-        format!(
-            "mode: manual\nreason: bundle test fixture\n{}",
-            workload_text
-        ),
-    )
-    .expect("workload writes");
+    let (_directory, config_directory) =
+        common::build_example_config(Some(test_keys::MANUAL_DEMO_VARIANT));
     let mut config = load_config(&config_directory).expect("manual config loads");
-    config.blueprint_directories = vec![bundle_blueprints()];
+    config.blueprint_directories = vec![get_bundle_blueprints()];
     let mut outputs = read_rendered_outputs();
-    outputs.remove(&format!(
-        "{}{}{}{}",
-        OUTPUT_WORKLOAD_PREFIX, "demo", PATH_SEPARATOR, OUTPUT_WORKLOAD_ENV_FILENAME
-    ));
-    let bundle = build_bundle(&config, &bundle_root(), &build_demo_target(), &outputs)
+    outputs.remove(&build_demo_env_key());
+    let bundle = build_bundle(&config, &get_bundle_root(), &build_demo_target(), &outputs)
         .expect("manual demo bundle builds");
     assert_eq!(
         bundle.get_env_rendered_text().expect("env text reads"),
@@ -155,20 +137,19 @@ fn tar_bytes_match_python_cases() {
         .expect("adds");
     assert_eq!(executable.build_tar_bytes(), read_tar_case("executable"));
 
-    let long_name = format!("{}/{}{}", "d".repeat(60), "f".repeat(60), ".txt");
+    let long_name = read_tar_case_name("long-name");
     let mut long = build_test_bundle();
     long.add_file(&long_name, b"x", BUNDLE_FILE_MODE)
         .expect("adds");
     assert_eq!(long.build_tar_bytes(), read_tar_case("long-name"));
 
-    let unicode_name = format!("caf{}.txt", '\u{e9}');
+    let unicode_name = read_tar_case_name("unicode-name");
+    let unicode_content = unicode_name
+        .strip_suffix(test_keys::TEXT_FILE_EXTENSION)
+        .expect("unicode name has a text extension");
     let mut unicode = build_test_bundle();
     unicode
-        .add_file(
-            &unicode_name,
-            format!("caf{}", '\u{e9}').as_bytes(),
-            BUNDLE_FILE_MODE,
-        )
+        .add_file(&unicode_name, unicode_content.as_bytes(), BUNDLE_FILE_MODE)
         .expect("adds");
     assert_eq!(unicode.build_tar_bytes(), read_tar_case("unicode-name"));
 
@@ -205,6 +186,12 @@ fn rejects_unsafe_and_duplicate_bundle_paths() {
             .expect_err("line break fails")
             .to_string(),
         "bundle path contains a line break: 'a\\nb'"
+    );
+    assert_eq!(
+        validate_relative_path("a\nb\u{200b}")
+            .expect_err("format character fails")
+            .to_string(),
+        "bundle path contains a line break: 'a\\nb\\u200b'"
     );
     assert_eq!(
         validate_relative_path("ok/path.txt").expect("safe path passes"),
@@ -255,6 +242,10 @@ fn parses_env_files() {
     assert_eq!(crlf["B"], "2");
     assert_eq!(parse_env("A=\n").expect("empty value parses")["A"], "");
     assert_eq!(
+        parse_env("A=\u{1f}\n").expect("control whitespace parses")["A"],
+        ""
+    );
+    assert_eq!(
         parse_env("  A  =  spaced value  \n").expect("spaced parses")["A"],
         "spaced value"
     );
@@ -299,6 +290,10 @@ fn merges_env_and_validates_required_keys() {
             BTreeMap::from([("A".to_string(), "#comment".to_string())]),
             "A",
         ),
+        (
+            BTreeMap::from([("A".to_string(), "\u{1f}".to_string())]),
+            "A",
+        ),
     ] {
         assert_eq!(
             validate_env_keys(&map, &[key.to_string()])
@@ -316,8 +311,7 @@ fn merges_env_and_validates_required_keys() {
 #[test]
 fn selects_compose_files_and_hooks() {
     let mut custom = build_test_bundle();
-    custom.service =
-        serde_json::json!({"compose": "./custom.yml", "hooks": {"pre": "hooks/custom.sh"}});
+    custom.service = convert_to_manifest_value(&read_service_case("custom-compose-hook"));
     custom
         .add_file("custom.yml", b"services: {}\n", BUNDLE_FILE_MODE)
         .expect("adds");
@@ -334,7 +328,7 @@ fn selects_compose_files_and_hooks() {
     );
 
     let mut missing = build_test_bundle();
-    missing.service = serde_json::json!({"compose": "./custom.yml"});
+    missing.service = convert_to_manifest_value(&read_service_case("missing-compose"));
     assert_eq!(
         select_compose_file(&missing)
             .expect_err("missing compose fails")
@@ -343,7 +337,7 @@ fn selects_compose_files_and_hooks() {
     );
 
     let mut invalid = build_test_bundle();
-    invalid.service = serde_json::json!({"compose": 123});
+    invalid.service = convert_to_manifest_value(&read_service_case("numeric-compose"));
     assert_eq!(
         select_compose_file(&invalid)
             .expect_err("invalid compose fails")
@@ -369,21 +363,21 @@ fn selects_compose_files_and_hooks() {
     );
 
     let mut bad_hook = build_test_bundle();
-    bad_hook.service = serde_json::json!({"hooks": {"pre": ""}});
+    bad_hook.service = convert_to_manifest_value(&read_service_case("empty-hook"));
     assert_eq!(
         get_hook_path(&bad_hook, "pre")
             .expect_err("bad hook fails")
             .to_string(),
         "target `demo` hooks.pre must be a path"
     );
-    bad_hook.service = serde_json::json!({"hooks": {"pre": "hooks/absent.sh"}});
+    bad_hook.service = convert_to_manifest_value(&read_service_case("absent-hook"));
     assert_eq!(
         get_hook_path(&bad_hook, "pre")
             .expect_err("absent hook fails")
             .to_string(),
         "target `demo` hook `hooks/absent.sh` is not in the bundle"
     );
-    bad_hook.service = serde_json::json!({"hooks": ["x"]});
+    bad_hook.service = convert_to_manifest_value(&read_service_case("hooks-list"));
     assert_eq!(
         get_hook_path(&bad_hook, "pre").expect("conventional hook resolves"),
         None
@@ -394,28 +388,28 @@ fn selects_compose_files_and_hooks() {
 #[test]
 fn reads_service_env_keys() {
     let mut bundle = build_test_bundle();
-    bundle.service = serde_json::json!({"env_keys": ["A", "B"]});
+    bundle.service = convert_to_manifest_value(&read_service_case("env-keys"));
     assert_eq!(
         bundle.get_env_keys().expect("env keys read"),
         ["A".to_string(), "B".to_string()]
     );
-    for service in [
-        serde_json::json!({"env_keys": []}),
-        serde_json::json!({"env_keys": null}),
-        serde_json::json!({}),
+    for case_name in [
+        "env-keys-empty-list",
+        "env-keys-null",
+        "env-keys-empty-object",
     ] {
-        bundle.service = service;
+        bundle.service = convert_to_manifest_value(&read_service_case(case_name));
         assert_eq!(
             bundle.get_env_keys().expect("env keys read"),
             Vec::<String>::new()
         );
     }
-    for service in [
-        serde_json::json!({"env_keys": "A"}),
-        serde_json::json!({"env_keys": ["A", ""]}),
-        serde_json::json!({"env_keys": [1]}),
+    for case_name in [
+        "env-keys-string",
+        "env-keys-empty-item",
+        "env-keys-number-item",
     ] {
-        bundle.service = service;
+        bundle.service = convert_to_manifest_value(&read_service_case(case_name));
         assert_eq!(
             bundle
                 .get_env_keys()
@@ -454,27 +448,29 @@ fn rejects_unknown_targets_and_missing_env() {
     let mut unknown = build_demo_target();
     unknown.name = "nope".to_string();
     assert_eq!(
-        build_bundle(&config, &bundle_root(), &unknown, &outputs)
+        build_bundle(&config, &get_bundle_root(), &unknown, &outputs)
             .expect_err("unknown workload fails")
             .to_string(),
         "unknown workload `nope`"
     );
     let mut without_env = outputs.clone();
-    without_env.remove(&format!(
-        "{}{}{}{}",
-        OUTPUT_WORKLOAD_PREFIX, "demo", PATH_SEPARATOR, OUTPUT_WORKLOAD_ENV_FILENAME
-    ));
+    without_env.remove(&build_demo_env_key());
     assert_eq!(
-        build_bundle(&config, &bundle_root(), &build_demo_target(), &without_env)
-            .expect_err("missing env fails")
-            .to_string(),
+        build_bundle(
+            &config,
+            &get_bundle_root(),
+            &build_demo_target(),
+            &without_env
+        )
+        .expect_err("missing env fails")
+        .to_string(),
         "renderer did not emit `workloads/demo/.env` for workload `demo`"
     );
     let mut bad_component = build_demo_target();
     bad_component.kind = TARGET_KIND_INGRESS.to_string();
     bad_component.name = "nginx".to_string();
     assert_eq!(
-        build_bundle(&config, &bundle_root(), &bad_component, &outputs)
+        build_bundle(&config, &get_bundle_root(), &bad_component, &outputs)
             .expect_err("unknown component fails")
             .to_string(),
         "unknown ingress component `nginx`"
@@ -482,7 +478,7 @@ fn rejects_unknown_targets_and_missing_env() {
     let mut bad_kind = build_demo_target();
     bad_kind.kind = "vm".to_string();
     assert_eq!(
-        build_bundle(&config, &bundle_root(), &bad_kind, &outputs)
+        build_bundle(&config, &get_bundle_root(), &bad_kind, &outputs)
             .expect_err("unknown kind fails")
             .to_string(),
         "unknown target kind `vm`"
@@ -495,7 +491,7 @@ fn rejects_symlink_in_source_directory() {
     let directory = tempfile::tempdir().expect("tempdir");
     let blueprints = directory.path().join("platform").join("blueprints");
     let demo_directory = blueprints.join("demo");
-    common::copy_directory(&bundle_blueprints().join("demo"), &demo_directory);
+    common::copy_directory(&get_bundle_blueprints().join("demo"), &demo_directory);
     let link = demo_directory.join("hooks").join("link.sh");
     std::os::unix::fs::symlink("pre-deploy.sh", &link).expect("symlink creates");
     let mut config = load_config(&common::constant::fixture_directory(
@@ -529,6 +525,45 @@ fn rejects_non_utf8_env_rendered_text() {
     assert!(error.starts_with("bundle path `.env.rendered` is not valid UTF-8: "));
 }
 
+/// Rejects typed manifest scalars that JSON conversion would erase.
+#[test]
+fn rejects_typed_service_manifest_values() {
+    let (_directory, config_directory) =
+        common::build_example_config(Some(test_keys::TYPED_MANIFEST_WORKLOAD_VARIANT));
+    let mut config = load_config(&config_directory).expect("typed-manifest config loads");
+    config.blueprint_directories = vec![get_bundle_blueprints()];
+    let target = Target {
+        kind: TARGET_KIND_WORKLOAD.to_string(),
+        name: test_keys::TYPED_MANIFEST_PROJECT.to_string(),
+        host_id: "worker-01".to_string(),
+        host_alias: None,
+        group: None,
+        mode: WORKLOAD_MODE_PIPELINE.to_string(),
+    };
+    let outputs = read_rendered_outputs();
+    let bundle = build_bundle(&config, &get_bundle_root(), &target, &outputs)
+        .expect("typed-manifest bundle builds");
+    assert_eq!(
+        bundle
+            .get_env_keys()
+            .expect_err("timestamp env key fails")
+            .to_string(),
+        "target `typed-manifest` service.yaml env_keys must be a list of strings"
+    );
+    assert_eq!(
+        select_compose_file(&bundle)
+            .expect_err("binary compose fails")
+            .to_string(),
+        "target `typed-manifest` service.yaml compose must be a non-empty string"
+    );
+    assert_eq!(
+        get_hook_path(&bundle, "pre")
+            .expect_err("timestamp hook fails")
+            .to_string(),
+        "target `typed-manifest` hooks.pre must be a path"
+    );
+}
+
 /// Returns the demo workload target used by the bundle tests.
 fn build_demo_target() -> Target {
     Target {
@@ -543,12 +578,15 @@ fn build_demo_target() -> Target {
 
 /// Returns an empty bundle for the demo target.
 fn build_test_bundle() -> Bundle {
-    Bundle {
-        target: build_demo_target(),
-        service: Value::Object(Map::new()),
-        files: BTreeMap::new(),
-        modes: BTreeMap::new(),
-    }
+    Bundle::new(build_demo_target())
+}
+
+/// Returns the rendered-output key of the demo workload env file.
+fn build_demo_env_key() -> String {
+    format!(
+        "{}{}{}{}",
+        OUTPUT_WORKLOAD_PREFIX, "demo", PATH_SEPARATOR, OUTPUT_WORKLOAD_ENV_FILENAME
+    )
 }
 
 /// Loads the example config pointed at the bundle fixture blueprints.
@@ -557,18 +595,18 @@ fn load_bundle_config() -> Config {
         common::constant::EXAMPLE_CONFIG_NAME,
     ))
     .expect("example config loads");
-    config.blueprint_directories = vec![bundle_blueprints()];
+    config.blueprint_directories = vec![get_bundle_blueprints()];
     config
 }
 
 /// Returns the bundle fixture repository root.
-fn bundle_root() -> PathBuf {
+fn get_bundle_root() -> PathBuf {
     common::constant::fixture_directory(test_keys::BUNDLE_EXAMPLE_NAME)
 }
 
 /// Returns the bundle fixture blueprint overlay directory.
-fn bundle_blueprints() -> PathBuf {
-    bundle_root().join("platform").join("blueprints")
+fn get_bundle_blueprints() -> PathBuf {
+    get_bundle_root().join("platform").join("blueprints")
 }
 
 /// Reads every rendered example output into a rendered-outputs map.
@@ -612,4 +650,24 @@ fn read_tar_case(name: &str) -> Vec<u8> {
         test_keys::BUNDLE_TAR_EXTENSION
     ));
     std::fs::read(&path).expect("tar case reads")
+}
+
+/// Reads one bundle service-document JSON case by name.
+fn read_service_case(name: &str) -> serde_json::Value {
+    let path = common::constant::fixture_directory(test_keys::BUNDLE_SERVICE_CASES_NAME).join(
+        format!("{}{}", name, test_keys::BUNDLE_SERVICE_CASE_EXTENSION),
+    );
+    let text = std::fs::read_to_string(&path).expect("service case reads");
+    serde_json::from_str(&text).expect("service case parses")
+}
+
+/// Reads one Python-generated bundle tar case entry name by case name.
+fn read_tar_case_name(name: &str) -> String {
+    let path = common::constant::fixture_directory(test_keys::BUNDLE_TAR_CASES_NAME).join(format!(
+        "{}{}",
+        name,
+        test_keys::TAR_CASE_NAME_EXTENSION
+    ));
+    let text = std::fs::read_to_string(&path).expect("tar case name reads");
+    text.trim_end_matches('\n').to_string()
 }

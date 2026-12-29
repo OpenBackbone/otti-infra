@@ -130,7 +130,11 @@ pub const WORKLOAD_REMOTE_KIND: &str = "workloads";
 /// Remote bundle directory segment for ingress components.
 pub const INGRESS_REMOTE_KIND: &str = "ingress";
 /// Ingress component names, in deterministic order.
-pub const INGRESS_COMPONENTS: [&str; 3] = ["traefik", "caddy", "authelia"];
+pub const INGRESS_COMPONENTS: [&str; 3] = [
+    VIA_TRAEFIK,
+    INGRESS_CADDY_COMPONENT,
+    INGRESS_AUTHELIA_COMPONENT,
+];
 /// Ingress group that runs on the routing host.
 pub const INGRESS_GROUP_ROUTING: &str = "routing";
 /// Ingress group that runs on the edge host.
@@ -1112,6 +1116,14 @@ pub const BYTE_ESCAPE_TAB: &str = "\\t";
 pub const BYTE_ESCAPE_BACKSLASH: &str = "\\\\";
 /// Escape prefix of a non-printable byte in a Python bytes representation.
 pub const BYTE_ESCAPE_HEX_PREFIX: &str = "\\x";
+/// Prefix of a Python `\\u` unicode escape in a repr.
+pub const BYTE_ESCAPE_UNICODE_PREFIX: &str = "\\u";
+/// Prefix of a Python `\\U` long unicode escape in a repr.
+pub const BYTE_ESCAPE_LONG_UNICODE_PREFIX: &str = "\\U";
+/// First codepoint needing a `\\u` escape rather than `\\x` in a repr.
+pub const PYTHON_HEX_ESCAPE_LIMIT: u32 = 0x100;
+/// First codepoint needing a `\\U` escape rather than `\\u` in a repr.
+pub const PYTHON_UNICODE_ESCAPE_LIMIT: u32 = 0x10000;
 /// Plain spellings PyYAML resolves as an infinite float.
 pub const MANIFEST_INF_WORDS: [&str; 3] = [".inf", ".Inf", ".INF"];
 /// Plain spellings PyYAML resolves as a NaN float.
@@ -1186,8 +1198,6 @@ pub const BUNDLE_EXECUTABLE_MODE: u32 = 0o755;
 pub const BUNDLE_MODE_MASK: u32 = 0o777;
 /// Mask detecting any executable permission bit.
 pub const SOURCE_ANY_EXECUTABLE_MASK: u32 = 0o111;
-/// Conventional compose file names in preference order.
-pub const DEFAULT_COMPOSE_FILENAMES: [&str; 2] = ["compose.yaml", "docker-compose.yml"];
 /// Prefix of host-only workload data directories.
 pub const DATA_DIRECTORY_PREFIX: &str = "/data/";
 /// Bundle path of the observability Prometheus config.
@@ -1288,7 +1298,7 @@ pub const TAR_SHORT_FIELD_SIZE: usize = 8;
 /// Size of the long tar numeric fields in bytes.
 pub const TAR_LONG_FIELD_SIZE: usize = 12;
 /// Smallest file size needing a PAX size record (8 to the 11th).
-pub const TAR_INLINE_SIZE_LIMIT: usize = 8_589_934_591;
+pub const TAR_PAX_SIZE_THRESHOLD: usize = 8_589_934_592;
 /// Offset of the tar mode field.
 pub const TAR_MODE_OFFSET: usize = TAR_NAME_FIELD_SIZE;
 /// Offset of the tar uid field.
@@ -1315,3 +1325,48 @@ pub const TAR_PAX_HEADER_NAME: &str = "././@PaxHeader";
 pub const TAR_MAGIC: &[u8; 8] = b"ustar\x0000";
 /// Keyword of the PAX size record for files exceeding the ustar size field.
 pub const TAR_PAX_SIZE_KEYWORD: &[u8] = b"size";
+/// Codepoint ranges Python `repr` escapes: format, private-use and noncharacter ranges.
+pub const PYTHON_NONPRINTABLE_RANGES: [(u32, u32); 42] = [
+    (0xAD, 0xAD),
+    (0x600, 0x605),
+    (0x61C, 0x61C),
+    (0x6DD, 0x6DD),
+    (0x70F, 0x70F),
+    (0x890, 0x891),
+    (0x8E2, 0x8E2),
+    (0x180E, 0x180E),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x2064),
+    (0x2066, 0x206F),
+    (0xFEFF, 0xFEFF),
+    (0xFFF9, 0xFFFB),
+    (0x110BD, 0x110BD),
+    (0x110CD, 0x110CD),
+    (0x13430, 0x13438),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0001, 0xE0001),
+    (0xE0020, 0xE007F),
+    (0xE000, 0xF8FF),
+    (0xF0000, 0xFFFFD),
+    (0x100000, 0x10FFFD),
+    (0xFDD0, 0xFDEF),
+    (0xFFFE, 0xFFFF),
+    (0x1FFFE, 0x1FFFF),
+    (0x2FFFE, 0x2FFFF),
+    (0x3FFFE, 0x3FFFF),
+    (0x4FFFE, 0x4FFFF),
+    (0x5FFFE, 0x5FFFF),
+    (0x6FFFE, 0x6FFFF),
+    (0x7FFFE, 0x7FFFF),
+    (0x8FFFE, 0x8FFFF),
+    (0x9FFFE, 0x9FFFF),
+    (0xAFFFE, 0xAFFFF),
+    (0xBFFFE, 0xBFFFF),
+    (0xCFFFE, 0xCFFFF),
+    (0xDFFFE, 0xDFFFF),
+    (0xEFFFE, 0xEFFFF),
+    (0xFFFFE, 0xFFFFF),
+    (0x10FFFE, 0x10FFFF),
+];

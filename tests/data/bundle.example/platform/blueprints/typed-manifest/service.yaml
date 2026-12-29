@@ -1,0 +1,5 @@
+compose: !!binary Y29tcG9zZS55YW1s
+env_keys:
+  - 2026-01-01
+hooks:
+  pre: 2026-01-01

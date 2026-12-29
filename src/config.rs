@@ -491,18 +491,35 @@ pub(crate) fn build_python_string_repr(text: &str) -> String {
 
 /// Returns whether Python's `repr` prints one character literally.
 fn is_python_printable(character: char) -> bool {
-    !character.is_control() && (character == ' ' || !character.is_whitespace())
+    let codepoint = character as u32;
+    let is_nonprintable_range = keys::PYTHON_NONPRINTABLE_RANGES
+        .iter()
+        .any(|(start, end)| codepoint >= *start && codepoint <= *end);
+    character == ' '
+        || (!character.is_control() && !character.is_whitespace() && !is_nonprintable_range)
 }
 
-/// Appends one non-printable character in Python's `\xNN` escape form.
+/// Appends one non-printable character in Python's escape form for its range.
 fn append_python_escape(repr: &mut String, character: char) {
     let codepoint = character as u32;
-    if codepoint < 0x100 {
-        repr.push_str(&format!("\\x{:02x}", codepoint));
-    } else if codepoint < 0x10000 {
-        repr.push_str(&format!("\\u{:04x}", codepoint));
+    if codepoint < keys::PYTHON_HEX_ESCAPE_LIMIT {
+        repr.push_str(&format!(
+            "{}{:02x}",
+            keys::BYTE_ESCAPE_HEX_PREFIX,
+            codepoint
+        ));
+    } else if codepoint < keys::PYTHON_UNICODE_ESCAPE_LIMIT {
+        repr.push_str(&format!(
+            "{}{:04x}",
+            keys::BYTE_ESCAPE_UNICODE_PREFIX,
+            codepoint
+        ));
     } else {
-        repr.push_str(&format!("\\U{:08x}", codepoint));
+        repr.push_str(&format!(
+            "{}{:08x}",
+            keys::BYTE_ESCAPE_LONG_UNICODE_PREFIX,
+            codepoint
+        ));
     }
 }
 

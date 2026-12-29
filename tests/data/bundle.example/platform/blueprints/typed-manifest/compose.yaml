@@ -1,0 +1,3 @@
+services:
+  typed-manifest:
+    image: registry.example.test/typed-manifest:1
