@@ -1444,7 +1444,8 @@ pub const PROCESS_TIMEOUT_MESSAGE: &str = "process `{program}` timed out after {
 pub const PROCESS_WAIT_POLL_MILLIS: u64 = 10;
 /// Chunk size in bytes read or written per process IO step.
 pub const PROCESS_IO_CHUNK_BYTES: usize = 8192;
-/// Largest sparse tar member logical size extracted from a remote archive.
+/// Extraction budget in bytes for one remote tar archive, applied per
+/// sparse member and cumulatively across all extracted members.
 pub const TAR_EXTRACTION_LIMIT_BYTES: usize = 268_435_456;
 /// Offset of the tar prefix field.
 pub const TAR_PREFIX_OFFSET: usize = 345;

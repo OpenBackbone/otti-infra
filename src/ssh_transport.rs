@@ -712,7 +712,63 @@ fn start_process_io_threads(
 }
 
 /// Writes process input in chunks, stopping when IO is cancelled.
+#[cfg(unix)]
 fn write_process_input(mut stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBool) {
+    use mio::unix::SourceFd;
+    use std::os::unix::io::AsRawFd;
+    const IO_TOKEN: mio::Token = mio::Token(0);
+    let Ok(mut poll) = mio::Poll::new() else {
+        write_process_input_blocking(stdin, bytes, cancelled);
+        return;
+    };
+    let fd = stdin.as_raw_fd();
+    if poll
+        .registry()
+        .register(&mut SourceFd(&fd), IO_TOKEN, mio::Interest::WRITABLE)
+        .is_err()
+    {
+        write_process_input_blocking(stdin, bytes, cancelled);
+        return;
+    }
+    let mut events = mio::Events::with_capacity(1);
+    let mut offset = 0;
+    while offset < bytes.len() {
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        match poll.poll(
+            &mut events,
+            Some(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS)),
+        ) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return,
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        if !events.iter().any(|event| event.token() == IO_TOKEN) {
+            continue;
+        }
+        let end = (offset + keys::PROCESS_IO_CHUNK_BYTES).min(bytes.len());
+        match stdin.write(&bytes[offset..end]) {
+            Ok(0) => return,
+            Ok(count) => offset += count,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return,
+        }
+    }
+}
+
+/// Writes process input with blocking writes, stopping between chunks.
+fn write_process_input_blocking(mut stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBool) {
     for chunk in bytes.chunks(keys::PROCESS_IO_CHUNK_BYTES) {
         if cancelled.load(Ordering::Relaxed) {
             return;
@@ -723,23 +779,88 @@ fn write_process_input(mut stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBo
     }
 }
 
-/// Reads one pipe to its end in chunks, stopping when IO is cancelled.
+/// Writes process input in chunks on non-unix platforms.
+#[cfg(not(unix))]
+fn write_process_input(stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBool) {
+    write_process_input_blocking(stdin, bytes, cancelled);
+}
+
+/// Reads one pipe to its end, stopping when IO is cancelled.
 ///
-/// Cancellation is observed between chunks: a thread blocked in a read on
-/// an idle pipe holds no buffered data and releases the pipe once the
-/// writer closes it or the next chunk arrives.
-fn read_pipe_to_end<R: Read>(mut pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
+/// On unix the pipe is polled with a short timeout, so cancellation is
+/// observed promptly even while blocked: the accumulated buffer is dropped
+/// and the pipe handle released, ending writes from any descendant. A
+/// single read after a readiness event returns available data without
+/// blocking. On other platforms reads block in chunks and cancellation is
+/// observed between chunks.
+#[cfg(unix)]
+fn read_pipe_to_end<R: Read + std::os::unix::io::AsRawFd>(
+    mut pipe: R,
+    cancelled: &AtomicBool,
+) -> Vec<u8> {
+    use mio::unix::SourceFd;
+    const IO_TOKEN: mio::Token = mio::Token(0);
+    let Ok(mut poll) = mio::Poll::new() else {
+        return read_pipe_blocking(pipe, cancelled);
+    };
+    let fd = pipe.as_raw_fd();
+    if poll
+        .registry()
+        .register(&mut SourceFd(&fd), IO_TOKEN, mio::Interest::READABLE)
+        .is_err()
+    {
+        return read_pipe_blocking(pipe, cancelled);
+    }
+    let mut events = mio::Events::with_capacity(1);
     let mut buffer = Vec::new();
     let mut chunk = [0u8; keys::PROCESS_IO_CHUNK_BYTES];
     loop {
         if cancelled.load(Ordering::Relaxed) {
-            return buffer;
+            return Vec::new();
+        }
+        match poll.poll(
+            &mut events,
+            Some(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS)),
+        ) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return buffer,
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        if !events.iter().any(|event| event.token() == IO_TOKEN) {
+            continue;
+        }
+        match pipe.read(&mut chunk) {
+            Ok(0) => return buffer,
+            Ok(count) => buffer.extend_from_slice(&chunk[..count]),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock
+                ) =>
+            {
+                continue;
+            }
+            Err(_) => return buffer,
+        }
+    }
+}
+
+/// Reads one pipe to its end with blocking reads, stopping between chunks.
+fn read_pipe_blocking<R: Read>(mut pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; keys::PROCESS_IO_CHUNK_BYTES];
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return Vec::new();
         }
         match pipe.read(&mut chunk) {
             Ok(0) => return buffer,
             Ok(count) => {
                 if cancelled.load(Ordering::Relaxed) {
-                    return buffer;
+                    return Vec::new();
                 }
                 buffer.extend_from_slice(&chunk[..count]);
             }
@@ -747,6 +868,12 @@ fn read_pipe_to_end<R: Read>(mut pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
             Err(_) => return buffer,
         }
     }
+}
+
+/// Reads one pipe to its end on non-unix platforms.
+#[cfg(not(unix))]
+fn read_pipe_to_end<R: Read>(pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
+    read_pipe_blocking(pipe, cancelled)
 }
 
 /// Builds the timeout failure for one process.
@@ -825,8 +952,9 @@ fn ensure_thread_finished<T>(
 /// Collects one finished child's output, honouring the deadline throughout.
 ///
 /// A descendant that inherited an output pipe can outlive the child and
-/// keep a reader thread blocked past EOF; the join therefore stops at the
-/// deadline instead of waiting forever, matching subprocess timeouts.
+/// keep a reader thread past EOF; the join therefore stops at the deadline
+/// and cancels IO so the threaded readers release their pipes instead of
+/// waiting forever, matching subprocess timeouts.
 fn collect_process_output(
     status: ExitStatus,
     threads: &mut ProcessIoThreads,
@@ -1098,6 +1226,7 @@ fn parse_remote_tar(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
     }
     let mut reader = TarReader::new(data);
     let mut files = BTreeMap::new();
+    let mut extracted_total: usize = 0;
     loop {
         match reader.next_member() {
             Ok(Some(member)) => {
@@ -1105,7 +1234,16 @@ fn parse_remote_tar(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
                     continue;
                 }
                 if let Some(processed) = process_remote_file_name(&member.name) {
-                    files.insert(processed, extract_tar_member(data, &member));
+                    let content = extract_tar_member(data, &member);
+                    match extracted_total.checked_add(content.len()) {
+                        Some(total) if total <= keys::TAR_EXTRACTION_LIMIT_BYTES => {
+                            extracted_total = total;
+                            files.insert(processed, content);
+                        }
+                        _ => {
+                            files.entry(processed).or_default();
+                        }
+                    }
                 }
             }
             Ok(None) => break,

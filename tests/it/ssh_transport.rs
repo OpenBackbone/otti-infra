@@ -496,6 +496,27 @@ fn parses_tar_cases_like_cpython() {
     }
 }
 
+/// Stops extracting sparse members once the aggregate budget is spent.
+#[test]
+fn enforces_aggregate_sparse_extraction_budget() {
+    let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
+    let (transport, _state) = build_fake_transport(
+        &host,
+        false,
+        vec![Ok(build_output(
+            0,
+            &read_tar_case("pax-sparse-aggregate"),
+            b"",
+        ))],
+    );
+    let files = transport
+        .get_current_files("/opt/homelab", &build_traefik_target())
+        .expect("archive parses");
+    assert_eq!(files["one.bin"].len(), 209_715_200);
+    assert_eq!(files["one.bin"][..3], *b"abc");
+    assert!(files["two.bin"].is_empty());
+}
+
 /// Reads remote files with the exit-3 missing convention.
 #[test]
 fn reads_remote_files() {
@@ -790,18 +811,20 @@ fn times_out_when_descendant_holds_output_pipe() {
     );
 }
 
-/// Times out promptly when a descendant keeps writing to an inherited pipe.
+/// Times out promptly and closes the pipe when a descendant keeps writing.
 #[cfg(unix)]
 #[test]
 fn times_out_when_descendant_keeps_writing() {
     let runner = SystemProcessRunner;
+    let directory = tempfile::tempdir().expect("tempdir");
+    let marker = directory.path().join("pipe-lost");
+    let script = format!(
+        "i=0; while [ $i -lt 50 ]; do /usr/bin/printf x || touch {}; sleep 0.1; i=$((i+1)); done &",
+        marker.display()
+    );
     let started = std::time::Instant::now();
     let outcome = runner.run_command(&ProcessCommand {
-        argv: vec![
-            "sh".to_string(),
-            "-c".to_string(),
-            "for i in $(seq 1 50); do echo x; sleep 0.1; done &".to_string(),
-        ],
+        argv: vec!["sh".to_string(), "-c".to_string(), script],
         stdin_bytes: None,
         working_directory: None,
         timeout_seconds: Some(1),
@@ -816,6 +839,14 @@ fn times_out_when_descendant_keeps_writing() {
         started.elapsed() < std::time::Duration::from_millis(3500),
         "timeout returns promptly instead of waiting for the descendant: {:?}",
         started.elapsed()
+    );
+    let waited = std::time::Instant::now();
+    while !marker.exists() && waited.elapsed() < std::time::Duration::from_secs(3) {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(
+        marker.exists(),
+        "descendant loses its output pipe after cancellation"
     );
 }
 
