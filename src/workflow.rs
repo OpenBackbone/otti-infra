@@ -71,7 +71,7 @@ pub struct HttpWorkflowDispatcher {
     /// Bearer token with workflow-dispatch permission.
     pub token: String,
     /// Requester sending the dispatch and polling requests.
-    pub requester: Box<dyn HttpRequester + Send>,
+    pub requester: Box<dyn HttpRequester + Send + Sync>,
 }
 
 impl HttpWorkflowDispatcher {
@@ -80,7 +80,7 @@ impl HttpWorkflowDispatcher {
         _base_url: String,
         _repository: String,
         _token: String,
-        _requester: Box<dyn HttpRequester + Send>,
+        _requester: Box<dyn HttpRequester + Send + Sync>,
     ) -> Self {
         todo!("workflow dispatcher construction")
     }

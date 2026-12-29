@@ -84,18 +84,11 @@ pub struct ServeHttpRequest {
 
 impl fmt::Debug for ServeHttpRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let headers: Vec<(&String, &str)> = self
-            .headers
-            .iter()
-            .map(|(name, value)| {
-                let shown =
-                    match name.eq_ignore_ascii_case(crate::constant::HTTP_AUTHORIZATION_HEADER) {
-                        true => crate::constant::REDACTED_TOKEN_TEXT,
-                        false => value.as_str(),
-                    };
-                (name, shown)
-            })
-            .collect();
+        let headers = crate::otti_client::get_debug_headers(
+            self.headers
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str())),
+        );
         formatter
             .debug_struct("ServeHttpRequest")
             .field("method", &self.method)
@@ -133,7 +126,10 @@ pub struct ServeState {
     /// Synchronizer of the instance repository.
     pub git_sync: GitSync,
     /// Workflow dispatcher for apply operations, when configured.
-    pub dispatcher: Option<Box<dyn WorkflowDispatcher + Send>>,
+    ///
+    /// Shared behind an `Arc` so background polling threads can own a
+    /// clone while requests keep borrowing the state.
+    pub dispatcher: Option<std::sync::Arc<dyn WorkflowDispatcher + Send + Sync>>,
     /// Labels of targets the op log records as applied.
     pub applied_labels: BTreeSet<String>,
 }

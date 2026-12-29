@@ -31,6 +31,22 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
 }
 
+/// Returns header pairs safe to print, redacting credential values.
+pub(crate) fn get_debug_headers<'a>(
+    headers: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<(&'a str, &'a str)> {
+    headers
+        .into_iter()
+        .map(|(name, value)| {
+            let shown = match name.eq_ignore_ascii_case(keys::HTTP_AUTHORIZATION_HEADER) {
+                true => keys::REDACTED_TOKEN_TEXT,
+                false => value,
+            };
+            (name, shown)
+        })
+        .collect()
+}
+
 impl fmt::Debug for HttpRequest {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -40,7 +56,14 @@ impl fmt::Debug for HttpRequest {
             .field("token", &keys::REDACTED_TOKEN_TEXT)
             .field("body", &self.body)
             .field("timeout_seconds", &self.timeout_seconds)
-            .field("headers", &self.headers)
+            .field(
+                "headers",
+                &get_debug_headers(
+                    self.headers
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.as_str())),
+                ),
+            )
             .finish()
     }
 }
