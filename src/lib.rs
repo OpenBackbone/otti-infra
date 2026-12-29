@@ -1,5 +1,9 @@
 //! Declared-infra engine and service: config, topology, render, apply, serve.
 
+/// Deployment orchestration: apply and SSH diff over target bundles.
+pub mod apply;
+/// Per-target deployment bundles assembled from sources and rendered outputs.
+pub mod bundle;
 /// Instance config loading and validation.
 pub mod config;
 /// Every fixed key, name and format of one instance config.
@@ -8,11 +12,17 @@ pub mod constant;
 pub mod diff;
 /// Operator-facing config errors.
 pub mod error;
+/// Minimal Otti HTTP client for deployment change records.
+pub mod otti_client;
 /// Core render emitters: SSH, deploy, routes, probes and Otti agents.
 pub mod render_emitters;
 /// Ingress render emitters: Caddy, Traefik, Authelia and Compose overrides.
 pub mod render_ingress;
 /// Workload render emitters: env files, Compose overrides and observability.
 pub mod render_workloads;
+/// SSH transport, deterministic bundle staging and remote command helpers.
+pub mod ssh_transport;
+/// First-class workload teardown with an explicit data disposition.
+pub mod teardown;
 /// Deployment target resolution from a validated config.
 pub mod topology;

@@ -1170,3 +1170,5 @@ pub const UNIFIED_DIFF_CONTEXT_LINES: usize = 3;
 pub const DIFF_AUTOJUNK_MINIMUM_LENGTH: usize = 200;
 /// Divisor of the difflib autojunk popularity threshold.
 pub const DIFF_AUTOJUNK_DIVISOR: usize = 100;
+/// Default remote bundle root directory of the deployment runner.
+pub const DEFAULT_REMOTE_DIR: &str = "/opt/homelab";
