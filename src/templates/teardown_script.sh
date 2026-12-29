@@ -4,6 +4,7 @@ workloads_root={workloads_root}
 dir={directory}
 data_root={data_root}
 data={data_directory}
+bundle_name={bundle_name}
 if $PRIV test -L "$root"; then
   echo 'refusing symlink remote root directory' >&2
   exit 2
@@ -25,9 +26,17 @@ if $PRIV test -L "$data"; then
   exit 2
 fi
 bundle_exists=
-if $PRIV test -e "$dir"; then
-  bundle_exists=1
-elif $PRIV test ! -e "$dir"; then
+if $PRIV test -d "$workloads_root"; then
+  listing=$($PRIV ls -A "$workloads_root") || {
+    echo 'cannot inspect bundle directory' >&2
+    exit 2
+  }
+  for entry in $listing; do
+    if [ "$entry" = "$bundle_name" ]; then
+      bundle_exists=1
+    fi
+  done
+elif $PRIV test ! -e "$workloads_root" && $PRIV test -d "$root"; then
   bundle_exists=
 else
   echo 'cannot inspect bundle directory' >&2

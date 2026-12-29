@@ -512,6 +512,27 @@ fn run_fixture_retain_teardown(
     )
 }
 
+/// Executes a retain teardown script with a fresh fixture data directory.
+fn run_retain_with_fresh_data(
+    directory: &std::path::Path,
+    remote_root: &std::path::Path,
+) -> (bool, String, String, String) {
+    let data_root = directory.join("data");
+    create_data_directory(&data_root);
+    run_retain_teardown_script(directory, remote_root, &data_root, "0")
+}
+
+/// Asserts one script execution refused before compose could run.
+fn assert_script_refused(result: (bool, String, String, String), expected: &str) {
+    let (success, _stdout, stderr, docker_log) = result;
+    assert!(!success);
+    assert!(stderr.contains(expected), "{stderr}");
+    assert!(
+        !docker_log.split('\n').any(|line| line == "down"),
+        "compose never ran: {docker_log}"
+    );
+}
+
 /// Refuses execution when the workloads parent is a symlink.
 #[test]
 fn script_refuses_symlinked_workloads_parent() {
@@ -525,24 +546,13 @@ fn script_refuses_symlinked_workloads_parent() {
         remote_root.join(otti_infra::constant::WORKLOAD_REMOTE_KIND),
     )
     .expect("workloads symlink creates");
-    let data_root = directory.path().join("data");
-    create_data_directory(&data_root);
-    let (success, _stdout, stderr, docker_log) =
-        run_retain_teardown_script(directory.path(), &remote_root, &data_root, "0");
-    assert!(!success);
-    assert!(
-        stderr.contains("refusing symlink workloads directory"),
-        "{stderr}"
-    );
+    let result = run_retain_with_fresh_data(directory.path(), &remote_root);
+    assert_script_refused(result, "refusing symlink workloads directory");
     assert!(
         bundle
             .join(otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0])
             .exists(),
         "bundle untouched behind symlink"
-    );
-    assert!(
-        !docker_log.split('\n').any(|line| line == "down"),
-        "compose never ran: {docker_log}"
     );
 }
 
@@ -582,7 +592,7 @@ fn script_fails_closed_without_compose_file() {
 #[test]
 fn script_fails_closed_when_inspection_fails() {
     let fixture = build_behavior_fixture();
-    let (success, _stdout, stderr, docker_log) = run_teardown_script(
+    let result = run_teardown_script(
         fixture.directory.path(),
         &fixture.remote_root,
         &fixture.data_root,
@@ -590,19 +600,21 @@ fn script_fails_closed_when_inspection_fails() {
         "0",
         test_keys::TEARDOWN_FAILING_SUDO_STUB_NAME,
     );
-    assert!(!success);
-    assert!(
-        stderr.contains("cannot inspect bundle directory"),
-        "{stderr}"
-    );
+    assert_script_refused(result, "cannot inspect bundle directory");
     assert!(
         fixture.bundle.exists(),
         "bundle survives inspection failure"
     );
-    assert!(
-        !docker_log.split('\n').any(|line| line == "down"),
-        "compose never ran: {docker_log}"
-    );
+}
+
+/// Fails closed when a bundle ancestor is a regular file, not a directory.
+#[test]
+fn script_fails_closed_with_file_ancestor() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    std::fs::write(directory.path().join("opt"), "not a directory\n").expect("ancestor writes");
+    let remote_root = directory.path().join("opt").join("homelab");
+    let result = run_retain_with_fresh_data(directory.path(), &remote_root);
+    assert_script_refused(result, "cannot inspect bundle directory");
 }
 
 /// Removes the bundle once and stays successful on a repeated teardown.

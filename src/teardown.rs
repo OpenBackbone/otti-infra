@@ -205,6 +205,10 @@ pub fn build_teardown_script_with_data_root(
                 &quote_shell_value(data_root_text),
             ),
             (
+                keys::BUNDLE_NAME_PLACEHOLDER,
+                &quote_shell_value(&target.name),
+            ),
+            (
                 keys::DATA_DIRECTORY_PLACEHOLDER,
                 &quote_shell_value(&data_directory),
             ),
