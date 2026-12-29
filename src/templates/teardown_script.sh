@@ -5,6 +5,23 @@ dir={directory}
 data_root={data_root}
 data={data_directory}
 bundle_name={bundle_name}
+workloads_name={workloads_name}
+contains_entry() {
+  saved_ifs=$IFS
+  IFS='
+'
+  set -f
+  for entry in $1; do
+    if [ "$entry" = "$2" ]; then
+      IFS=$saved_ifs
+      set +f
+      return 0
+    fi
+  done
+  IFS=$saved_ifs
+  set +f
+  return 1
+}
 if $PRIV test -L "$root"; then
   echo 'refusing symlink remote root directory' >&2
   exit 2
@@ -31,12 +48,18 @@ if $PRIV test -d "$workloads_root"; then
     echo 'cannot inspect bundle directory' >&2
     exit 2
   }
-  for entry in $listing; do
-    if [ "$entry" = "$bundle_name" ]; then
-      bundle_exists=1
-    fi
-  done
-elif $PRIV test ! -e "$workloads_root" && $PRIV test -d "$root"; then
+  if contains_entry "$listing" "$bundle_name"; then
+    bundle_exists=1
+  fi
+elif $PRIV test -d "$root"; then
+  listing=$($PRIV ls -A "$root") || {
+    echo 'cannot inspect bundle directory' >&2
+    exit 2
+  }
+  if contains_entry "$listing" "$workloads_name"; then
+    echo 'cannot inspect bundle directory' >&2
+    exit 2
+  fi
   bundle_exists=
 else
   echo 'cannot inspect bundle directory' >&2

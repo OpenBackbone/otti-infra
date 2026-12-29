@@ -617,6 +617,49 @@ fn script_fails_closed_with_file_ancestor() {
     assert_script_refused(result, "cannot inspect bundle directory");
 }
 
+/// Fails closed when the workloads directory cannot be listed.
+#[test]
+fn script_fails_closed_when_workloads_unlistable() {
+    let fixture = build_behavior_fixture();
+    let workloads_root = fixture
+        .remote_root
+        .join(otti_infra::constant::WORKLOAD_REMOTE_KIND);
+    std::fs::set_permissions(
+        &workloads_root,
+        std::fs::Permissions::from_mode(test_keys::UNREADABLE_DIRECTORY_MODE),
+    )
+    .expect("workloads chmod");
+    let result = run_fixture_retain_teardown(&fixture, "0");
+    std::fs::set_permissions(
+        &workloads_root,
+        std::fs::Permissions::from_mode(otti_infra::constant::BUNDLE_EXECUTABLE_MODE),
+    )
+    .expect("workloads chmod restore");
+    assert_script_refused(result, "cannot inspect bundle directory");
+    assert!(fixture.bundle.exists(), "bundle survives listing failure");
+}
+
+/// Does not mistake glob or space entries for the missing bundle directory.
+#[test]
+fn script_ignores_glob_and_space_entries_when_bundle_absent() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let remote_root = directory.path().join("opt").join("homelab");
+    let workloads_root = remote_root.join(otti_infra::constant::WORKLOAD_REMOTE_KIND);
+    std::fs::create_dir_all(&workloads_root).expect("workloads creates");
+    std::fs::write(workloads_root.join("*"), "star\n").expect("star entry writes");
+    std::fs::write(workloads_root.join("demo backup"), "space\n").expect("space entry writes");
+    let result = run_retain_with_fresh_data(directory.path(), &remote_root);
+    assert!(result.0, "absent bundle teardown succeeds: {}", result.2);
+    assert!(
+        workloads_root.join("*").exists(),
+        "unrelated entries untouched"
+    );
+    assert!(
+        workloads_root.join("demo backup").exists(),
+        "space entry untouched"
+    );
+}
+
 /// Removes the bundle once and stays successful on a repeated teardown.
 #[test]
 fn script_teardown_is_idempotent() {

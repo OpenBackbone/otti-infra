@@ -2232,3 +2232,5 @@ pub const TEARDOWN_REFUSE_KIND_MESSAGE: &str =
     "refusing to tear down target `{name}` with unknown kind `{kind}`";
 /// Placeholder of the bundle directory name in templated scripts.
 pub const BUNDLE_NAME_PLACEHOLDER: &str = "{bundle_name}";
+/// Placeholder of the workloads directory name in templated scripts.
+pub const WORKLOADS_NAME_PLACEHOLDER: &str = "{workloads_name}";

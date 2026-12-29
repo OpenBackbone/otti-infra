@@ -283,3 +283,5 @@ pub const TEARDOWN_SUDO_STUB_NAME: &str = "sudo";
 pub const TEARDOWN_STUB_NAMES: [&str; 3] = ["id", TEARDOWN_SUDO_STUB_NAME, "docker"];
 /// Failing sudo stub fixture name for inspection-failure regression tests.
 pub const TEARDOWN_FAILING_SUDO_STUB_NAME: &str = "sudo-failing";
+/// Permissions of one directory the listing test cannot read.
+pub const UNREADABLE_DIRECTORY_MODE: u32 = 0o000;
