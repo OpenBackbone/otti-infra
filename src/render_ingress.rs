@@ -7,9 +7,9 @@ use crate::config::{Config, get_route_documents};
 use crate::constant as keys;
 use crate::error::{ConfigError, OutputError, RenderError, fail};
 use crate::render_emitters::{
-    RenderedOutputs, address_value, build_templated_text, format_json_document, get_field_value,
-    get_role_host, get_role_host_id, get_string_field, route_target_url, route_upstream,
-    yaml_document_text,
+    RenderedOutputs, address_value, build_route_by_name, build_templated_text,
+    format_json_document, get_field_value, get_role_host, get_role_host_id, get_string_field,
+    route_target_url, route_upstream, yaml_document_text,
 };
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -814,18 +814,6 @@ fn append_oidc_identity_providers(
         )]),
     );
     Ok(())
-}
-
-/// Maps route names to their route documents.
-fn build_route_by_name(config: &Config) -> BTreeMap<String, Value> {
-    let mut route_by_name = BTreeMap::new();
-    for route in get_routes_documents(config) {
-        let name = get_field_value(&route, keys::NAME_KEY);
-        if let Some(name) = name.as_str() {
-            route_by_name.insert(name.to_string(), route.clone());
-        }
-    }
-    route_by_name
 }
 
 /// Builds the OIDC provider document for the configured clients.

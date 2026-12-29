@@ -1757,20 +1757,32 @@ fn process_pax_sparse_headers(
                 .map(|pair| (pair[0], pair[1]))
                 .collect(),
         );
-    } else if find_pax_header(headers, keys::TAR_PAX_SPARSE_SIZE_KEYWORD.as_bytes()).is_some() {
+        return Ok(());
+    }
+    let has_sparse_size =
+        find_pax_header(headers, keys::TAR_PAX_SPARSE_SIZE_KEYWORD.as_bytes()).is_some();
+    let is_sparse_10 = find_pax_header(headers, keys::TAR_PAX_SPARSE_MAJOR_KEYWORD.as_bytes())
+        == Some(keys::TAR_SPARSE_VERSION_10_MAJOR)
+        && find_pax_header(headers, keys::TAR_PAX_SPARSE_MINOR_KEYWORD.as_bytes())
+            == Some(keys::TAR_SPARSE_VERSION_10_MINOR);
+    if has_sparse_size {
         let mut offsets = Vec::new();
         let mut numbytes_values = Vec::new();
         for (keyword, value) in records {
-            if keyword == keys::TAR_PAX_SPARSE_OFFSET_KEYWORD {
-                offsets.push(
-                    parse_python_integer(value)
-                        .ok_or_else(TarHeaderError::build_invalid_header_error)?,
-                );
-            } else if keyword == keys::TAR_PAX_SPARSE_NUMBYTES_KEYWORD {
-                numbytes_values.push(
-                    parse_python_integer(value)
-                        .ok_or_else(TarHeaderError::build_invalid_header_error)?,
-                );
+            match keyword.as_str() {
+                keys::TAR_PAX_SPARSE_OFFSET_KEYWORD => {
+                    offsets.push(
+                        parse_python_integer(value)
+                            .ok_or_else(TarHeaderError::build_invalid_header_error)?,
+                    );
+                }
+                keys::TAR_PAX_SPARSE_NUMBYTES_KEYWORD => {
+                    numbytes_values.push(
+                        parse_python_integer(value)
+                            .ok_or_else(TarHeaderError::build_invalid_header_error)?,
+                    );
+                }
+                _ => {}
             }
         }
         next.sparse_segments = Some(
@@ -1780,11 +1792,9 @@ fn process_pax_sparse_headers(
                 .map(|pair| (pair.0, pair.1))
                 .collect(),
         );
-    } else if find_pax_header(headers, keys::TAR_PAX_SPARSE_MAJOR_KEYWORD.as_bytes())
-        == Some(keys::TAR_SPARSE_VERSION_10_MAJOR)
-        && find_pax_header(headers, keys::TAR_PAX_SPARSE_MINOR_KEYWORD.as_bytes())
-            == Some(keys::TAR_SPARSE_VERSION_10_MINOR)
-    {
+        return Ok(());
+    }
+    if is_sparse_10 {
         next.sparse_segments = Some(reader.read_sparse_map_10()?);
         next.offset_data = reader.position;
     }
@@ -1797,17 +1807,19 @@ fn apply_pax_headers(
     headers: &[(String, String)],
 ) -> Result<(), TarHeaderError> {
     for (keyword, value) in headers {
-        if keyword == keys::TAR_PAX_SPARSE_NAME_KEYWORD {
-            member.name = value.clone();
-        } else if keyword == keys::TAR_PAX_SPARSE_SIZE_KEYWORD
-            || keyword == keys::TAR_PAX_SPARSE_REALSIZE_KEYWORD
-        {
-            member.size = parse_python_integer(value)
-                .ok_or_else(TarHeaderError::build_invalid_header_error)?;
-        } else if keyword == keys::PATH_KEY {
-            member.name = value.trim_end_matches(keys::PATH_SEPARATOR).to_string();
-        } else if keyword.as_bytes() == keys::TAR_PAX_SIZE_KEYWORD {
-            member.size = parse_python_integer(value).unwrap_or(0);
+        match keyword.as_str() {
+            keys::TAR_PAX_SPARSE_NAME_KEYWORD => member.name = value.clone(),
+            keys::TAR_PAX_SPARSE_SIZE_KEYWORD | keys::TAR_PAX_SPARSE_REALSIZE_KEYWORD => {
+                member.size = parse_python_integer(value)
+                    .ok_or_else(TarHeaderError::build_invalid_header_error)?;
+            }
+            keys::PATH_KEY => {
+                member.name = value.trim_end_matches(keys::PATH_SEPARATOR).to_string();
+            }
+            _ if keyword.as_bytes() == keys::TAR_PAX_SIZE_KEYWORD => {
+                member.size = parse_python_integer(value).unwrap_or(0);
+            }
+            _ => {}
         }
     }
     Ok(())
@@ -1922,13 +1934,12 @@ fn tar_checksum(block: &[u8], signed: bool) -> i128 {
         keys::TAR_CHECKSUM_OFFSET..keys::TAR_CHECKSUM_OFFSET + keys::TAR_SHORT_FIELD_SIZE;
     let mut total: i128 = 0;
     for (index, byte) in block.iter().enumerate() {
-        if checksum_range.contains(&index) {
-            total += 32;
-        } else if signed {
-            total += i128::from(*byte as i8);
-        } else {
-            total += i128::from(*byte);
-        }
+        let contribution = match (checksum_range.contains(&index), signed) {
+            (true, _) => keys::TAR_CHECKSUM_SPACE_BYTE,
+            (false, true) => i128::from(*byte as i8),
+            (false, false) => i128::from(*byte),
+        };
+        total += contribution;
     }
     total
 }

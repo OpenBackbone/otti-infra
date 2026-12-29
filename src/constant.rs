@@ -486,6 +486,8 @@ pub const RESERVED_TRAEFIK_FILE_NAMES: [&str; 2] = ["edge", "dashboard"];
 pub(crate) static SCHEMA_VALIDATORS: OnceLock<
     Mutex<BTreeMap<String, std::sync::Arc<jsonschema::Validator>>>,
 > = OnceLock::new();
+/// Fallback empty object returned for a role with no matching host document.
+pub(crate) static EMPTY_HOST: OnceLock<serde_json::Value> = OnceLock::new();
 /// Cache of the compiled image registry pattern.
 pub(crate) static IMAGE_REGISTRY_CACHE: OnceLock<regex::Regex> = OnceLock::new();
 /// Cache of the compiled image repository component pattern.
@@ -1315,6 +1317,8 @@ pub const TAR_SIZE_OFFSET: usize = TAR_GID_OFFSET + TAR_SHORT_FIELD_SIZE;
 pub const TAR_MTIME_OFFSET: usize = TAR_SIZE_OFFSET + TAR_LONG_FIELD_SIZE;
 /// Offset of the tar checksum field.
 pub const TAR_CHECKSUM_OFFSET: usize = TAR_MTIME_OFFSET + TAR_LONG_FIELD_SIZE;
+/// ASCII space byte substituted for the tar header checksum field during hashing.
+pub const TAR_CHECKSUM_SPACE_BYTE: i128 = b' ' as i128;
 /// Offset of the tar type flag.
 pub const TAR_TYPE_OFFSET: usize = TAR_CHECKSUM_OFFSET + TAR_SHORT_FIELD_SIZE;
 /// Offset of the tar magic field.
@@ -1739,12 +1743,6 @@ pub const UTF8_DECODE_BYTE_PREFIX: &str = "byte 0x";
 pub const UTF8_DECODE_BYTES_PREFIX: &str = "bytes in position ";
 /// Position separator of Python utf-8 decode error messages.
 pub const UTF8_DECODE_POSITION_SEPARATOR: &str = " in position ";
-/// Reason of an undecodable utf-8 lead byte.
-pub const UTF8_INVALID_START_BYTE_REASON: &str = "invalid start byte";
-/// Reason of a broken utf-8 continuation sequence.
-pub const UTF8_INVALID_CONTINUATION_BYTE_REASON: &str = "invalid continuation byte";
-/// Reason of a truncated utf-8 sequence at the end of the data.
-pub const UTF8_UNEXPECTED_END_REASON: &str = "unexpected end of data";
 /// Continuation bytes of utf-8 sequences.
 pub const UTF8_CONTINUATION_RANGE: std::ops::RangeInclusive<u8> = 0x80..=0xBF;
 /// Second bytes allowed after a 0xE0 lead byte.
@@ -2268,9 +2266,6 @@ pub const OP_LOG_SERIALIZE_MESSAGE: &str = "cannot serialize op log entry: {erro
 pub const OP_LOG_CONTENT_WRITE_MESSAGE: &str = "{path}: cannot write content artifact: {error}";
 /// Error template when a content artifact cannot be read back.
 pub const OP_LOG_CONTENT_READ_MESSAGE: &str = "{path}: cannot read content artifact: {error}";
-/// Error template when stored content does not match its address.
-pub const OP_LOG_CONTENT_CONFLICT_MESSAGE: &str =
-    "{path}: stored content does not match its content address";
 /// Error template when a stored content artifact is not a regular file.
 pub const OP_LOG_CONTENT_NOT_REGULAR_MESSAGE: &str =
     "{path}: content artifact is not a regular file";

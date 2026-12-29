@@ -464,7 +464,7 @@ fn validate_utf8_like_python(bytes: &[u8]) -> Result<(), String> {
                 index,
                 index + 1,
                 lead,
-                keys::UTF8_INVALID_START_BYTE_REASON,
+                keys::INVALID_START_BYTE_REASON,
             ));
         };
         for offset in 1..width {
@@ -473,7 +473,7 @@ fn validate_utf8_like_python(bytes: &[u8]) -> Result<(), String> {
                     index,
                     bytes.len(),
                     lead,
-                    keys::UTF8_UNEXPECTED_END_REASON,
+                    keys::UNEXPECTED_END_OF_DATA_REASON,
                 ));
             };
             let in_range = if offset == 1 {
@@ -486,7 +486,7 @@ fn validate_utf8_like_python(bytes: &[u8]) -> Result<(), String> {
                     index,
                     index + offset,
                     lead,
-                    keys::UTF8_INVALID_CONTINUATION_BYTE_REASON,
+                    keys::INVALID_CONTINUATION_BYTE_REASON,
                 ));
             }
         }
