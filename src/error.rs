@@ -29,6 +29,106 @@ impl OutputError {
     }
 }
 
+/// One invalid deployment bundle error, like Python `BundleError`.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct BundleError(pub String);
+
+impl BundleError {
+    /// Builds one bundle error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One invalid environment file error, like Python `EnvError`.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct EnvError(pub String);
+
+impl EnvError {
+    /// Builds one env error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One SSH or remote command failure, like Python `TransportError`.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct TransportError(pub String);
+
+impl TransportError {
+    /// Builds one transport error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One Otti HTTP API failure, like Python `OttiError`.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct OttiError {
+    /// The operator-facing failure message.
+    pub message: String,
+    /// Whether Otti rejected a change with `409 change_conflict`.
+    pub conflict: bool,
+}
+
+impl OttiError {
+    /// Builds one Otti error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            conflict: false,
+        }
+    }
+
+    /// Builds one change-conflict Otti error from its message.
+    pub fn new_conflict(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            conflict: true,
+        }
+    }
+}
+
+/// One deployment target selection or remote apply failure, like Python `ApplyError`.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ApplyError(pub String);
+
+impl ApplyError {
+    /// Builds one apply error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl From<BundleError> for ApplyError {
+    fn from(error: BundleError) -> Self {
+        Self(error.0)
+    }
+}
+
+impl From<EnvError> for ApplyError {
+    fn from(error: EnvError) -> Self {
+        Self(error.0)
+    }
+}
+
+impl From<TransportError> for ApplyError {
+    fn from(error: TransportError) -> Self {
+        Self(error.0)
+    }
+}
+
+impl From<OttiError> for ApplyError {
+    fn from(error: OttiError) -> Self {
+        Self(error.message)
+    }
+}
+
 /// One render failure, preserving the config/output error category.
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
