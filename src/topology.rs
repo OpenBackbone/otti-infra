@@ -209,7 +209,11 @@ fn validate_workload_mode(
     config: &Config,
     project: &str,
     include_manual: bool,
+    allow_removal_modes: bool,
 ) -> Result<(), ConfigError> {
+    if allow_removal_modes {
+        return Ok(());
+    }
     let mode = get_workload_mode(config, project);
     if mode == keys::WORKLOAD_MODE_SCAFFOLD {
         return Err(build_named_message(
@@ -572,6 +576,7 @@ fn add_selected_projects(
     selection: &TargetSelection,
     selected: &mut HashSet<(String, String)>,
     pipeline_names: &[String],
+    allow_removal_modes: bool,
 ) -> Result<bool, ConfigError> {
     let mut explicit_selection = false;
     if selection.all_workloads {
@@ -585,7 +590,12 @@ fn add_selected_projects(
         if !config.workloads.contains_key(project) {
             return Err(build_named_message(keys::UNKNOWN_WORKLOAD_MESSAGE, project));
         }
-        validate_workload_mode(config, project, selection.include_manual)?;
+        validate_workload_mode(
+            config,
+            project,
+            selection.include_manual,
+            allow_removal_modes,
+        )?;
         selected.insert((keys::TARGET_KIND_WORKLOAD.to_string(), project.clone()));
     }
     Ok(explicit_selection)
@@ -651,6 +661,7 @@ fn build_selected_targets(
     selection: &TargetSelection,
     selected: &HashSet<(String, String)>,
     ingress_map: &BTreeMap<String, Target>,
+    allow_removal_modes: bool,
 ) -> Result<Vec<Target>, ConfigError> {
     let mut targets: Vec<Target> = Vec::new();
     for (kind, name) in selected {
@@ -658,7 +669,7 @@ fn build_selected_targets(
             if !config.workloads.contains_key(name) {
                 continue;
             }
-            validate_workload_mode(config, name, selection.include_manual)?;
+            validate_workload_mode(config, name, selection.include_manual, allow_removal_modes)?;
             targets.push(build_workload_target(config, name));
             continue;
         }
@@ -726,13 +737,39 @@ pub fn resolve_targets(
     config: &Config,
     selection: &TargetSelection,
 ) -> Result<Vec<Target>, ConfigError> {
+    resolve_targets_with_removal_modes(config, selection, false)
+}
+
+/// Resolves removal (teardown) targets: workloads gates on apply modes.
+///
+/// Decommission scaffolds a workload first, tears it down, then deletes
+/// its config, so teardown must admit `scaffold` (and `manual`) workloads
+/// that apply resolution rejects. Everything else — unknown names,
+/// hosts, exclusions, ordering — matches [`resolve_targets`].
+pub(crate) fn resolve_removal_targets(
+    config: &Config,
+    selection: &TargetSelection,
+) -> Result<Vec<Target>, ConfigError> {
+    resolve_targets_with_removal_modes(config, selection, true)
+}
+
+fn resolve_targets_with_removal_modes(
+    config: &Config,
+    selection: &TargetSelection,
+    allow_removal_modes: bool,
+) -> Result<Vec<Target>, ConfigError> {
     validate_scope(selection)?;
     let ingress_map = build_ingress_target_map(config);
     let pipeline_names = get_pipeline_workload_names(config);
     let resolved_root = resolve_repository_root(selection.repository_root.as_deref());
     let mut selected: HashSet<(String, String)> = HashSet::new();
-    let mut explicit_selection =
-        add_selected_projects(config, selection, &mut selected, &pipeline_names)?;
+    let mut explicit_selection = add_selected_projects(
+        config,
+        selection,
+        &mut selected,
+        &pipeline_names,
+        allow_removal_modes,
+    )?;
     if add_selected_ingress(selection, &ingress_map, &mut selected)? {
         explicit_selection = true;
     }
@@ -754,7 +791,13 @@ pub fn resolve_targets(
     if !explicit_selection && selection.hosts.is_empty() {
         return Err(fail(keys::NO_TARGETS_SELECTED_MESSAGE));
     }
-    let mut targets = build_selected_targets(config, selection, &selected, &ingress_map)?;
+    let mut targets = build_selected_targets(
+        config,
+        selection,
+        &selected,
+        &ingress_map,
+        allow_removal_modes,
+    )?;
     filter_targets(&mut targets, selection, &selected_hosts);
     targets.sort_by(compare_targets);
     Ok(targets)

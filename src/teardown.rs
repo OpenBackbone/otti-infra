@@ -18,7 +18,7 @@ use crate::ssh_transport::{
     RemoteTransport, SystemProcessRunner, build_remote_preamble, get_target_directory,
     quote_shell_value,
 };
-use crate::topology::{Target, TargetSelection, resolve_targets};
+use crate::topology::{Target, TargetSelection, resolve_removal_targets};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -83,6 +83,10 @@ impl Default for TeardownArguments {
 }
 
 /// Resolves teardown targets, refusing ingress components and `gitea`.
+///
+/// Removal resolution admits `scaffold` and `manual` workloads (see
+/// `topology::resolve_removal_targets`): decommission scaffolds the
+/// workload, tears it down, then deletes its config.
 pub fn resolve_teardown_targets(
     config: &Config,
     arguments: &TeardownArguments,
@@ -98,7 +102,8 @@ pub fn resolve_teardown_targets(
         changed_files: Vec::new(),
         repository_root: None,
     };
-    let targets = resolve_targets(config, &selection).map_err(|error| ApplyError::new(error.0))?;
+    let targets =
+        resolve_removal_targets(config, &selection).map_err(|error| ApplyError::new(error.0))?;
     refuse_teardown_targets(&targets)?;
     Ok(targets)
 }
