@@ -151,14 +151,49 @@ fn opens_container_id_as_python_str() {
     assert_eq!(id, "[True, None]");
 }
 
-/// Accepts a UTF-8 BOM before the JSON body.
+/// Rejects a BOM-prefixed body like Python text-mode json.loads.
 #[test]
-fn accepts_bom_prefixed_body() {
+fn rejects_bom_prefixed_body_like_python() {
     let (client, _requests) = build_client(vec![ok_fixture("bom_open.json")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("bom body rejected");
+    assert_eq!(
+        error.message,
+        "Otti response for POST /v1/changes is not valid JSON: Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+    );
+}
+
+/// Accepts Python-only numeric literals and big integers as ids.
+#[test]
+fn opens_python_numeric_ids() {
+    let (client, _requests) = build_client(vec![ok_fixture("open_nan_id.json")]);
     let id = client
         .open_change("intent", "actor", &[])
         .expect("open succeeds");
-    assert_eq!(id, "bom-1");
+    assert_eq!(id, "nan");
+
+    let (client, _requests) = build_client(vec![ok_fixture("open_infinity_id.json")]);
+    let id = client
+        .open_change("intent", "actor", &[])
+        .expect("open succeeds");
+    assert_eq!(id, "inf");
+
+    let (client, _requests) = build_client(vec![ok_fixture("open_bigint_id.json")]);
+    let id = client
+        .open_change("intent", "actor", &[])
+        .expect("open succeeds");
+    assert_eq!(id, "123456789012345678901234567890");
+}
+
+/// Renders a halfway float digit case with Python ties-to-even rounding.
+#[test]
+fn opens_tie_float_id_like_python() {
+    let (client, _requests) = build_client(vec![ok_fixture("open_tie_float_id.json")]);
+    let id = client
+        .open_change("intent", "actor", &[])
+        .expect("open succeeds");
+    assert_eq!(id, "1000000000000000.2");
 }
 
 /// Rejects non-object and id-less open responses.
@@ -239,6 +274,20 @@ fn reports_float_conflict_like_python() {
     assert_eq!(
         error.message,
         "Otti change conflict (409 change_conflict) on POST /v1/changes: bad: conflicts=[1e+16,1.0]"
+    );
+}
+
+/// Formats NaN in conflict dumps like Python json.
+#[test]
+fn reports_nan_conflict_like_python() {
+    let (client, _requests) = build_client(vec![error_fixture(409, "nan_conflict.json")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("conflict reported");
+    assert!(error.conflict);
+    assert_eq!(
+        error.message,
+        "Otti change conflict (409 change_conflict) on POST /v1/changes: bad: conflicts=[NaN]"
     );
 }
 
@@ -355,6 +404,57 @@ fn reports_invalid_utf8_like_python() {
     assert_eq!(
         error.message,
         "Otti response for POST /v1/changes is not valid JSON: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"
+    );
+}
+
+/// Reports multi-byte utf-8 spans like the CPython decoder.
+#[test]
+fn reports_invalid_utf8_spans_like_python() {
+    let (client, _requests) = build_client(vec![ok_fixture("invalid_utf8_continuation.txt")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("invalid utf8 reported");
+    assert_eq!(
+        error.message,
+        "Otti response for POST /v1/changes is not valid JSON: 'utf-8' codec can't decode bytes in position 0-1: invalid continuation byte"
+    );
+
+    let (client, _requests) = build_client(vec![ok_fixture("invalid_utf8_truncated.txt")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("invalid utf8 reported");
+    assert_eq!(
+        error.message,
+        "Otti response for POST /v1/changes is not valid JSON: 'utf-8' codec can't decode bytes in position 0-1: unexpected end of data"
+    );
+}
+
+/// Reports a string ending right after a unicode escape like CPython.
+#[test]
+fn reports_unterminated_unicode_escape_like_python() {
+    let (client, _requests) = build_client(vec![ok_fixture("invalid_unterminated_unicode.txt")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("invalid escape reported");
+    assert_eq!(
+        error.message,
+        "Otti response for POST /v1/changes is not valid JSON: Invalid \\uXXXX escape: line 1 column 6 (char 5)"
+    );
+}
+
+/// Bounds parser recursion on deeply nested input instead of overflowing.
+#[test]
+fn bounds_deep_nesting() {
+    let (client, _requests) = build_client(vec![ok_fixture("deep_nesting.txt")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("deep nesting rejected");
+    assert!(
+        error.message.starts_with(
+            "Otti response for POST /v1/changes is not valid JSON: maximum recursion depth exceeded"
+        ),
+        "message: {}",
+        error.message
     );
 }
 

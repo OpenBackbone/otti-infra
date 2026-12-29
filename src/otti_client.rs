@@ -215,16 +215,16 @@ impl OttiClient {
             keys::OTTI_CHANGES_PATH,
             &Value::Object(payload),
         )?;
-        if !response.is_object() {
+        let PythonJsonValue::Table(_) = &response else {
             return Err(OttiError::new(keys::OTTI_OPEN_NOT_OBJECT_MESSAGE));
-        }
-        let mut change_id = response.get(keys::ID_KEY).filter(|value| !value.is_null());
+        };
+        let mut change_id =
+            get_table_member(&response, keys::ID_KEY).filter(|value| !value.is_null());
         if change_id.is_none()
-            && let Some(change) = response
-                .get(keys::CHANGE_KEY)
-                .filter(|value| value.is_object())
+            && let Some(change) =
+                get_table_member(&response, keys::CHANGE_KEY).filter(|value| value.is_table())
         {
-            change_id = change.get(keys::ID_KEY).filter(|value| !value.is_null());
+            change_id = get_table_member(change, keys::ID_KEY).filter(|value| !value.is_null());
         }
         let Some(id_value) = change_id else {
             return Err(OttiError::new(keys::OTTI_OPEN_MISSING_ID_MESSAGE));
@@ -246,11 +246,18 @@ impl OttiClient {
             quoted_id,
             keys::OTTI_CHANGE_CLOSE_SUFFIX
         );
-        self.request_json(keys::HTTP_METHOD_POST, &path, &Value::Object(Map::new()))
+        let document =
+            self.request_json(keys::HTTP_METHOD_POST, &path, &Value::Object(Map::new()))?;
+        Ok(convert_to_serde_value(&document))
     }
 
-    /// Sends one JSON request and returns the decoded JSON response.
-    fn request_json(&self, method: &str, path: &str, payload: &Value) -> Result<Value, OttiError> {
+    /// Sends one JSON request and returns the decoded JSON document.
+    fn request_json(
+        &self,
+        method: &str,
+        path: &str,
+        payload: &Value,
+    ) -> Result<PythonJsonValue, OttiError> {
         let url = format!("{}{}", self.server_url, path);
         let request = HttpRequest {
             method: method.to_string(),
@@ -292,18 +299,12 @@ impl OttiClient {
             )));
         }
         if response.body.is_empty() {
-            return Ok(Value::Object(Map::new()));
+            return Ok(PythonJsonValue::Table(Vec::new()));
         }
         let text = decode_response_text(&response.body)
             .map_err(|message| self.build_invalid_json_error(method, path, &message))?;
-        match serde_json::from_str::<Value>(&text) {
-            Ok(document) => Ok(document),
-            Err(error) => Err(self.build_invalid_json_error(
-                method,
-                path,
-                &find_python_json_error(&text).unwrap_or_else(|| error.to_string()),
-            )),
-        }
+        parse_python_json_document(&text)
+            .map_err(|message| self.build_invalid_json_error(method, path, &message))
     }
 
     /// Describes one error body with the token redacted before truncation,
@@ -344,7 +345,7 @@ fn describe_response_body(body: &[u8], status: Option<u16>) -> String {
     if text.is_empty() {
         return keys::EMPTY_RESPONSE_BODY_MESSAGE.to_string();
     }
-    let document = match serde_json::from_str::<Value>(text) {
+    let document = match parse_python_json_document(text) {
         Ok(document) => document,
         Err(_) => {
             return match status {
@@ -356,19 +357,18 @@ fn describe_response_body(body: &[u8], status: Option<u16>) -> String {
             };
         }
     };
-    if let Value::Object(map) = &document {
+    if let PythonJsonValue::Table(entries) = &document {
         let mut parts: Vec<String> = Vec::new();
         for key in keys::OTTI_RESPONSE_DETAIL_KEYS {
-            if let Some(Value::String(value)) = map.get(key) {
+            if let Some(PythonJsonValue::Text(value)) = lookup_table_entry(entries, key) {
                 let stripped = strip_python_whitespace(value);
                 if !stripped.is_empty() {
                     parts.push(stripped.to_string());
                 }
             }
         }
-        if let Some(conflicts) = map
-            .get(keys::CONFLICTS_KEY)
-            .filter(|value| !value.is_null())
+        if let Some(conflicts) =
+            lookup_table_entry(entries, keys::CONFLICTS_KEY).filter(|value| !value.is_null())
         {
             parts.push(format!(
                 "{}{}",
@@ -383,17 +383,16 @@ fn describe_response_body(body: &[u8], status: Option<u16>) -> String {
     build_python_compact_json(&document)
 }
 
-/// Decodes one successful response body like Python `json.loads` on bytes:
-/// a UTF-8 BOM is skipped and invalid UTF-8 yields a Python decode error.
+/// Decodes one successful response body like Python `json.loads` on text
+/// decoded as UTF-8: invalid UTF-8 yields the CPython codec error wording.
 fn decode_response_text(body: &[u8]) -> Result<String, String> {
-    let text_bytes = body
-        .strip_prefix(keys::UTF8_BOM_BYTES.as_slice())
-        .unwrap_or(body);
-    validate_utf8_like_python(text_bytes)?;
-    Ok(String::from_utf8_lossy(text_bytes).into_owned())
+    validate_utf8_like_python(body)?;
+    Ok(String::from_utf8(body.to_vec()).unwrap_or_default())
 }
 
-/// Validates UTF-8 like the CPython decoder, returning its error wording.
+/// Validates UTF-8 like the CPython decoder, returning its error wording
+/// including byte spans: a valid prefix of a broken sequence is reported
+/// as a range, a single bad byte on its own.
 ///
 /// Sequences encoding UTF-16 surrogates are rejected here although CPython
 /// accepts them: Rust strings cannot represent lone surrogates.
@@ -406,15 +405,21 @@ fn validate_utf8_like_python(bytes: &[u8]) -> Result<(), String> {
             continue;
         }
         let Some((width, second_range)) = get_utf8_sequence_shape(lead) else {
-            return Err(format_utf8_byte_error(
+            return Err(format_utf8_decode_error(
                 index,
+                index + 1,
                 lead,
                 keys::UTF8_INVALID_START_BYTE_REASON,
             ));
         };
         for offset in 1..width {
             let Some(&next) = bytes.get(index + offset) else {
-                break;
+                return Err(format_utf8_decode_error(
+                    index,
+                    bytes.len(),
+                    lead,
+                    keys::UTF8_UNEXPECTED_END_REASON,
+                ));
             };
             let in_range = if offset == 1 {
                 second_range.contains(&next)
@@ -422,15 +427,13 @@ fn validate_utf8_like_python(bytes: &[u8]) -> Result<(), String> {
                 keys::UTF8_CONTINUATION_RANGE.contains(&next)
             };
             if !in_range {
-                return Err(format_utf8_byte_error(
+                return Err(format_utf8_decode_error(
                     index,
+                    index + offset,
                     lead,
                     keys::UTF8_INVALID_CONTINUATION_BYTE_REASON,
                 ));
             }
-        }
-        if index + width > bytes.len() {
-            return Err(format_utf8_range_error(index, bytes.len() - 1));
         }
         index += width;
     }
@@ -444,66 +447,54 @@ fn is_ascii_byte(byte: u8) -> bool {
 
 /// Returns the width and second-byte range of one utf-8 sequence.
 fn get_utf8_sequence_shape(lead: u8) -> Option<(usize, std::ops::RangeInclusive<u8>)> {
-    if keys::UTF8_TWO_BYTE_LEAD_RANGE.contains(&lead) {
-        Some((2, keys::UTF8_CONTINUATION_RANGE.clone()))
-    } else if keys::UTF8_THREE_BYTE_LEAD_RANGE.contains(&lead) {
-        let second_range = match lead {
-            0xE0 => keys::UTF8_E0_SECOND_RANGE.clone(),
-            0xED => keys::UTF8_ED_SECOND_RANGE.clone(),
-            _ => keys::UTF8_CONTINUATION_RANGE.clone(),
-        };
-        Some((3, second_range))
-    } else if keys::UTF8_FOUR_BYTE_LEAD_RANGE.contains(&lead) {
-        let second_range = match lead {
-            0xF0 => keys::UTF8_F0_SECOND_RANGE.clone(),
-            0xF4 => keys::UTF8_F4_SECOND_RANGE.clone(),
-            _ => keys::UTF8_CONTINUATION_RANGE.clone(),
-        };
-        Some((4, second_range))
-    } else {
-        None
+    match lead {
+        0xC2..=0xDF => Some((2, keys::UTF8_CONTINUATION_RANGE.clone())),
+        0xE0 => Some((3, keys::UTF8_E0_SECOND_RANGE.clone())),
+        0xE1..=0xEC => Some((3, keys::UTF8_CONTINUATION_RANGE.clone())),
+        0xED => Some((3, keys::UTF8_ED_SECOND_RANGE.clone())),
+        0xEE..=0xEF => Some((3, keys::UTF8_CONTINUATION_RANGE.clone())),
+        0xF0 => Some((4, keys::UTF8_F0_SECOND_RANGE.clone())),
+        0xF1..=0xF3 => Some((4, keys::UTF8_CONTINUATION_RANGE.clone())),
+        0xF4 => Some((4, keys::UTF8_F4_SECOND_RANGE.clone())),
+        _ => None,
     }
 }
 
-/// Formats one single-byte Python utf-8 decode error.
-fn format_utf8_byte_error(position: usize, byte: u8, reason: &str) -> String {
-    format!(
-        "{}{}{}{}{}{}{}",
-        keys::UTF8_DECODE_ERROR_PREFIX,
-        keys::UTF8_DECODE_BYTE_PREFIX,
-        format_byte_hex(byte),
-        keys::UTF8_DECODE_POSITION_SEPARATOR,
-        position,
-        keys::COLON_SPACE,
-        reason
-    )
-}
-
-/// Formats one truncated-sequence Python utf-8 decode error.
-fn format_utf8_range_error(start: usize, end: usize) -> String {
-    format!(
-        "{}{}{}{}{}{}{}{}{}",
-        keys::UTF8_DECODE_ERROR_PREFIX,
-        keys::UTF8_DECODE_BYTES_PREFIX,
-        start,
-        keys::NEGATIVE_SIGN,
-        end,
-        keys::UTF8_DECODE_POSITION_SEPARATOR,
-        start,
-        keys::COLON_SPACE,
-        keys::UTF8_UNEXPECTED_END_REASON
-    )
+/// Formats one Python utf-8 decode error over a byte span.
+fn format_utf8_decode_error(
+    start: usize,
+    end_exclusive: usize,
+    first_byte: u8,
+    reason: &str,
+) -> String {
+    let mut message = String::new();
+    message.push_str(keys::UTF8_DECODE_ERROR_PREFIX);
+    if end_exclusive - start == 1 {
+        message.push_str(keys::UTF8_DECODE_BYTE_PREFIX);
+        message.push_str(&format_byte_hex(first_byte));
+        message.push_str(keys::UTF8_DECODE_POSITION_SEPARATOR);
+        message.push_str(&start.to_string());
+    } else {
+        message.push_str(keys::UTF8_DECODE_BYTES_PREFIX);
+        message.push_str(&start.to_string());
+        message.push_str(keys::NEGATIVE_SIGN);
+        message.push_str(&(end_exclusive - 1).to_string());
+    }
+    message.push_str(keys::COLON_SPACE);
+    message.push_str(reason);
+    message
 }
 
 /// Formats one byte as lowercase hex without a leading zero digit.
 fn format_byte_hex(byte: u8) -> String {
     let high = get_lowercase_hex_digit(u32::from(byte >> 4));
     let low = get_lowercase_hex_digit(u32::from(byte) & keys::JSON_HEX_NIBBLE_MASK);
-    if high == b'0' {
-        (low as char).to_string()
-    } else {
-        format!("{}{}", high as char, low as char)
+    let mut text = String::new();
+    if high != b'0' {
+        text.push(high as char);
     }
+    text.push(low as char);
+    text
 }
 
 /// Truncates one text to a character limit, like Python string slicing.
@@ -511,150 +502,395 @@ fn truncate_characters(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// Renders one JSON value the way Python `str()` would.
-fn convert_value_to_python_str(value: &Value) -> String {
+/// One JSON document value with Python semantics: arbitrary-precision
+/// integers (kept as decimal text) and non-finite floats are preserved,
+/// unlike serde_json's `Value`.
+#[derive(Debug, Clone, PartialEq)]
+enum PythonJsonValue {
+    /// JSON null.
+    Null,
+    /// JSON boolean.
+    Bool(bool),
+    /// JSON integer as normalized decimal text.
+    Integer(String),
+    /// JSON float (including NaN and infinities, like Python).
+    Float(f64),
+    /// JSON string.
+    Text(String),
+    /// JSON array.
+    List(Vec<PythonJsonValue>),
+    /// JSON object with document order and Python dict semantics.
+    Table(Vec<(String, PythonJsonValue)>),
+}
+
+impl PythonJsonValue {
+    /// Returns whether the value is JSON null.
+    fn is_null(&self) -> bool {
+        matches!(self, PythonJsonValue::Null)
+    }
+
+    /// Returns whether the value is a JSON object.
+    fn is_table(&self) -> bool {
+        matches!(self, PythonJsonValue::Table(_))
+    }
+}
+
+/// Returns one member of a table value by key.
+fn get_table_member<'a>(value: &'a PythonJsonValue, key: &str) -> Option<&'a PythonJsonValue> {
     match value {
-        Value::String(text) => text.clone(),
+        PythonJsonValue::Table(entries) => lookup_table_entry(entries, key),
+        _ => None,
+    }
+}
+
+/// Returns one entry value from a table's entries by key.
+fn lookup_table_entry<'a>(
+    entries: &'a [(String, PythonJsonValue)],
+    key: &str,
+) -> Option<&'a PythonJsonValue> {
+    entries
+        .iter()
+        .find(|(entry_key, _value)| entry_key == key)
+        .map(|(_entry_key, value)| value)
+}
+
+/// Inserts one member with Python dict semantics: a repeated key keeps its
+/// first position and takes the latest value.
+fn insert_table_member(
+    entries: &mut Vec<(String, PythonJsonValue)>,
+    key: String,
+    value: PythonJsonValue,
+) {
+    if let Some(existing) = entries.iter_mut().find(|(entry_key, _)| *entry_key == key) {
+        existing.1 = value;
+    } else {
+        entries.push((key, value));
+    }
+}
+
+/// Converts one parsed document to serde's Value for the public API.
+///
+/// Integers beyond u64 and non-finite floats cannot be represented in
+/// serde_json numbers; they degrade to float or null respectively.
+fn convert_to_serde_value(value: &PythonJsonValue) -> Value {
+    match value {
+        PythonJsonValue::Null => Value::Null,
+        PythonJsonValue::Bool(flag) => Value::Bool(*flag),
+        PythonJsonValue::Integer(text) => {
+            if let Ok(integer) = text.parse::<i64>() {
+                Value::Number(integer.into())
+            } else if let Ok(integer) = text.parse::<u64>() {
+                Value::Number(integer.into())
+            } else if let Ok(number) = text.parse::<f64>() {
+                serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
+            } else {
+                Value::Null
+            }
+        }
+        PythonJsonValue::Float(number) => {
+            serde_json::Number::from_f64(*number).map_or(Value::Null, Value::Number)
+        }
+        PythonJsonValue::Text(text) => Value::String(text.clone()),
+        PythonJsonValue::List(items) => {
+            Value::Array(items.iter().map(convert_to_serde_value).collect())
+        }
+        PythonJsonValue::Table(entries) => {
+            let mut map = Map::new();
+            for (key, item) in entries {
+                map.insert(key.clone(), convert_to_serde_value(item));
+            }
+            Value::Object(map)
+        }
+    }
+}
+
+/// Renders one JSON value the way Python `str()` would.
+fn convert_value_to_python_str(value: &PythonJsonValue) -> String {
+    match value {
+        PythonJsonValue::Text(text) => text.clone(),
         _ => format_python_repr_value(value),
     }
 }
 
 /// Renders one JSON value the way Python `repr()` would.
-fn format_python_repr_value(value: &Value) -> String {
+fn format_python_repr_value(value: &PythonJsonValue) -> String {
     match value {
-        Value::Null => keys::PYTHON_NONE_VALUE.to_string(),
-        Value::Bool(true) => keys::PYTHON_TRUE_VALUE.to_string(),
-        Value::Bool(false) => keys::PYTHON_FALSE_VALUE.to_string(),
-        Value::Number(number) => format_python_number_repr(number),
-        Value::String(text) => build_python_string_repr(text),
-        Value::Array(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(format_python_repr_value)
-                .collect::<Vec<String>>()
-                .join(keys::COMMA_SEPARATOR)
-        ),
-        Value::Object(map) => format!(
-            "{{{}}}",
-            map.iter()
-                .map(|(key, item)| format!(
-                    "{}{}{}",
-                    build_python_string_repr(key),
-                    keys::COLON_SPACE,
-                    format_python_repr_value(item)
-                ))
-                .collect::<Vec<String>>()
-                .join(keys::COMMA_SEPARATOR)
-        ),
-    }
-}
-
-/// Renders one JSON number the way Python `repr()` would.
-fn format_python_number_repr(number: &serde_json::Number) -> String {
-    if let Some(integer) = number.as_i64() {
-        integer.to_string()
-    } else if let Some(integer) = number.as_u64() {
-        integer.to_string()
-    } else {
-        format_python_float_repr(number.as_f64().unwrap_or(0.0))
+        PythonJsonValue::Null => keys::PYTHON_NONE_VALUE.to_string(),
+        PythonJsonValue::Bool(true) => keys::PYTHON_TRUE_VALUE.to_string(),
+        PythonJsonValue::Bool(false) => keys::PYTHON_FALSE_VALUE.to_string(),
+        PythonJsonValue::Integer(text) => text.clone(),
+        PythonJsonValue::Float(number) => format_python_float_repr(*number),
+        PythonJsonValue::Text(text) => build_python_string_repr(text),
+        PythonJsonValue::List(items) => {
+            let mut rendered = String::new();
+            rendered.push_str(keys::OPEN_BRACKET);
+            for (position, item) in items.iter().enumerate() {
+                if position > 0 {
+                    rendered.push_str(keys::COMMA_SEPARATOR);
+                }
+                rendered.push_str(&format_python_repr_value(item));
+            }
+            rendered.push_str(keys::CLOSE_BRACKET);
+            rendered
+        }
+        PythonJsonValue::Table(entries) => {
+            let mut rendered = String::new();
+            rendered.push_str(keys::OPEN_BRACE);
+            for (position, (key, item)) in entries.iter().enumerate() {
+                if position > 0 {
+                    rendered.push_str(keys::COMMA_SEPARATOR);
+                }
+                rendered.push_str(&build_python_string_repr(key));
+                rendered.push_str(keys::COLON_SPACE);
+                rendered.push_str(&format_python_repr_value(item));
+            }
+            rendered.push_str(keys::CLOSE_BRACE);
+            rendered
+        }
     }
 }
 
 /// Renders one float the way Python `repr()` would.
 ///
-/// Rust's shortest-round-trip digits are reshaped into Python's style:
-/// decimal notation for decimal-point positions in (-4, 16], exponential
-/// notation outside, always-signed exponents of at least two digits.
+/// Digits come from exact decimal arithmetic with round-half-to-even
+/// shortening (like CPython's David Gay shortest mode); notation follows
+/// Python's thresholds: decimal for decimal-point positions in (-4, 16],
+/// exponential outside.
 fn format_python_float_repr(value: f64) -> String {
     if value.is_nan() {
         return keys::PYTHON_NAN_VALUE.to_string();
     }
     if value.is_infinite() {
-        return if value > 0.0 {
-            keys::PYTHON_INF_VALUE.to_string()
-        } else {
-            format!("{}{}", keys::NEGATIVE_SIGN, keys::PYTHON_INF_VALUE)
-        };
+        if value > 0.0 {
+            return keys::PYTHON_INF_VALUE.to_string();
+        }
+        let mut text = String::new();
+        text.push_str(keys::NEGATIVE_SIGN);
+        text.push_str(keys::PYTHON_INF_VALUE);
+        return text;
     }
     if value == 0.0 {
-        return if value.is_sign_negative() {
-            format!("{}{}", keys::NEGATIVE_SIGN, keys::PYTHON_FLOAT_ZERO_TEXT)
-        } else {
-            keys::PYTHON_FLOAT_ZERO_TEXT.to_string()
-        };
+        let mut text = String::new();
+        if value.is_sign_negative() {
+            text.push_str(keys::NEGATIVE_SIGN);
+        }
+        text.push_str(keys::PYTHON_FLOAT_ZERO_TEXT);
+        return text;
     }
-    let (negative, digits, exponent) = parse_shortest_float_digits(value);
-    let decpt = exponent + 1;
+    let (digits, decpt) = get_shortest_float_digits(value.abs());
     let body = if decpt <= keys::PYTHON_FLOAT_FIXED_MIN_DECPT
         || decpt > keys::PYTHON_FLOAT_FIXED_MAX_DECPT
     {
-        format_float_exponential(&digits, exponent)
+        format_float_exponential(&digits, decpt - 1)
     } else {
         format_float_decimal(&digits, decpt)
     };
-    if negative {
-        format!("{}{}", keys::NEGATIVE_SIGN, body)
+    if value.is_sign_negative() {
+        let mut text = String::new();
+        text.push_str(keys::NEGATIVE_SIGN);
+        text.push_str(&body);
+        text
     } else {
         body
     }
 }
 
-/// Splits one finite nonzero float into sign, shortest digits and the
-/// decimal exponent of the first digit.
-fn parse_shortest_float_digits(value: f64) -> (bool, String, i32) {
-    let scientific = format!("{:e}", value);
-    let (mantissa, exponent_text) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent_text.parse().unwrap_or(0);
-    let negative = mantissa.starts_with(keys::NEGATIVE_SIGN);
-    let digits: String = mantissa
-        .chars()
-        .filter(|character| character.is_ascii_digit())
+/// Returns the shortest decimal digits and decimal-point position of a
+/// positive finite nonzero float, chosen like CPython's repr: fewest
+/// digits that parse back to the same value, closest to the exact value,
+/// ties to an even last digit.
+fn get_shortest_float_digits(value: f64) -> (String, i32) {
+    let (exact_digits, decpt) = get_exact_decimal_digits(value);
+    for length in 1..=17 {
+        let (candidate, candidate_decpt) = round_decimal_digits(&exact_digits, decpt, length);
+        if candidate_roundtrips(&candidate, candidate_decpt, value) {
+            return (candidate, candidate_decpt);
+        }
+        if length >= exact_digits.len() {
+            break;
+        }
+    }
+    // Unreachable: 17 significant digits always round-trip an f64.
+    let trimmed = trim_decimal_digits(&exact_digits);
+    (trimmed, decpt)
+}
+
+/// Returns the exact decimal digits and decimal-point position of a
+/// positive finite nonzero float.
+///
+/// The value is mantissa * 2^exp2; the exact digits are computed with
+/// small decimal multiplications (by 2 or by 5).
+fn get_exact_decimal_digits(value: f64) -> (Vec<u8>, i32) {
+    let bits = value.to_bits();
+    let exponent_field = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
+    let fraction = bits & ((1u64 << 52) - 1);
+    let (mantissa, exp2) = if exponent_field == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1u64 << 52), exponent_field - 1075)
+    };
+    let mut digits: Vec<u8> = mantissa
+        .to_string()
+        .bytes()
+        .map(|byte| byte - b'0')
         .collect();
-    (negative, digits, exponent)
+    if exp2 >= 0 {
+        for _ in 0..exp2 {
+            multiply_decimal_digits(&mut digits, 2);
+        }
+        let decpt = i32::try_from(digits.len()).unwrap_or(0);
+        (digits, decpt)
+    } else {
+        for _ in 0..-exp2 {
+            multiply_decimal_digits(&mut digits, 5);
+        }
+        let length = i32::try_from(digits.len()).unwrap_or(0);
+        (digits, length + exp2)
+    }
+}
+
+/// Multiplies decimal digit values (most significant first) by a small
+/// single-digit factor in place.
+fn multiply_decimal_digits(digits: &mut Vec<u8>, factor: u8) {
+    let mut carry: u16 = 0;
+    for digit in digits.iter_mut().rev() {
+        let product = u16::from(*digit) * u16::from(factor) + carry;
+        *digit = (product % 10) as u8;
+        carry = product / 10;
+    }
+    while carry > 0 {
+        digits.insert(0, (carry % 10) as u8);
+        carry /= 10;
+    }
+}
+
+/// Rounds exact decimal digits to a target length, half to even, and
+/// returns the digit text and decimal-point position.
+fn round_decimal_digits(exact_digits: &[u8], decpt: i32, length: usize) -> (String, i32) {
+    if length >= exact_digits.len() {
+        return (trim_decimal_digits(exact_digits), decpt);
+    }
+    let mut kept: Vec<u8> = exact_digits[..length].to_vec();
+    let dropped = &exact_digits[length..];
+    let round_up = should_round_up(kept.last().copied().unwrap_or(0), dropped);
+    let mut result_decpt = decpt;
+    if round_up {
+        let mut position = kept.len();
+        loop {
+            if position == 0 {
+                kept = vec![1];
+                result_decpt += 1;
+                break;
+            }
+            position -= 1;
+            if kept[position] == 9 {
+                kept[position] = 0;
+                if position == 0 {
+                    kept = vec![1];
+                    result_decpt += 1;
+                    break;
+                }
+            } else {
+                kept[position] += 1;
+                break;
+            }
+        }
+    }
+    (trim_decimal_digits(&kept), result_decpt)
+}
+
+/// Returns whether rounding dropped digits needs the kept part rounded up:
+/// above half always, exactly half only to an even last kept digit.
+fn should_round_up(last_kept_digit: u8, dropped: &[u8]) -> bool {
+    let Some(first_dropped) = dropped.first().copied() else {
+        return false;
+    };
+    if first_dropped > 5 {
+        return true;
+    }
+    if first_dropped < 5 {
+        return false;
+    }
+    if dropped[1..].iter().any(|digit| *digit != 0) {
+        return true;
+    }
+    last_kept_digit % 2 == 1
+}
+
+/// Trims trailing zero digits (keeping one) and returns the digit text.
+fn trim_decimal_digits(digits: &[u8]) -> String {
+    let mut end = digits.len();
+    while end > 1 && digits[end - 1] == 0 {
+        end -= 1;
+    }
+    digits[..end]
+        .iter()
+        .map(|digit| (b'0' + digit) as char)
+        .collect()
+}
+
+/// Returns whether candidate digits at a decimal-point position parse
+/// back to the original float value.
+fn candidate_roundtrips(digits: &str, decpt: i32, value: f64) -> bool {
+    let mut candidate = String::new();
+    candidate.push_str(digits);
+    candidate.push_str(keys::PYTHON_FLOAT_EXPONENT_TEXT);
+    let exponent = decpt - i32::try_from(digits.len()).unwrap_or(0);
+    candidate.push_str(&exponent.to_string());
+    candidate.parse::<f64>().is_ok_and(|parsed| parsed == value)
 }
 
 /// Formats shortest digits in Python decimal float style.
 fn format_float_decimal(digits: &str, decpt: i32) -> String {
     let length = i32::try_from(digits.len()).unwrap_or(0);
+    let mut text = String::new();
     if decpt <= 0 {
-        format!(
-            "0.{}{}",
-            "0".repeat(usize::try_from(-decpt).unwrap_or(0)),
-            digits
-        )
+        text.push_str(keys::JSON_ZERO_TEXT);
+        text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
+        for _ in 0..-decpt {
+            text.push_str(keys::JSON_ZERO_TEXT);
+        }
+        text.push_str(digits);
     } else if decpt >= length {
-        format!(
-            "{}{}.0",
-            digits,
-            "0".repeat(usize::try_from(decpt - length).unwrap_or(0))
-        )
+        text.push_str(digits);
+        for _ in 0..(decpt - length) {
+            text.push_str(keys::JSON_ZERO_TEXT);
+        }
+        text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
+        text.push_str(keys::JSON_ZERO_TEXT);
     } else {
         let split = usize::try_from(decpt).unwrap_or(0);
-        format!("{}.{}", &digits[..split], &digits[split..])
+        text.push_str(&digits[..split]);
+        text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
+        text.push_str(&digits[split..]);
     }
+    text
 }
 
 /// Formats shortest digits in Python exponential float style.
 fn format_float_exponential(digits: &str, exponent: i32) -> String {
-    let mut body = String::new();
+    let mut text = String::new();
     let mut digit_chars = digits.chars();
     if let Some(first) = digit_chars.next() {
-        body.push(first);
+        text.push(first);
     }
     let rest: String = digit_chars.collect();
     if !rest.is_empty() {
-        body.push('.');
-        body.push_str(&rest);
+        text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
+        text.push_str(&rest);
     }
-    body.push('e');
-    body.push(if exponent < 0 { '-' } else { '+' });
+    text.push_str(keys::PYTHON_FLOAT_EXPONENT_TEXT);
+    if exponent < 0 {
+        text.push_str(keys::NEGATIVE_SIGN);
+    } else {
+        text.push_str(keys::POSITIVE_SIGN);
+    }
     let magnitude = exponent.unsigned_abs().to_string();
     if magnitude.len() == 1 {
-        body.push('0');
+        text.push_str(keys::JSON_ZERO_TEXT);
     }
-    body.push_str(&magnitude);
-    body
+    text.push_str(&magnitude);
+    text
 }
 
 /// Renders one float the way Python `json.dumps` would.
@@ -665,11 +901,10 @@ fn format_python_json_float(value: f64) -> String {
         if value > 0.0 {
             keys::PYTHON_JSON_INFINITY_VALUE.to_string()
         } else {
-            format!(
-                "{}{}",
-                keys::NEGATIVE_SIGN,
-                keys::PYTHON_JSON_INFINITY_VALUE
-            )
+            let mut text = String::new();
+            text.push_str(keys::NEGATIVE_SIGN);
+            text.push_str(keys::PYTHON_JSON_INFINITY_VALUE);
+            text
         }
     } else {
         format_python_float_repr(value)
@@ -678,41 +913,36 @@ fn format_python_json_float(value: f64) -> String {
 
 /// Serializes one value like Python `json.dumps` with compact separators
 /// and `ensure_ascii=False`.
-fn build_python_compact_json(value: &Value) -> String {
+fn build_python_compact_json(value: &PythonJsonValue) -> String {
     let mut output = String::new();
     write_python_compact_json_value(&mut output, value);
     output
 }
 
 /// Writes one value in Python compact JSON form.
-fn write_python_compact_json_value(output: &mut String, value: &Value) {
+fn write_python_compact_json_value(output: &mut String, value: &PythonJsonValue) {
     match value {
-        Value::Null => output.push_str(keys::TYPE_NULL),
-        Value::Bool(true) => output.push_str(keys::JSON_TRUE_VALUE),
-        Value::Bool(false) => output.push_str(keys::JSON_FALSE_VALUE),
-        Value::Number(number) => {
-            if let Some(integer) = number.as_i64() {
-                output.push_str(&integer.to_string());
-            } else if let Some(integer) = number.as_u64() {
-                output.push_str(&integer.to_string());
-            } else {
-                output.push_str(&format_python_json_float(number.as_f64().unwrap_or(0.0)));
-            }
+        PythonJsonValue::Null => output.push_str(keys::TYPE_NULL),
+        PythonJsonValue::Bool(true) => output.push_str(keys::JSON_TRUE_VALUE),
+        PythonJsonValue::Bool(false) => output.push_str(keys::JSON_FALSE_VALUE),
+        PythonJsonValue::Integer(text) => output.push_str(text),
+        PythonJsonValue::Float(number) => {
+            output.push_str(&format_python_json_float(*number));
         }
-        Value::String(text) => write_python_compact_json_string(output, text),
-        Value::Array(items) => {
-            output.push('[');
+        PythonJsonValue::Text(text) => write_python_compact_json_string(output, text),
+        PythonJsonValue::List(items) => {
+            output.push_str(keys::OPEN_BRACKET);
             for (position, item) in items.iter().enumerate() {
                 if position > 0 {
                     output.push_str(keys::VIA_SEPARATOR);
                 }
                 write_python_compact_json_value(output, item);
             }
-            output.push(']');
+            output.push_str(keys::CLOSE_BRACKET);
         }
-        Value::Object(map) => {
-            output.push('{');
-            for (position, (key, item)) in map.iter().enumerate() {
+        PythonJsonValue::Table(entries) => {
+            output.push_str(keys::OPEN_BRACE);
+            for (position, (key, item)) in entries.iter().enumerate() {
                 if position > 0 {
                     output.push_str(keys::VIA_SEPARATOR);
                 }
@@ -720,14 +950,14 @@ fn write_python_compact_json_value(output: &mut String, value: &Value) {
                 output.push_str(keys::JSON_COMPACT_COLON_SEPARATOR);
                 write_python_compact_json_value(output, item);
             }
-            output.push('}');
+            output.push_str(keys::CLOSE_BRACE);
         }
     }
 }
 
 /// Writes one string in Python compact JSON form, keeping non-ASCII literal.
 fn write_python_compact_json_string(output: &mut String, text: &str) {
-    output.push('"');
+    output.push_str(keys::DOUBLE_QUOTE);
     for character in text.chars() {
         match character {
             '"' => output.push_str(keys::JSON_ESCAPE_DOUBLE_QUOTE),
@@ -743,16 +973,15 @@ fn write_python_compact_json_string(output: &mut String, text: &str) {
             character => output.push(character),
         }
     }
-    output.push('"');
+    output.push_str(keys::DOUBLE_QUOTE);
 }
 
 /// Pushes one `\uXXXX` JSON escape for a codepoint below the BMP.
 fn push_json_unicode_escape(output: &mut String, codepoint: u32) {
     output.push_str(keys::BYTE_ESCAPE_UNICODE_PREFIX);
     for shift in keys::JSON_UNICODE_ESCAPE_SHIFTS {
-        output.push(
-            get_lowercase_hex_digit((codepoint >> shift) & keys::JSON_HEX_NIBBLE_MASK) as char,
-        );
+        let digit = get_lowercase_hex_digit((codepoint >> shift) & keys::JSON_HEX_NIBBLE_MASK);
+        output.push(digit as char);
     }
 }
 
@@ -889,41 +1118,47 @@ fn get_lowercase_hex_digit(nibble: u32) -> u8 {
         .unwrap_or(b'0')
 }
 
-/// Finds the Python `json` decode error for one text, when there is one.
+/// Parses one JSON document with Python `json.loads` semantics: NaN and
+/// Infinity literals are accepted, integers keep full precision, object
+/// keys keep document order with last-value-wins, and nesting is bounded
+/// (see `PYTHON_JSON_MAX_DEPTH`) so hostile input cannot exhaust the
+/// stack. Error messages mirror CPython's scanner.
 ///
-/// Mirrors the CPython scanner's messages and positions. Returns None when
-/// the text scans cleanly (serde may still reject it, e.g. lone surrogates,
-/// which Python accepts).
-fn find_python_json_error(text: &str) -> Option<String> {
+/// Lone UTF-16 surrogates in \u escapes are rejected although CPython
+/// accepts them: Rust strings cannot represent them.
+fn parse_python_json_document(text: &str) -> Result<PythonJsonValue, String> {
     let characters: Vec<char> = text.chars().collect();
-    let mut scanner = PythonJsonScanner { characters };
-    match scanner.scan_document() {
-        Ok(()) => None,
-        Err((message, position)) => Some(scanner.render_error(message, position)),
+    let mut parser = PythonJsonParser { characters };
+    match parser.parse_document() {
+        Ok(document) => Ok(document),
+        Err((message, position)) => Err(parser.render_error(message, position)),
     }
-}
-
-/// A scanner mirroring CPython's json scanner error reporting.
-struct PythonJsonScanner {
-    characters: Vec<char>,
 }
 
 /// One scanner failure: message constant and character position.
 type ScanFailure = (&'static str, usize);
 
-impl PythonJsonScanner {
-    /// Scans a whole document and rejects trailing data.
-    fn scan_document(&mut self) -> Result<(), ScanFailure> {
+/// A JSON parser mirroring CPython's json scanner, building values.
+struct PythonJsonParser {
+    characters: Vec<char>,
+}
+
+impl PythonJsonParser {
+    /// Parses a whole document and rejects trailing data.
+    fn parse_document(&mut self) -> Result<PythonJsonValue, ScanFailure> {
+        if self.character_at(0) == Some('\u{feff}') {
+            return Err((keys::PYTHON_JSON_UNEXPECTED_BOM_MESSAGE, 0));
+        }
         let mut position = self.skip_whitespace(0);
         if position >= self.characters.len() {
             return Err((keys::PYTHON_JSON_EXPECTING_VALUE_MESSAGE, position));
         }
-        position = self.scan_value(position)?;
-        position = self.skip_whitespace(position);
+        let (document, end) = self.parse_value(position, 0)?;
+        position = self.skip_whitespace(end);
         if position < self.characters.len() {
             return Err((keys::PYTHON_JSON_EXTRA_DATA_MESSAGE, position));
         }
-        Ok(())
+        Ok(document)
     }
 
     /// Renders one failure like CPython's JSONDecodeError text.
@@ -964,25 +1199,45 @@ impl PythonJsonScanner {
         self.characters.get(position).copied()
     }
 
-    /// Scans one value starting at one position.
-    fn scan_value(&mut self, position: usize) -> Result<usize, ScanFailure> {
+    /// Parses one value starting at one position.
+    fn parse_value(
+        &mut self,
+        position: usize,
+        depth: usize,
+    ) -> Result<(PythonJsonValue, usize), ScanFailure> {
+        if depth > keys::PYTHON_JSON_MAX_DEPTH {
+            return Err((keys::PYTHON_JSON_DEPTH_EXCEEDED_MESSAGE, position));
+        }
         match self.character_at(position) {
-            Some('{') => self.scan_object(position),
-            Some('[') => self.scan_array(position),
-            Some('"') => self.scan_string(position).map(|(_, end)| end),
-            Some('t') => self.scan_literal(position, "true"),
-            Some('f') => self.scan_literal(position, "false"),
-            Some('n') => self.scan_literal(position, "null"),
-            Some('N') => self.scan_literal(position, "NaN"),
-            Some('I') => self.scan_literal(position, "Infinity"),
+            Some('{') => self.parse_object(position, depth),
+            Some('[') => self.parse_array(position, depth),
+            Some('"') => {
+                let (text, end) = self.parse_string(position)?;
+                Ok((PythonJsonValue::Text(text), end))
+            }
+            Some('t') => self
+                .parse_literal(position, "true")
+                .map(|end| (PythonJsonValue::Bool(true), end)),
+            Some('f') => self
+                .parse_literal(position, "false")
+                .map(|end| (PythonJsonValue::Bool(false), end)),
+            Some('n') => self
+                .parse_literal(position, "null")
+                .map(|end| (PythonJsonValue::Null, end)),
+            Some('N') => self
+                .parse_literal(position, "NaN")
+                .map(|end| (PythonJsonValue::Float(f64::NAN), end)),
+            Some('I') => self
+                .parse_literal(position, "Infinity")
+                .map(|end| (PythonJsonValue::Float(f64::INFINITY), end)),
             Some('-') => {
                 if self.starts_with(position, "-Infinity") {
-                    Ok(position + "-Infinity".len())
+                    Ok((PythonJsonValue::Float(f64::NEG_INFINITY), position + 9))
                 } else {
-                    self.scan_number(position)
+                    self.parse_number(position)
                 }
             }
-            Some(character) if character.is_ascii_digit() => self.scan_number(position),
+            Some(character) if character.is_ascii_digit() => self.parse_number(position),
             _ => Err((keys::PYTHON_JSON_EXPECTING_VALUE_MESSAGE, position)),
         }
     }
@@ -994,8 +1249,8 @@ impl PythonJsonScanner {
             .all(|(offset, expected)| self.character_at(position + offset) == Some(expected))
     }
 
-    /// Scans one literal word starting at one position.
-    fn scan_literal(&mut self, position: usize, word: &str) -> Result<usize, ScanFailure> {
+    /// Parses one literal word starting at one position.
+    fn parse_literal(&mut self, position: usize, word: &str) -> Result<usize, ScanFailure> {
         if self.starts_with(position, word) {
             Ok(position + word.len())
         } else {
@@ -1003,9 +1258,26 @@ impl PythonJsonScanner {
         }
     }
 
-    /// Scans one number starting at one position, like the CPython scanner:
-    /// a fraction or exponent is consumed only when complete.
-    fn scan_number(&mut self, position: usize) -> Result<usize, ScanFailure> {
+    /// Parses one number starting at one position, like the CPython
+    /// scanner: a fraction or exponent is consumed only when complete.
+    fn parse_number(&mut self, position: usize) -> Result<(PythonJsonValue, usize), ScanFailure> {
+        let end = self.scan_number_end(position)?;
+        let token: String = self.characters[position..end].iter().collect();
+        if token.contains(['.', 'e', 'E']) {
+            let number = token.parse::<f64>().unwrap_or(0.0);
+            Ok((PythonJsonValue::Float(number), end))
+        } else if token == keys::JSON_NEGATIVE_ZERO_TEXT {
+            Ok((
+                PythonJsonValue::Integer(keys::JSON_ZERO_TEXT.to_string()),
+                end,
+            ))
+        } else {
+            Ok((PythonJsonValue::Integer(token), end))
+        }
+    }
+
+    /// Returns the end position of the number starting at one position.
+    fn scan_number_end(&mut self, position: usize) -> Result<usize, ScanFailure> {
         let mut cursor = position;
         if self.character_at(cursor) == Some('-') {
             cursor += 1;
@@ -1051,16 +1323,17 @@ impl PythonJsonScanner {
         position
     }
 
-    /// Scans one string starting at one position; returns its content span
-    /// end (the position after the closing quote).
-    fn scan_string(&mut self, position: usize) -> Result<(usize, usize), ScanFailure> {
+    /// Parses one string starting at one position; returns its content
+    /// and the position after the closing quote.
+    fn parse_string(&mut self, position: usize) -> Result<(String, usize), ScanFailure> {
         let mut cursor = position + 1;
+        let mut text = String::new();
         loop {
             let Some(character) = self.character_at(cursor) else {
                 return Err((keys::PYTHON_JSON_UNTERMINATED_STRING_MESSAGE, position));
             };
             match character {
-                '"' => return Ok((position, cursor + 1)),
+                '"' => return Ok((text, cursor + 1)),
                 '\\' => {
                     let escape_position = cursor;
                     cursor += 1;
@@ -1068,21 +1341,19 @@ impl PythonJsonScanner {
                         return Err((keys::PYTHON_JSON_UNTERMINATED_STRING_MESSAGE, position));
                     };
                     match escape {
-                        '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => cursor += 1,
+                        '"' => text.push('"'),
+                        '\\' => text.push('\\'),
+                        '/' => text.push('/'),
+                        'b' => text.push('\u{8}'),
+                        'f' => text.push('\u{c}'),
+                        'n' => text.push('\n'),
+                        'r' => text.push('\r'),
+                        't' => text.push('\t'),
                         'u' => {
-                            let digits: Vec<Option<char>> = (1..=4)
-                                .map(|offset| self.character_at(cursor + offset))
-                                .collect();
-                            if digits
-                                .iter()
-                                .any(|digit| digit.is_none_or(|d| !d.is_ascii_hexdigit()))
-                            {
-                                return Err((
-                                    keys::PYTHON_JSON_INVALID_UNICODE_ESCAPE_MESSAGE,
-                                    cursor,
-                                ));
-                            }
-                            cursor += 5;
+                            let (decoded, next) = self.parse_unicode_escape(cursor)?;
+                            text.push_str(&decoded);
+                            cursor = next;
+                            continue;
                         }
                         _ => {
                             return Err((
@@ -1091,33 +1362,96 @@ impl PythonJsonScanner {
                             ));
                         }
                     }
+                    cursor += 1;
                 }
                 character if u32::from(character) < 0x20 => {
                     return Err((keys::PYTHON_JSON_INVALID_CONTROL_MESSAGE, cursor));
                 }
-                _ => cursor += 1,
+                character => {
+                    text.push(character);
+                    cursor += 1;
+                }
             }
         }
     }
 
-    /// Scans one object starting at one position.
-    fn scan_object(&mut self, position: usize) -> Result<usize, ScanFailure> {
+    /// Parses one \u escape whose 'u' is at one position (the backslash
+    /// precedes it); returns the decoded text and the position after the
+    /// escape. A surrogate pair is combined into one scalar.
+    ///
+    /// Like CPython's scanner, an escape ending exactly at the end of the
+    /// input is an invalid \uXXXX escape at the 'u'.
+    fn parse_unicode_escape(&mut self, u_position: usize) -> Result<(String, usize), ScanFailure> {
+        let invalid = keys::PYTHON_JSON_INVALID_UNICODE_ESCAPE_MESSAGE;
+        let Some(code) = self.read_hex_quad(u_position + 1) else {
+            return Err((invalid, u_position));
+        };
+        let mut cursor = u_position + 5;
+        if cursor >= self.characters.len() {
+            return Err((invalid, u_position));
+        }
+        if is_high_surrogate(code) {
+            if self.character_at(cursor) == Some('\\') && self.character_at(cursor + 1) == Some('u')
+            {
+                let second_u = cursor + 1;
+                if let Some(low) = self.read_hex_quad(second_u + 1)
+                    && is_low_surrogate(low)
+                {
+                    cursor = second_u + 5;
+                    if cursor >= self.characters.len() {
+                        return Err((invalid, second_u));
+                    }
+                    let combined = combine_surrogate_pair(code, low);
+                    return Ok((combined, cursor));
+                }
+            }
+            // Lone high surrogate: CPython accepts it; Rust strings cannot
+            // represent it, so it is rejected (documented divergence).
+            return Err((invalid, u_position));
+        }
+        if is_low_surrogate(code) {
+            return Err((invalid, u_position));
+        }
+        match char::from_u32(code) {
+            Some(character) => Ok((character.to_string(), cursor)),
+            None => Err((invalid, u_position)),
+        }
+    }
+
+    /// Reads four hex digits starting at one position as a codepoint.
+    fn read_hex_quad(&self, position: usize) -> Option<u32> {
+        let mut value: u32 = 0;
+        for offset in 0..4 {
+            let digit = self.character_at(position + offset)?.to_digit(16)?;
+            value = value * 16 + digit;
+        }
+        Some(value)
+    }
+
+    /// Parses one object starting at one position.
+    fn parse_object(
+        &mut self,
+        position: usize,
+        depth: usize,
+    ) -> Result<(PythonJsonValue, usize), ScanFailure> {
+        let mut entries: Vec<(String, PythonJsonValue)> = Vec::new();
         let mut cursor = self.skip_whitespace(position + 1);
         if self.character_at(cursor) == Some('}') {
-            return Ok(cursor + 1);
+            return Ok((PythonJsonValue::Table(entries), cursor + 1));
         }
         if self.character_at(cursor) != Some('"') {
             return Err((keys::PYTHON_JSON_EXPECTING_PROPERTY_NAME_MESSAGE, cursor));
         }
         loop {
-            let (_, after_key) = self.scan_string(cursor)?;
+            let (key, after_key) = self.parse_string(cursor)?;
             cursor = self.skip_whitespace(after_key);
             if self.character_at(cursor) != Some(':') {
                 return Err((keys::PYTHON_JSON_EXPECTING_COLON_MESSAGE, cursor));
             }
             cursor = self.skip_whitespace(cursor + 1);
-            cursor = self.scan_value(cursor)?;
-            cursor = self.skip_whitespace(cursor);
+            let (value, after_value) = self.parse_value(cursor, depth + 1)?;
+            cursor = self.skip_whitespace(after_value);
+            insert_table_member(&mut entries, key, value);
             match self.character_at(cursor) {
                 Some(',') => {
                     let comma_position = cursor;
@@ -1132,21 +1466,27 @@ impl PythonJsonScanner {
                         return Err((keys::PYTHON_JSON_EXPECTING_PROPERTY_NAME_MESSAGE, cursor));
                     }
                 }
-                Some('}') => return Ok(cursor + 1),
+                Some('}') => return Ok((PythonJsonValue::Table(entries), cursor + 1)),
                 _ => return Err((keys::PYTHON_JSON_EXPECTING_COMMA_MESSAGE, cursor)),
             }
         }
     }
 
-    /// Scans one array starting at one position.
-    fn scan_array(&mut self, position: usize) -> Result<usize, ScanFailure> {
+    /// Parses one array starting at one position.
+    fn parse_array(
+        &mut self,
+        position: usize,
+        depth: usize,
+    ) -> Result<(PythonJsonValue, usize), ScanFailure> {
+        let mut items: Vec<PythonJsonValue> = Vec::new();
         let mut cursor = self.skip_whitespace(position + 1);
         if self.character_at(cursor) == Some(']') {
-            return Ok(cursor + 1);
+            return Ok((PythonJsonValue::List(items), cursor + 1));
         }
         loop {
-            cursor = self.scan_value(cursor)?;
-            cursor = self.skip_whitespace(cursor);
+            let (value, after_value) = self.parse_value(cursor, depth + 1)?;
+            items.push(value);
+            cursor = self.skip_whitespace(after_value);
             match self.character_at(cursor) {
                 Some(',') => {
                     let comma_position = cursor;
@@ -1158,9 +1498,28 @@ impl PythonJsonScanner {
                         ));
                     }
                 }
-                Some(']') => return Ok(cursor + 1),
+                Some(']') => return Ok((PythonJsonValue::List(items), cursor + 1)),
                 _ => return Err((keys::PYTHON_JSON_EXPECTING_COMMA_MESSAGE, cursor)),
             }
         }
     }
+}
+
+/// Returns whether one codepoint is a UTF-16 high surrogate.
+fn is_high_surrogate(codepoint: u32) -> bool {
+    (keys::JSON_HIGH_SURROGATE_START..keys::JSON_LOW_SURROGATE_START).contains(&codepoint)
+}
+
+/// Returns whether one codepoint is a UTF-16 low surrogate.
+fn is_low_surrogate(codepoint: u32) -> bool {
+    (keys::JSON_LOW_SURROGATE_START..keys::JSON_LOW_SURROGATE_START + keys::JSON_SURROGATE_RANGE)
+        .contains(&codepoint)
+}
+
+/// Combines one surrogate pair into its scalar character text.
+fn combine_surrogate_pair(high: u32, low: u32) -> String {
+    let codepoint = keys::JSON_SUPPLEMENTARY_PLANE_START
+        + ((high - keys::JSON_HIGH_SURROGATE_START) << keys::JSON_SURROGATE_SHIFT)
+        + (low - keys::JSON_LOW_SURROGATE_START);
+    char::from_u32(codepoint).map_or_else(String::new, |character| character.to_string())
 }

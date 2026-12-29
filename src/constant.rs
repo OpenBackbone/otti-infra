@@ -1696,6 +1696,8 @@ pub const JSON_LOW_SURROGATE_START: u32 = 0xdc00;
 pub const JSON_SURROGATE_SHIFT: u32 = 10;
 /// Mask of the low surrogate bits of a supplementary codepoint.
 pub const JSON_SURROGATE_MASK: u32 = 0x3ff;
+/// Range width of one UTF-16 surrogate half.
+pub const JSON_SURROGATE_RANGE: u32 = 0x400;
 /// HTTP status code reporting an Otti change conflict.
 pub const OTTI_CONFLICT_STATUS: u16 = 409;
 /// First HTTP status code treated as a request failure.
@@ -1739,14 +1741,12 @@ pub const PYTHON_FLOAT_FIXED_MAX_DECPT: i32 = 16;
 pub const PYTHON_JSON_INFINITY_VALUE: &str = "Infinity";
 /// Python json text of not-a-number.
 pub const PYTHON_JSON_NAN_VALUE: &str = "NaN";
-/// UTF-8 byte order mark prefix accepted by Python json.loads on bytes.
-pub const UTF8_BOM_BYTES: [u8; 3] = [0xEF, 0xBB, 0xBF];
 /// Prefix of Python utf-8 decode error messages.
 pub const UTF8_DECODE_ERROR_PREFIX: &str = "'utf-8' codec can't decode ";
 /// Single-byte decode error prefix with the byte value following.
 pub const UTF8_DECODE_BYTE_PREFIX: &str = "byte 0x";
 /// Byte-range decode error prefix with the range following.
-pub const UTF8_DECODE_BYTES_PREFIX: &str = "bytes ";
+pub const UTF8_DECODE_BYTES_PREFIX: &str = "bytes in position ";
 /// Position separator of Python utf-8 decode error messages.
 pub const UTF8_DECODE_POSITION_SEPARATOR: &str = " in position ";
 /// Reason of an undecodable utf-8 lead byte.
@@ -1811,3 +1811,19 @@ pub const JSON_ERROR_LINE_PLACEHOLDER: &str = "{line}";
 pub const JSON_ERROR_COLUMN_PLACEHOLDER: &str = "{column}";
 /// Placeholder of the json error character position.
 pub const JSON_ERROR_POSITION_PLACEHOLDER: &str = "{position}";
+
+/// Maximum nesting depth of the Python-compatible JSON parser.
+pub const PYTHON_JSON_MAX_DEPTH: usize = 256;
+/// Python json error when nesting exceeds the parser depth bound.
+pub const PYTHON_JSON_DEPTH_EXCEEDED_MESSAGE: &str = "maximum recursion depth exceeded";
+/// Python json error for a byte order mark at the document start.
+pub const PYTHON_JSON_UNEXPECTED_BOM_MESSAGE: &str =
+    "Unexpected UTF-8 BOM (decode using utf-8-sig)";
+/// JSON integer token for negative zero before normalization.
+pub const JSON_NEGATIVE_ZERO_TEXT: &str = "-0";
+/// JSON integer token for zero.
+pub const JSON_ZERO_TEXT: &str = "0";
+/// Exponent marker of Python float reprs.
+pub const PYTHON_FLOAT_EXPONENT_TEXT: &str = "e";
+/// Decimal point of Python float reprs.
+pub const PYTHON_FLOAT_DECIMAL_POINT_TEXT: &str = ".";
