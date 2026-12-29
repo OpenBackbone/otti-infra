@@ -542,35 +542,27 @@ fn get_removal_project_name(label: &str) -> Option<String> {
     }
 }
 
-/// Inserts `plan_id` and `removals` into an apply response body.
-fn insert_plan_id_and_removals(body: &mut Map<String, Value>, plan: &ApplyPlan) {
-    body.insert(
-        keys::OP_LOG_PLAN_ID_KEY.to_string(),
-        Value::String(plan.plan_id.clone()),
-    );
-    body.insert(
-        keys::SERVE_REMOVALS_KEY.to_string(),
-        build_string_array(&plan.removals),
-    );
-}
-
-/// Builds the shared body fields of an apply plan response.
+/// Builds the shared body fields of an apply plan response in wire order.
 fn build_apply_plan_body(plan: &ApplyPlan, target_labels: &[String]) -> Map<String, Value> {
-    let mut body = Map::new();
-    insert_plan_id_and_removals(&mut body, plan);
-    body.insert(
-        keys::OP_LOG_REFERENCE_KEY.to_string(),
-        Value::String(plan.reference.clone()),
-    );
-    body.insert(
-        keys::TARGETS_KEY.to_string(),
-        build_string_array(target_labels),
-    );
-    body.insert(
-        keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY.to_string(),
-        build_disposition_value(plan.data_disposition),
-    );
-    body
+    [
+        (
+            keys::OP_LOG_PLAN_ID_KEY,
+            Value::String(plan.plan_id.clone()),
+        ),
+        (
+            keys::OP_LOG_REFERENCE_KEY,
+            Value::String(plan.reference.clone()),
+        ),
+        (keys::TARGETS_KEY, build_string_array(target_labels)),
+        (keys::SERVE_REMOVALS_KEY, build_string_array(&plan.removals)),
+        (
+            keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY,
+            build_disposition_value(plan.data_disposition),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value))
+    .collect()
 }
 
 /// Builds the preview response carrying the current plan digest.
@@ -597,16 +589,24 @@ fn build_apply_accepted_response(
 
 /// Builds the response refusing removals without a data disposition.
 fn build_decision_required_response(plan: &ApplyPlan) -> HttpResponse {
-    let mut body = Map::new();
-    body.insert(
-        keys::ERROR_KEY.to_string(),
-        Value::String(keys::SERVE_DECISION_REQUIRED_CODE.to_string()),
-    );
-    body.insert(
-        keys::SERVE_DECISION_KEY.to_string(),
-        Value::String(keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY.to_string()),
-    );
-    insert_plan_id_and_removals(&mut body, plan);
+    let body: Map<String, Value> = [
+        (
+            keys::ERROR_KEY,
+            Value::String(keys::SERVE_DECISION_REQUIRED_CODE.to_string()),
+        ),
+        (
+            keys::SERVE_DECISION_KEY,
+            Value::String(keys::WORKFLOW_INPUT_DATA_DISPOSITION_KEY.to_string()),
+        ),
+        (
+            keys::OP_LOG_PLAN_ID_KEY,
+            Value::String(plan.plan_id.clone()),
+        ),
+        (keys::SERVE_REMOVALS_KEY, build_string_array(&plan.removals)),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value))
+    .collect();
     build_json_response(keys::HTTP_UNPROCESSABLE_ENTITY_STATUS, Value::Object(body))
 }
 
