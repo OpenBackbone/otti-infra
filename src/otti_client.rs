@@ -537,7 +537,10 @@ impl PythonJsonValue {
 }
 
 /// Returns one member of a table value by key.
-fn get_table_member<'a>(value: &'a PythonJsonValue, key: &str) -> Option<&'a PythonJsonValue> {
+pub(crate) fn get_table_member<'a>(
+    value: &'a PythonJsonValue,
+    key: &str,
+) -> Option<&'a PythonJsonValue> {
     match value {
         PythonJsonValue::Table(entries) => lookup_table_entry(entries, key),
         _ => None,

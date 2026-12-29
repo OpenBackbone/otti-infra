@@ -437,7 +437,7 @@ pub fn resolve_ssh_endpoint(host: &Value) -> Result<(String, String), TransportE
     });
     let address = match address_value {
         Some(Value::String(text)) => text.clone(),
-        Some(other) => convert_json_scalar_text(Some(other)),
+        Some(other) => convert_json_scalar_or_none(Some(other)),
         None => {
             return Err(TransportError::new(build_templated_text(
                 keys::HOST_NO_ADDRESS_MESSAGE,
@@ -445,7 +445,7 @@ pub fn resolve_ssh_endpoint(host: &Value) -> Result<(String, String), TransportE
                     (keys::HOST_PLACEHOLDER, &host_id),
                     (
                         keys::ADDRESS_PLACEHOLDER,
-                        &convert_json_scalar_text(address_key),
+                        &convert_json_scalar_or_none(address_key),
                     ),
                 ],
             )));
@@ -453,7 +453,9 @@ pub fn resolve_ssh_endpoint(host: &Value) -> Result<(String, String), TransportE
     };
     let user = match source.get(keys::USER_KEY) {
         Some(Value::String(text)) => text.clone(),
-        Some(other @ (Value::Number(_) | Value::Bool(_))) => convert_json_scalar_text(Some(other)),
+        Some(other @ (Value::Number(_) | Value::Bool(_))) => {
+            convert_json_scalar_or_none(Some(other))
+        }
         _ => {
             return Err(TransportError::new(build_templated_text(
                 keys::HOST_NO_USER_MESSAGE,
@@ -487,7 +489,7 @@ pub fn build_ssh_command(
     };
     if let Some(identity_file) = identity_file {
         command.push(keys::SSH_IDENTITY_FLAG.to_string());
-        command.push(expand_identity_file(&identity_file));
+        command.push(expand_home_path(&identity_file));
     }
     for option in ssh_options {
         command.push(keys::SSH_OPTION_FLAG.to_string());
@@ -1126,21 +1128,26 @@ fn get_host_id(host: &Value) -> String {
         None => keys::UNKNOWN_HOST_ID.to_string(),
         Some(Value::String(text)) => text.clone(),
         Some(other @ (Value::Number(_) | Value::Bool(_) | Value::Null)) => {
-            convert_json_scalar_text(Some(other))
+            convert_json_scalar_or_none(Some(other))
         }
         Some(_) => keys::UNKNOWN_HOST_ID.to_string(),
     }
 }
 
-/// Renders one JSON scalar the way Python `str()` would.
-fn convert_json_scalar_text(value: Option<&Value>) -> String {
+/// Renders one JSON scalar the way Python `str()` would, when it is a scalar.
+pub(crate) fn convert_json_scalar_text(value: Option<&Value>) -> Option<String> {
     match value {
-        Some(Value::Bool(true)) => keys::PYTHON_TRUE_VALUE.to_string(),
-        Some(Value::Bool(false)) => keys::PYTHON_FALSE_VALUE.to_string(),
-        Some(Value::Number(number)) => number.to_string(),
-        Some(Value::String(text)) => text.clone(),
-        _ => keys::PYTHON_NONE_VALUE.to_string(),
+        Some(Value::Bool(true)) => Some(keys::PYTHON_TRUE_VALUE.to_string()),
+        Some(Value::Bool(false)) => Some(keys::PYTHON_FALSE_VALUE.to_string()),
+        Some(Value::Number(number)) => Some(number.to_string()),
+        Some(Value::String(text)) => Some(text.clone()),
+        _ => None,
     }
+}
+
+/// Renders one JSON scalar the way Python `str()` would, `None` included.
+fn convert_json_scalar_or_none(value: Option<&Value>) -> String {
+    convert_json_scalar_text(value).unwrap_or_else(|| keys::PYTHON_NONE_VALUE.to_string())
 }
 
 /// Returns the host `identity_file` text, when ssh config declares one.
@@ -1158,8 +1165,8 @@ fn get_host_identity_file(host: &Value) -> Option<String> {
     }
 }
 
-/// Expands a leading `~` in one ssh identity path from `$HOME`.
-fn expand_identity_file(path: &str) -> String {
+/// Expands a leading `~` of one path from `$HOME`, like `Path.expanduser`.
+pub(crate) fn expand_home_path(path: &str) -> String {
     if path != keys::CURRENT_HOME_DIRECTORY && !path.starts_with(keys::TILDE_HOME_PREFIX) {
         return path.to_string();
     }
@@ -1970,15 +1977,33 @@ fn parse_python_integer(text: &str) -> Option<i128> {
 
 /// Parses one Python `int(text, radix)` string in radix 8 or 10.
 fn parse_python_integer_radix(text: &str, radix: u32) -> Option<i128> {
-    let stripped = strip_python_whitespace(text);
+    let (negative, digits) = parse_python_integer_digits(text, radix)?;
+    let mut value: i128 = 0;
+    for digit in digits {
+        value = value
+            .checked_mul(i128::from(radix))?
+            .checked_add(i128::from(digit))?;
+    }
+    if negative { Some(-value) } else { Some(value) }
+}
+
+/// Parses one Python `int()` string into a sign and its digit values.
+///
+/// Digit values are the integer values of each character, so callers keep
+/// arbitrary precision instead of a machine integer. Python's `int()` trims
+/// Unicode whitespace except U+001C through U+001F, which `str.strip()` but
+/// not `int()` treats as whitespace. Decimal digits may be any Unicode
+/// category Nd character, not only ASCII.
+pub(crate) fn parse_python_integer_digits(text: &str, radix: u32) -> Option<(bool, Vec<u8>)> {
+    let stripped = text.trim_matches(is_python_int_whitespace);
     if stripped.is_empty() {
         return None;
     }
-    let (sign, digits) = match stripped.strip_prefix('-') {
-        Some(rest) => (-1i128, rest),
-        None => match stripped.strip_prefix('+') {
-            Some(rest) => (1i128, rest),
-            None => (1i128, stripped),
+    let (negative, digits) = match stripped.strip_prefix(keys::NEGATIVE_SIGN) {
+        Some(rest) => (true, rest),
+        None => match stripped.strip_prefix(keys::POSITIVE_SIGN) {
+            Some(rest) => (false, rest),
+            None => (false, stripped),
         },
     };
     if digits.is_empty()
@@ -1988,15 +2013,37 @@ fn parse_python_integer_radix(text: &str, radix: u32) -> Option<i128> {
     {
         return None;
     }
-    let mut value: i128 = 0;
+    let mut values: Vec<u8> = Vec::new();
     for character in digits.chars() {
         if character == '_' {
             continue;
         }
-        let digit = character.to_digit(radix)? as i128;
-        value = value.checked_mul(i128::from(radix))?.checked_add(digit)?;
+        let digit = get_unicode_decimal_digit(character)?;
+        if digit >= radix {
+            return None;
+        }
+        values.push(digit as u8);
     }
-    Some(sign * value)
+    if values.is_empty() {
+        return None;
+    }
+    Some((negative, values))
+}
+
+/// Returns whether one character is trimmed by Python `int()` parsing.
+fn is_python_int_whitespace(character: char) -> bool {
+    character.is_whitespace() && !matches!(character, '\u{1c}'..='\u{1f}')
+}
+
+/// Returns the Unicode decimal digit value of one character, when it is one.
+fn get_unicode_decimal_digit(character: char) -> Option<u32> {
+    let codepoint = character as u32;
+    for start in keys::UNICODE_DECIMAL_DIGIT_ZERO_STARTS {
+        if (start..start + 10).contains(&codepoint) {
+            return Some(codepoint - start);
+        }
+    }
+    None
 }
 
 /// Returns the byte count CPython `_block` computes for one size.

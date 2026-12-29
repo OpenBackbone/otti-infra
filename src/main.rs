@@ -106,7 +106,7 @@ enum Command {
         #[arg(long = otti_infra::constant::RECREATE_FLAG)]
         recreate: bool,
         /// Otti server base URL override.
-        #[arg(long = otti_infra::constant::OTTI_SERVER_FLAG)]
+        #[arg(long = otti_infra::constant::OTTI_SERVER_PROJECT)]
         otti_server: Option<String>,
         /// File containing the Otti write token.
         #[arg(long = otti_infra::constant::OTTI_TOKEN_FILE_FLAG)]

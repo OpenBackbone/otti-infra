@@ -13,14 +13,15 @@ use crate::constant as keys;
 use crate::diff::{old_files_for_diff, unified_file_diff};
 use crate::error::{ApplyError, OttiError, TransportError};
 use crate::otti_client::{
-    OttiClient, PythonJsonValue, convert_value_to_python_str, parse_python_json_document,
+    OttiClient, PythonJsonValue, convert_value_to_python_str, get_table_member,
+    parse_python_json_document,
 };
 use crate::render_emitters::{RenderedOutputs, build_templated_text, get_role_host_id, render_all};
 use crate::render_workloads::{ManifestValue, get_manifest_map_value, get_manifest_python_str};
 use crate::ssh_transport::{
     ProcessCommand, ProcessRunner, RemoteResult, RemoteTransport, SshTransport,
-    SystemProcessRunner, build_remote_preamble, get_env_redact_values, get_target_directory,
-    quote_shell_value,
+    SystemProcessRunner, build_remote_preamble, convert_json_scalar_text, expand_home_path,
+    get_env_redact_values, get_target_directory, parse_python_integer_digits, quote_shell_value,
 };
 use crate::topology::{Target, normalize_changed_path};
 use serde_json::Value;
@@ -177,18 +178,7 @@ fn get_strerror_text(error: &std::io::Error) -> String {
 
 /// Expands a leading `~` of one path from `$HOME`, like `Path.expanduser`.
 fn expand_user_path(path: &Path) -> PathBuf {
-    let text = path.display().to_string();
-    if text != keys::CURRENT_HOME_DIRECTORY && !text.starts_with(keys::TILDE_HOME_PREFIX) {
-        return path.to_path_buf();
-    }
-    match std::env::var(keys::HOME_ENVIRONMENT_VARIABLE) {
-        Ok(home) if !home.is_empty() => PathBuf::from(format!(
-            "{}{}",
-            home,
-            &text[keys::CURRENT_HOME_DIRECTORY.len()..]
-        )),
-        _ => path.to_path_buf(),
-    }
+    PathBuf::from(expand_home_path(&path.display().to_string()))
 }
 
 /// Resolves the Otti URL from flags, environment or the otti-server role host.
@@ -212,7 +202,7 @@ pub fn resolve_otti_server_url(
         .get(&host_id)
         .and_then(|host| host.get(keys::ADDRESSES_KEY))
         .and_then(|addresses| addresses.get(keys::LAN_KEY))
-        .and_then(convert_config_value_to_text)
+        .and_then(|value| convert_json_scalar_text(Some(value)))
         .filter(|text| !text.is_empty());
     match lan_address {
         Some(address) => Ok(build_templated_text(
@@ -229,17 +219,6 @@ pub fn resolve_otti_server_url(
                 (keys::HOST_PLACEHOLDER, &host_id),
             ],
         ))),
-    }
-}
-
-/// Converts one config scalar to its Python `str` spelling, when scalar.
-fn convert_config_value_to_text(value: &Value) -> Option<String> {
-    match value {
-        Value::String(text) => Some(text.clone()),
-        Value::Bool(true) => Some(keys::PYTHON_TRUE_VALUE.to_string()),
-        Value::Bool(false) => Some(keys::PYTHON_FALSE_VALUE.to_string()),
-        Value::Number(number) => Some(number.to_string()),
-        _ => None,
     }
 }
 
@@ -662,40 +641,14 @@ fn get_float_int_text(number: f64) -> Option<String> {
 
 /// Returns the integer text of parsing one string like Python `int()`.
 fn get_string_int_text(text: &str) -> Option<String> {
-    let stripped = strip_python_whitespace(text);
-    let (negative, digits) = match stripped.strip_prefix(keys::NEGATIVE_SIGN) {
-        Some(rest) => (true, rest),
-        None => match stripped.strip_prefix(keys::POSITIVE_SIGN) {
-            Some(rest) => (false, rest),
-            None => (false, stripped),
-        },
-    };
-    if digits.is_empty() {
-        return None;
-    }
-    let mut previous_was_underscore = true;
-    for character in digits.chars() {
-        match character {
-            '_' => {
-                if previous_was_underscore {
-                    return None;
-                }
-                previous_was_underscore = true;
-            }
-            '0'..='9' => previous_was_underscore = false,
-            _ => return None,
-        }
-    }
-    if previous_was_underscore {
-        return None;
-    }
+    let (negative, digits) = parse_python_integer_digits(text, 10)?;
     let joined: String = digits
-        .chars()
-        .filter(|character| *character != '_')
+        .iter()
+        .map(|digit| char::from_digit(u32::from(*digit), 10).unwrap_or_default())
         .collect();
     let normalized = joined.trim_start_matches('0');
     let normalized = if normalized.is_empty() {
-        "0"
+        keys::JSON_ZERO_TEXT
     } else {
         normalized
     };
@@ -750,7 +703,7 @@ fn should_pull(arguments: &ApplyArguments, bundle: &Bundle) -> (bool, bool) {
     if arguments.pull {
         return (true, true);
     }
-    let is_never = match get_service_value(bundle, keys::SERVICE_PULL_KEY) {
+    let is_never = match get_service_value(bundle, keys::PULL_FLAG) {
         Some(ManifestValue::Str(text)) => {
             strip_python_whitespace(text).to_lowercase() == keys::PULL_NEVER_VALUE
         }
@@ -870,17 +823,6 @@ fn parse_compose_ps_ndjson(text: &str) -> Result<Vec<PythonJsonValue>, ApplyErro
     Ok(entries)
 }
 
-/// Returns one member of a compose ps entry by key, when it is an object.
-fn lookup_ps_member<'a>(entry: &'a PythonJsonValue, key: &str) -> Option<&'a PythonJsonValue> {
-    match entry {
-        PythonJsonValue::Table(entries) => entries
-            .iter()
-            .find(|(entry_key, _value)| entry_key == key)
-            .map(|(_entry_key, value)| value),
-        _ => None,
-    }
-}
-
 /// Returns whether one JSON value is truthy under Python rules.
 fn is_python_value_truthy(value: &PythonJsonValue) -> bool {
     match value {
@@ -897,7 +839,7 @@ fn is_python_value_truthy(value: &PythonJsonValue) -> bool {
 /// Returns the first truthy member text of a compose ps entry, if any.
 fn get_truthy_member_text(entry: &PythonJsonValue, keys_to_try: &[&str]) -> Option<String> {
     for key in keys_to_try {
-        if let Some(value) = lookup_ps_member(entry, key)
+        if let Some(value) = get_table_member(entry, key)
             && is_python_value_truthy(value)
         {
             return Some(convert_value_to_python_str(value));
@@ -908,7 +850,7 @@ fn get_truthy_member_text(entry: &PythonJsonValue, keys_to_try: &[&str]) -> Opti
 
 /// Returns the Python `str` spelling of one member, or empty when falsy.
 fn get_ps_member_text(entry: &PythonJsonValue, key: &str) -> String {
-    match lookup_ps_member(entry, key) {
+    match get_table_member(entry, key) {
         Some(value) if is_python_value_truthy(value) => convert_value_to_python_str(value),
         _ => String::new(),
     }
@@ -916,7 +858,7 @@ fn get_ps_member_text(entry: &PythonJsonValue, key: &str) -> String {
 
 /// Returns the normalized health text of a compose ps entry.
 fn get_ps_health_text(entry: &PythonJsonValue) -> String {
-    match lookup_ps_member(entry, keys::PS_HEALTH_KEY) {
+    match get_table_member(entry, keys::PS_HEALTH_KEY) {
         Some(value) if !value.is_null() => {
             strip_python_whitespace(&convert_value_to_python_str(value)).to_lowercase()
         }
@@ -947,7 +889,7 @@ fn verify_compose_health(output: &str) -> Result<(), ApplyError> {
                 )));
             }
         } else {
-            let is_not_running = !status_lower.starts_with(keys::CONTAINER_UP_STATUS_PREFIX)
+            let is_not_running = !status_lower.starts_with(keys::COMPOSE_UP_COMMAND)
                 || status_lower.contains(keys::CONTAINER_UNHEALTHY_TEXT)
                 || status_lower.contains(keys::CONTAINER_EXITED_TEXT);
             if is_not_running {
@@ -1035,8 +977,7 @@ fn apply_target_inner(
     let target = &bundle.target;
     let directory = get_target_directory(&arguments.remote_dir, target);
     transport.set_force_sudo(
-        arguments.sudo
-            || is_service_value_truthy(get_service_value(bundle, keys::SERVICE_SUDO_KEY)),
+        arguments.sudo || is_service_value_truthy(get_service_value(bundle, keys::SUDO_FLAG)),
     );
 
     // 1. Check required host paths, then stage managed bundle files.
@@ -1057,38 +998,66 @@ fn apply_target_inner(
 
     // 4. Component config rendering and pre-deploy hooks.
     let mut force_recreate = arguments.recreate;
+    apply_component_config(transport, bundle, &directory, &mut force_recreate)?;
+
+    // 5. Compose phases: config, pull, up, reload, post hook, health.
+    run_compose_phases(transport, arguments, bundle, &directory, force_recreate)?;
+
+    Ok(())
+}
+
+/// Renders component configuration and runs the pre-deploy hook.
+fn apply_component_config(
+    transport: &dyn RemoteTransport,
+    bundle: &Bundle,
+    directory: &str,
+    force_recreate: &mut bool,
+) -> Result<(), ApplyFailure> {
+    let target = &bundle.target;
     if target.kind == keys::TARGET_KIND_INGRESS && target.name == keys::VIA_TRAEFIK {
-        let script = build_traefik_dynamic_script(transport, &directory);
+        let script = build_traefik_dynamic_script(transport, directory);
         run_remote_script(transport, &script)?;
     }
     if target.kind == keys::TARGET_KIND_INGRESS && target.name == keys::INGRESS_CADDY_COMPONENT {
-        let script = build_caddyfile_install_script(transport, &directory);
+        let script = build_caddyfile_install_script(transport, directory);
         run_remote_script(transport, &script)?;
     }
     if target.kind == keys::TARGET_KIND_INGRESS && target.name == keys::INGRESS_AUTHELIA_COMPONENT {
-        let script = build_authelia_config_script(transport, &directory);
+        let script = build_authelia_config_script(transport, directory);
         run_remote_script(transport, &script)?;
         // Authelia does not hot-reload its configuration; always recreate so
         // a retry after a post-render failure never leaves stale config up.
-        force_recreate = true;
+        *force_recreate = true;
     }
     if let Some(hook) =
         get_hook_path(bundle, keys::PRE_HOOK_PHASE).map_err(|error| ApplyFailure::Other(error.0))?
     {
-        let script = build_hook_script(transport, &directory, &hook);
+        let script = build_hook_script(transport, directory, &hook);
         run_remote_script(transport, &script)?;
     }
 
+    Ok(())
+}
+
+/// Runs the Compose config, pull, up, reload, hook and health phases.
+fn run_compose_phases(
+    transport: &dyn RemoteTransport,
+    arguments: &ApplyArguments,
+    bundle: &Bundle,
+    directory: &str,
+    force_recreate: bool,
+) -> Result<(), ApplyFailure> {
+    let target = &bundle.target;
     // 5. Determine Compose arguments.
     let compose_args = get_compose_args(bundle).map_err(|error| ApplyFailure::Other(error.0))?;
 
     // 6. Validate the rendered Compose definition before touching containers.
     let config_script = build_compose_script(
         transport,
-        &directory,
+        directory,
         &compose_args,
         &[
-            keys::COMPOSE_CONFIG_COMMAND.to_string(),
+            keys::CONFIG_FLAG.to_string(),
             keys::COMPOSE_QUIET_FLAG.to_string(),
         ],
     );
@@ -1098,7 +1067,7 @@ fn apply_target_inner(
     let (pull, full_pull) = should_pull(arguments, bundle);
     if pull {
         let pull_parts = get_pull_parts(full_pull);
-        let script = build_compose_script(transport, &directory, &compose_args, &pull_parts);
+        let script = build_compose_script(transport, directory, &compose_args, &pull_parts);
         run_remote_script(transport, &script)?;
     }
 
@@ -1115,10 +1084,10 @@ fn apply_target_inner(
     if force_recreate {
         up_parts.push(keys::COMPOSE_FORCE_RECREATE_FLAG.to_string());
     }
-    let up_script = build_compose_script(transport, &directory, &compose_args, &up_parts);
+    let up_script = build_compose_script(transport, directory, &compose_args, &up_parts);
     run_remote_script(transport, &up_script)?;
     if target.kind == keys::TARGET_KIND_INGRESS && target.name == keys::INGRESS_CADDY_COMPONENT {
-        let script = build_caddyfile_reload_script(transport, &directory);
+        let script = build_caddyfile_reload_script(transport, directory);
         run_remote_script(transport, &script)?;
     }
 
@@ -1126,14 +1095,14 @@ fn apply_target_inner(
     if let Some(hook) = get_hook_path(bundle, keys::POST_HOOK_PHASE)
         .map_err(|error| ApplyFailure::Other(error.0))?
     {
-        let script = build_hook_script(transport, &directory, &hook);
+        let script = build_hook_script(transport, directory, &hook);
         run_remote_script(transport, &script)?;
     }
 
     // 10. Verify every reported container is running and healthy.
     let ps_script = build_compose_script(
         transport,
-        &directory,
+        directory,
         &compose_args,
         &[
             keys::COMPOSE_PS_COMMAND.to_string(),
@@ -1253,10 +1222,10 @@ fn get_compose_args(bundle: &Bundle) -> Result<Vec<String>, crate::error::Bundle
 /// Returns the compose pull command parts for one pull mode.
 fn get_pull_parts(full_pull: bool) -> Vec<String> {
     if full_pull {
-        return vec![keys::SERVICE_PULL_KEY.to_string()];
+        return vec![keys::PULL_FLAG.to_string()];
     }
     vec![
-        keys::SERVICE_PULL_KEY.to_string(),
+        keys::PULL_FLAG.to_string(),
         keys::DEFAULT_PULL_FLAG.to_string(),
         keys::DEFAULT_PULL_POLICY.to_string(),
     ]

@@ -9,7 +9,8 @@ use otti_infra::apply::{
 };
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::BUNDLE_FILE_MODE;
-use otti_infra::error::TransportError;
+use otti_infra::error::{OttiError, TransportError};
+use otti_infra::otti_client::{HttpRequest, HttpRequester, HttpResponse, OttiClient};
 use otti_infra::render_workloads::ManifestValue;
 use otti_infra::ssh_transport::{
     ProcessCommand, ProcessOutput, ProcessRunner, RemoteResult, RemoteTransport,
@@ -18,6 +19,7 @@ use otti_infra::topology::Target;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::rc::Rc;
 
 /// One call recorded on the fake transport.
 #[derive(Debug)]
@@ -63,6 +65,9 @@ struct FakeTransport {
     calls: RefCell<Vec<RecordedCall>>,
     host_env: Option<String>,
     current_files: BTreeMap<String, Vec<u8>>,
+    ps_output: String,
+    script_error: Option<String>,
+    current_error: Option<String>,
 }
 
 impl FakeTransport {
@@ -73,18 +78,49 @@ impl FakeTransport {
             calls: RefCell::new(Vec::new()),
             host_env: host_env.map(str::to_string),
             current_files: BTreeMap::new(),
+            ps_output: read_apply_ps_fixture(test_keys::APPLY_PS_HEALTHY_FILE),
+            script_error: None,
+            current_error: None,
+        }
+    }
+
+    /// Builds a fake transport reporting one compose ps fixture file.
+    fn new_with_ps_fixture(host_env: Option<&str>, ps_fixture: &str) -> Self {
+        Self {
+            ps_output: read_apply_ps_fixture(ps_fixture),
+            ..Self::new(host_env)
+        }
+    }
+
+    /// Builds a fake transport whose remote scripts fail with one message.
+    fn new_failing(host_env: Option<&str>, message: &str) -> Self {
+        Self {
+            script_error: Some(message.to_string()),
+            ..Self::new(host_env)
+        }
+    }
+
+    /// Builds a fake transport whose current-files fetch fails with one message.
+    fn new_with_current_error(message: &str) -> Self {
+        Self {
+            current_error: Some(message.to_string()),
+            ..Self::new(None)
         }
     }
 
     /// Builds a fake transport serving one set of current remote files.
     fn with_current_files(current_files: BTreeMap<String, Vec<u8>>) -> Self {
         Self {
-            force_sudo: Cell::new(false),
-            calls: RefCell::new(Vec::new()),
-            host_env: None,
             current_files,
+            ..Self::new(None)
         }
     }
+}
+
+/// Reads one compose ps fixture of the apply cases.
+fn read_apply_ps_fixture(file_name: &str) -> String {
+    let path = common::constant::fixture_directory(test_keys::APPLY_CASES_NAME).join(file_name);
+    std::fs::read_to_string(&path).expect("compose ps fixture reads")
 }
 
 impl RemoteTransport for FakeTransport {
@@ -113,9 +149,12 @@ impl RemoteTransport for FakeTransport {
         self.calls
             .borrow_mut()
             .push(RecordedCall::Script(script.to_string()));
+        if let Some(message) = &self.script_error {
+            return Err(TransportError::new(message.clone()));
+        }
         Ok(RemoteResult {
             returncode: 0,
-            stdout: test_keys::APPLY_PS_OUTPUT.to_string(),
+            stdout: self.ps_output.clone(),
             stderr: String::new(),
         })
     }
@@ -144,6 +183,9 @@ impl RemoteTransport for FakeTransport {
             kind: target.kind.clone(),
             name: target.name.clone(),
         });
+        if let Some(message) = &self.current_error {
+            return Err(TransportError::new(message.clone()));
+        }
         Ok(self.current_files.clone())
     }
 
@@ -201,17 +243,17 @@ fn build_fake_bundle(
 }
 
 /// Builds one string manifest value.
-fn text_value(text: &str) -> ManifestValue {
+fn build_text_value(text: &str) -> ManifestValue {
     ManifestValue::Str(text.to_string())
 }
 
 /// Builds one integer manifest value.
-fn int_value(number: i64) -> ManifestValue {
+fn build_int_value(number: i64) -> ManifestValue {
     ManifestValue::Int(number.to_string())
 }
 
 /// Builds one mappings-only manifest document from key/value pairs.
-fn map_value(pairs: Vec<(&str, ManifestValue)>) -> ManifestValue {
+fn build_map_value(pairs: Vec<(&str, ManifestValue)>) -> ManifestValue {
     ManifestValue::Map(
         pairs
             .into_iter()
@@ -225,7 +267,7 @@ fn read_apply_case(name: &str) -> serde_json::Value {
     let path = common::constant::fixture_directory(test_keys::APPLY_CASES_NAME).join(format!(
         "{}{}",
         name,
-        test_keys::APPLY_CASE_EXTENSION
+        test_keys::BUNDLE_SERVICE_CASE_EXTENSION
     ));
     let text = std::fs::read_to_string(&path).expect("apply case reads");
     serde_json::from_str(&text).expect("apply case parses")
@@ -399,50 +441,50 @@ fn applies_full_workload_like_python() {
         otti_infra::constant::TARGET_KIND_WORKLOAD,
         test_keys::DEMO_PROJECT,
         vec![
-            ("wait", int_value(30)),
-            (otti_infra::constant::SERVICE_PULL_KEY, text_value("never")),
-            (
-                otti_infra::constant::SERVICE_SUDO_KEY,
-                ManifestValue::Bool(true),
-            ),
+            ("wait", build_int_value(30)),
+            (otti_infra::constant::PULL_FLAG, build_text_value("never")),
+            (otti_infra::constant::SUDO_FLAG, ManifestValue::Bool(true)),
             (
                 otti_infra::constant::SERVICE_DATA_KEY,
                 ManifestValue::Seq(vec![
-                    map_value(vec![
+                    build_map_value(vec![
                         (
                             otti_infra::constant::PATH_KEY,
-                            text_value("/data/demo/cache"),
+                            build_text_value("/data/demo/cache"),
                         ),
-                        (otti_infra::constant::MODE_KEY, text_value("0750")),
-                        (otti_infra::constant::OWNER_KEY, text_value("1000:1000")),
+                        (otti_infra::constant::MODE_KEY, build_text_value("0750")),
+                        (
+                            otti_infra::constant::OWNER_KEY,
+                            build_text_value("1000:1000"),
+                        ),
                     ]),
-                    map_value(vec![(
+                    build_map_value(vec![(
                         otti_infra::constant::PATH_KEY,
-                        text_value("/data/demo/logs"),
+                        build_text_value("/data/demo/logs"),
                     )]),
                 ]),
             ),
             (
                 otti_infra::constant::SERVICE_REQUIRE_KEY,
-                map_value(vec![(
+                build_map_value(vec![(
                     otti_infra::constant::SERVICE_PATHS_KEY,
-                    ManifestValue::Seq(vec![text_value("/srv/needed")]),
+                    ManifestValue::Seq(vec![build_text_value("/srv/needed")]),
                 )]),
             ),
             (
                 otti_infra::constant::ENV_KEYS_KEY,
-                ManifestValue::Seq(vec![text_value("A")]),
+                ManifestValue::Seq(vec![build_text_value("A")]),
             ),
             (
                 otti_infra::constant::HOOKS_KEY,
-                map_value(vec![
+                build_map_value(vec![
                     (
                         otti_infra::constant::PRE_HOOK_PHASE,
-                        text_value("hooks/pre.sh"),
+                        build_text_value("hooks/pre.sh"),
                     ),
                     (
                         otti_infra::constant::POST_HOOK_PHASE,
-                        text_value("hooks/post.sh"),
+                        build_text_value("hooks/post.sh"),
                     ),
                 ]),
             ),
@@ -466,7 +508,10 @@ fn applies_string_wait_workload_like_python() {
     let bundle = build_fake_bundle(
         otti_infra::constant::TARGET_KIND_WORKLOAD,
         test_keys::DEMO_PROJECT,
-        vec![(otti_infra::constant::SERVICE_WAIT_KEY, text_value("45"))],
+        vec![(
+            otti_infra::constant::SERVICE_WAIT_KEY,
+            build_text_value("45"),
+        )],
         &[(
             otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
             "services: {}\n",
@@ -835,4 +880,337 @@ fn runs_diff_and_apply_with_fake_transports() {
     )
     .expect("apply run succeeds");
     assert_eq!(apply_factory_calls, 1);
+}
+
+/// Builds one plain workload bundle for health and failure tests.
+fn build_basic_bundle() -> Bundle {
+    build_fake_bundle(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        test_keys::DEMO_PROJECT,
+        vec![],
+        &[(
+            otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
+            "services: {}\n",
+        )],
+    )
+}
+
+/// Applies the basic bundle reporting one compose ps fixture.
+fn apply_basic_with_ps_fixture(ps_fixture: &str) -> Result<(), otti_infra::error::ApplyError> {
+    let bundle = build_basic_bundle();
+    let transport = FakeTransport::new_with_ps_fixture(None, ps_fixture);
+    apply_target(&transport, &ApplyArguments::default(), &bundle)
+}
+
+/// Rejects compose ps output reporting an unhealthy container.
+#[test]
+fn rejects_unhealthy_compose_output() {
+    let error = apply_basic_with_ps_fixture(test_keys::APPLY_PS_UNHEALTHY_FILE)
+        .expect_err("unhealthy container rejected");
+    assert_eq!(
+        error.0,
+        "container `demo` is not healthy (health `unhealthy`)"
+    );
+}
+
+/// Rejects compose ps output reporting a container that is not running.
+#[test]
+fn rejects_not_running_compose_output() {
+    let error = apply_basic_with_ps_fixture(test_keys::APPLY_PS_NOT_RUNNING_FILE)
+        .expect_err("exited container rejected");
+    assert_eq!(error.0, "container `demo` is not running (state `exited`)");
+}
+
+/// Rejects empty compose ps output.
+#[test]
+fn rejects_empty_compose_output() {
+    let error = apply_basic_with_ps_fixture(test_keys::APPLY_PS_EMPTY_FILE)
+        .expect_err("empty compose output rejected");
+    assert_eq!(error.0, otti_infra::constant::COMPOSE_PS_EMPTY_MESSAGE);
+}
+
+/// Rejects malformed compose ps output with the Python parse wording.
+#[test]
+fn rejects_malformed_compose_output() {
+    let error = apply_basic_with_ps_fixture(test_keys::APPLY_PS_MALFORMED_FILE)
+        .expect_err("malformed compose output rejected");
+    assert!(
+        error.0.starts_with("cannot parse docker compose ps JSON: "),
+        "parse message: {}",
+        error.0
+    );
+}
+
+/// Accepts NDJSON compose ps output with one object per line.
+#[test]
+fn accepts_ndjson_compose_output() {
+    apply_basic_with_ps_fixture(test_keys::APPLY_PS_NDJSON_FILE).expect("ndjson output accepted");
+}
+
+/// Converts a Unicode-decimal `wait` string like Python `int()`.
+#[test]
+fn applies_unicode_wait_like_python() {
+    let bundle = build_fake_bundle(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        test_keys::DEMO_PROJECT,
+        vec![(
+            otti_infra::constant::SERVICE_WAIT_KEY,
+            build_text_value("\u{ff14}\u{ff15}"),
+        )],
+        &[(
+            otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
+            "services: {}\n",
+        )],
+    );
+    let transport = FakeTransport::new(None);
+    apply_target(&transport, &ApplyArguments::default(), &bundle).expect("unicode wait converts");
+    let has_wait_timeout = transport.calls.borrow().iter().any(|call| {
+        matches!(call, RecordedCall::Script(script) if script.contains("--wait-timeout 45 "))
+    });
+    assert!(has_wait_timeout, "up script carries the wait timeout 45");
+}
+
+/// Rejects a `wait` string Python `int()` rejects at a file separator.
+#[test]
+fn rejects_file_separator_wait_like_python() {
+    let bundle = build_fake_bundle(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        test_keys::DEMO_PROJECT,
+        vec![(
+            otti_infra::constant::SERVICE_WAIT_KEY,
+            build_text_value("\u{1c}12"),
+        )],
+        &[(
+            otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
+            "services: {}\n",
+        )],
+    );
+    let transport = FakeTransport::new(None);
+    let error = apply_target(&transport, &ApplyArguments::default(), &bundle)
+        .expect_err("file-separator wait rejected");
+    assert_eq!(
+        error.0,
+        "target `demo` service.yaml wait must be an integer"
+    );
+}
+
+/// Surfaces a transport failure unwrapped from one direct apply.
+#[test]
+fn fails_apply_target_with_raw_transport_error() {
+    let bundle = build_basic_bundle();
+    let transport = FakeTransport::new_failing(None, "remote boom");
+    let error = apply_target(&transport, &ApplyArguments::default(), &bundle)
+        .expect_err("transport failure surfaces");
+    assert_eq!(error.0, "remote boom");
+}
+
+/// Wraps a transport failure with the target label in a full apply run.
+#[test]
+fn wraps_apply_transport_failure_with_label() {
+    let config = common::load_bundle_config();
+    let root = common::get_bundle_root();
+    let outputs = common::read_rendered_outputs();
+    let targets = vec![common::build_demo_target()];
+    let arguments = ApplyArguments {
+        no_otti: true,
+        ..ApplyArguments::default()
+    };
+    let mut transport_factory = |_host: &serde_json::Value| {
+        let transport = FakeTransport::new_failing(Some("DEMO_KEY=from-host\n"), "remote boom");
+        Ok(Box::new(transport) as Box<dyn RemoteTransport>)
+    };
+    let error = run_apply(
+        &arguments,
+        &config,
+        &targets,
+        &root,
+        &mut transport_factory,
+        None,
+        Some(&outputs),
+    )
+    .expect_err("transport failure wrapped");
+    assert_eq!(error.0, "apply failed for workload:demo: remote boom");
+}
+
+/// Wraps a current-files failure with the target label in a diff run.
+#[test]
+fn wraps_diff_current_files_failure_with_label() {
+    let config = common::load_bundle_config();
+    let root = common::get_bundle_root();
+    let outputs = common::read_rendered_outputs();
+    let targets = vec![common::build_demo_target()];
+    let arguments = ApplyArguments::default();
+    let mut transport_factory = |_host: &serde_json::Value| {
+        let transport = FakeTransport::new_with_current_error("current boom");
+        Ok(Box::new(transport) as Box<dyn RemoteTransport>)
+    };
+    let error = run_diff(
+        &arguments,
+        &config,
+        &targets,
+        &root,
+        &mut transport_factory,
+        Some(&outputs),
+    )
+    .expect_err("current-files failure wrapped");
+    assert_eq!(error.0, "diff failed for workload:demo: current boom");
+}
+
+/// A scripted HTTP requester recording Otti requests and replaying responses.
+struct FakeHttpRequester {
+    requests: Rc<RefCell<Vec<HttpRequest>>>,
+    outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
+}
+
+impl HttpRequester for FakeHttpRequester {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.requests.borrow_mut().push(request.clone());
+        let mut outcomes = self.outcomes.borrow_mut();
+        if outcomes.is_empty() {
+            return Err("no scripted response".to_string());
+        }
+        outcomes.remove(0)
+    }
+}
+
+/// Builds scripted Otti outcomes from fixture file contents.
+fn build_otti_outcomes(fixture_files: &[&str]) -> Rc<RefCell<Vec<Result<HttpResponse, String>>>> {
+    let outcomes: Vec<Result<HttpResponse, String>> = fixture_files
+        .iter()
+        .map(|file_name| {
+            let path = common::constant::fixture_directory(test_keys::OTTI_CLIENT_CASES_NAME)
+                .join(file_name);
+            let body = std::fs::read(&path).expect("otti fixture reads");
+            Ok(HttpResponse { status: 200, body })
+        })
+        .collect();
+    Rc::new(RefCell::new(outcomes))
+}
+
+/// Builds an Otti client factory recording requests against scripted outcomes.
+fn build_fake_otti_factory(
+    requests: Rc<RefCell<Vec<HttpRequest>>>,
+    outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
+) -> impl FnMut(&str, &str) -> Result<OttiClient, OttiError> {
+    move |server_url: &str, token: &str| {
+        let requester = FakeHttpRequester {
+            requests: Rc::clone(&requests),
+            outcomes: Rc::clone(&outcomes),
+        };
+        OttiClient::with_requester(
+            server_url,
+            token,
+            otti_infra::constant::OTTI_DEFAULT_TIMEOUT_SECONDS,
+            Box::new(requester),
+        )
+    }
+}
+
+/// Runs one example apply against fake transports and a scripted Otti server.
+fn run_apply_with_otti(
+    close_on_error: bool,
+    failing: bool,
+    fixture_files: &[&str],
+) -> (
+    Result<(), otti_infra::error::ApplyError>,
+    Rc<RefCell<Vec<HttpRequest>>>,
+) {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let token_path = directory.path().join("token.txt");
+    std::fs::write(&token_path, " secret-token \n").expect("token writes");
+    let config = common::load_bundle_config();
+    let root = common::get_bundle_root();
+    let outputs = common::read_rendered_outputs();
+    let targets = vec![common::build_demo_target()];
+    let arguments = ApplyArguments {
+        otti_token_file: Some(token_path),
+        otti_server: Some("http://otti.example:9000".to_string()),
+        otti_actor: Some("alice".to_string()),
+        close_on_error,
+        ..ApplyArguments::default()
+    };
+    let requests = Rc::new(RefCell::new(Vec::new()));
+    let outcomes = build_otti_outcomes(fixture_files);
+    let mut otti_factory = build_fake_otti_factory(Rc::clone(&requests), outcomes);
+    let mut transport_factory = |_host: &serde_json::Value| {
+        let transport = match failing {
+            true => FakeTransport::new_failing(Some("DEMO_KEY=from-host\n"), "remote boom"),
+            false => FakeTransport::new(Some("DEMO_KEY=from-host\n")),
+        };
+        Ok(Box::new(transport) as Box<dyn RemoteTransport>)
+    };
+    let outcome = run_apply(
+        &arguments,
+        &config,
+        &targets,
+        &root,
+        &mut transport_factory,
+        Some(&mut otti_factory),
+        Some(&outputs),
+    );
+    (outcome, requests)
+}
+
+/// Opens and closes one Otti change around a successful apply.
+#[test]
+fn opens_and_closes_otti_change_on_success() {
+    let (outcome, requests) = run_apply_with_otti(
+        false,
+        false,
+        &[test_keys::OTTI_OPEN_ID_FILE, test_keys::OTTI_CLOSE_OK_FILE],
+    );
+    outcome.expect("apply with otti succeeds");
+    let recorded = requests.borrow();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].method, otti_infra::constant::HTTP_METHOD_POST);
+    assert_eq!(
+        recorded[0].url,
+        format!(
+            "http://otti.example:9000{}",
+            otti_infra::constant::OTTI_CHANGES_PATH
+        )
+    );
+    assert_eq!(recorded[0].token, "secret-token");
+    let open_body = String::from_utf8_lossy(&recorded[0].body);
+    assert!(
+        open_body.contains("workloads=demo"),
+        "open body carries intent: {open_body}"
+    );
+    assert!(
+        recorded[1]
+            .url
+            .ends_with(otti_infra::constant::OTTI_CHANGE_CLOSE_SUFFIX),
+        "close url: {}",
+        recorded[1].url
+    );
+}
+
+/// Closes the open Otti change after a failed apply with `--close-on-error`.
+#[test]
+fn closes_otti_change_after_failure_with_close_on_error() {
+    let (outcome, requests) = run_apply_with_otti(
+        true,
+        true,
+        &[test_keys::OTTI_OPEN_ID_FILE, test_keys::OTTI_CLOSE_OK_FILE],
+    );
+    let error = outcome.expect_err("failing apply surfaces");
+    assert_eq!(error.0, "apply failed for workload:demo: remote boom");
+    let recorded = requests.borrow();
+    assert_eq!(recorded.len(), 2);
+    assert!(
+        recorded[1]
+            .url
+            .ends_with(otti_infra::constant::OTTI_CHANGE_CLOSE_SUFFIX),
+        "close url: {}",
+        recorded[1].url
+    );
+}
+
+/// Leaves the Otti change open after a failed apply without `--close-on-error`.
+#[test]
+fn leaves_otti_change_open_after_failure_without_close_on_error() {
+    let (outcome, requests) = run_apply_with_otti(false, true, &[test_keys::OTTI_OPEN_ID_FILE]);
+    let error = outcome.expect_err("failing apply surfaces");
+    assert_eq!(error.0, "apply failed for workload:demo: remote boom");
+    assert_eq!(requests.borrow().len(), 1);
 }

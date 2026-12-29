@@ -1878,8 +1878,6 @@ pub const PULL_FLAG: &str = "pull";
 pub const NO_PULL_FLAG: &str = "no-pull";
 /// `--recreate` flag name.
 pub const RECREATE_FLAG: &str = "recreate";
-/// `--otti-server` flag name.
-pub const OTTI_SERVER_FLAG: &str = "otti-server";
 /// `--otti-token-file` flag name.
 pub const OTTI_TOKEN_FILE_FLAG: &str = "otti-token-file";
 /// `--otti-actor` flag name.
@@ -1940,10 +1938,6 @@ pub const SERVICE_DATA_KEY: &str = "data";
 pub const SERVICE_REQUIRE_KEY: &str = "require";
 /// `paths` key of a `service.yaml` require block.
 pub const SERVICE_PATHS_KEY: &str = "paths";
-/// `sudo` key of a `service.yaml` document.
-pub const SERVICE_SUDO_KEY: &str = "sudo";
-/// `pull` key of a `service.yaml` document.
-pub const SERVICE_PULL_KEY: &str = "pull";
 /// `wait` key of a `service.yaml` document.
 pub const SERVICE_WAIT_KEY: &str = "wait";
 /// Pre-deploy hook phase name.
@@ -1952,8 +1946,6 @@ pub const PRE_HOOK_PHASE: &str = "pre";
 pub const POST_HOOK_PHASE: &str = "post";
 /// Pull policy value suppressing the compose pull step.
 pub const PULL_NEVER_VALUE: &str = "never";
-/// `config` compose subcommand.
-pub const COMPOSE_CONFIG_COMMAND: &str = "config";
 /// `--quiet` compose flag.
 pub const COMPOSE_QUIET_FLAG: &str = "--quiet";
 /// `up` compose subcommand.
@@ -1992,8 +1984,6 @@ pub const CONTAINER_RUNNING_STATE: &str = "running";
 pub const CONTAINER_HEALTHY_VALUE: &str = "healthy";
 /// No-health-check container health value.
 pub const CONTAINER_NO_HEALTH_VALUE: &str = "none";
-/// `up` prefix of a running container status.
-pub const CONTAINER_UP_STATUS_PREFIX: &str = "up";
 /// `unhealthy` word of a container status.
 pub const CONTAINER_UNHEALTHY_TEXT: &str = "unhealthy";
 /// `exited` word of a container status.
@@ -2147,17 +2137,22 @@ pub const DATA_CHOWN_TEMPLATE: &str = "$PRIV chown {owner} -- {path}";
 pub const REQUIRED_PATH_BLOCK_TEMPLATE: &str =
     "if ! $PRIV test -e {path}; then\n  echo {message} >&2\n  exit 2\nfi";
 /// Remote script template syncing staged Traefik dynamic files.
-pub const TRAEFIK_DYNAMIC_SCRIPT_TEMPLATE: &str = "{preamble}\ndir={directory}\ntarget={target}\nif $PRIV test -L \"$target\"; then\n  echo 'refusing symlink Traefik dynamic directory' >&2\n  exit 2\nfi\n$PRIV mkdir -p -- \"$target\"\nif $PRIV test -L \"$target\"; then\n  echo 'refusing symlink Traefik dynamic directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$dir/dynamic\"; then\n  echo 'refusing symlink staged dynamic directory' >&2\n  exit 2\nfi\nmanifest=/data/homelab-ingress/traefik/.managed-files\nif $PRIV test -L \"$manifest\"; then\n  echo 'refusing symlink Traefik managed-files manifest' >&2\n  exit 2\nfi\nold_content=\nif $PRIV test -f \"$manifest\"; then\n  old_content=$($PRIV cat -- \"$manifest\" || true)\nfi\nnew_content=\ntmp=\ncleanup() {\n  if [ -n \"$tmp\" ]; then $PRIV rm -f -- \"$tmp\"; fi\n}\ntrap cleanup EXIT\nfor source in \"$dir\"/dynamic/*.yaml; do\n  if [ ! -e \"$source\" ] && [ ! -L \"$source\" ]; then continue; fi\n  if $PRIV test -L \"$source\"; then\n    echo 'refusing symlink in staged Traefik dynamic files' >&2\n    exit 2\n  fi\n  name=${source##*/}\n  case \"$name\" in\n    ''|.*|*[!A-Za-z0-9._-]*)\n      echo \"unsafe Traefik dynamic file name: $name\" >&2\n      exit 2 ;;\n  esac\n  if $PRIV test -L \"$target/$name\"; then\n    echo \"refusing symlink in Traefik dynamic dir: $name\" >&2\n    exit 2\n  fi\n  tmp=$($PRIV mktemp -- \"$target/.$name.XXXXXX\")\n  $PRIV cp -- \"$source\" \"$tmp\"\n  $PRIV chmod 0644 -- \"$tmp\"\n  $PRIV mv -f -- \"$tmp\" \"$target/$name\"\n  tmp=\n  new_content=\"${new_content}${name}\n\"\ndone\nif [ -n \"$old_content\" ]; then\n  while IFS= read -r rel; do\n    [ -n \"$rel\" ] || continue\n    case \"$rel\" in\n      ''|*/*|.*|*[!A-Za-z0-9._-]*)\n        echo \"unsafe managed Traefik file: $rel\" >&2\n        exit 2 ;;\n    esac\n    case \"$rel\" in\n      *.yaml) ;;\n      *) continue ;;\n    esac\n    if ! printf '%s' \"$new_content\" | grep -Fqx -- \"$rel\"; then\n      if $PRIV test -L \"$target/$rel\"; then\n        echo \"refusing symlink in Traefik dynamic dir: $rel\" >&2\n        exit 2\n      fi\n      $PRIV rm -f -- \"$target/$rel\"\n    fi\n  done <<EOF\n$old_content\nEOF\nfi\ntmp=$($PRIV mktemp -- \"$target/.managed-files.XXXXXX\")\nprintf '%s' \"$new_content\" | $PRIV sh -c 'cat > \"$1\"' _ \"$tmp\"\n$PRIV chmod 0644 -- \"$tmp\"\n$PRIV mv -f -- \"$tmp\" \"$manifest\"\ntmp=\n";
+pub const TRAEFIK_DYNAMIC_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/traefik_dynamic_script.sh");
 /// Remote script template rendering the Authelia configuration.
-pub const AUTHELIA_CONFIG_SCRIPT_TEMPLATE: &str = "{preamble}cd {directory}\nstate={config_path}\nold_hash=\nhad_config=0\nif $PRIV test -L \"$state\"; then\n  echo 'refusing symlink Authelia configuration' >&2\n  exit 2\nfi\nif $PRIV test -e \"$state\"; then\n  had_config=1\n  old_hash=$($PRIV sha256sum -- \"$state\" | awk '{print $1}')\nfi\n$PRIV mkdir -p -- {state_directory}\n$PRIV env AUTHELIA_RENDER_ONLY=1 ./deploy.sh\n$PRIV chown {owner} -- \"$state\"\n$PRIV chmod 0600 -- \"$state\"\nnew_hash=$($PRIV sha256sum -- \"$state\" | awk '{print $1}')\nif [ \"$had_config\" -eq 0 ] || [ \"$old_hash\" != \"$new_hash\" ]; then\n  printf '%s\\n' {changed_marker}\nelse\n  printf '%s\\n' {unchanged_marker}\nfi\n";
+pub const AUTHELIA_CONFIG_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/authelia_config_script.sh");
 /// Remote script template installing a staged Caddyfile under lock.
-pub const CADDYFILE_INSTALL_SCRIPT_TEMPLATE: &str = "{preamble}\ndir={directory}\netc={etc}\nlock={lock}\nif $PRIV test -L \"$etc\"; then\n  echo 'refusing symlink Caddy config directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$dir/Caddyfile\"; then\n  echo 'refusing symlink staged Caddyfile' >&2\n  exit 2\nfi\nif $PRIV test -L \"$etc/Caddyfile\"; then\n  echo 'refusing symlink live Caddyfile' >&2\n  exit 2\nfi\nif [ ! -f \"$dir/Caddyfile\" ]; then\n  echo 'bundle is missing Caddyfile' >&2\n  exit 2\nfi\n$PRIV mkdir -p -- \"$etc\"\nif $PRIV test -L \"$etc\"; then\n  echo 'refusing symlink Caddy config directory' >&2\n  exit 2\nfi\n$PRIV env DOCKER=\"$DOCKER\" PRIV=\"$PRIV\" flock \"$lock\" sh -s -- \"$etc\" \"$dir\" <<'CADDY_LOCK'\n{inner}\nCADDY_LOCK\n";
+pub const CADDYFILE_INSTALL_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/caddyfile_install_script.sh");
 /// Remote script template reloading Caddy with a staged Caddyfile under lock.
-pub const CADDYFILE_RELOAD_SCRIPT_TEMPLATE: &str = "{preamble}\ndir={directory}\netc={etc}\nlock={lock}\nif $PRIV test -L \"$etc\" || $PRIV test -L \"$dir/Caddyfile\" || $PRIV test -L \"$etc/Caddyfile\"; then\n  echo 'refusing symlink Caddy config path' >&2\n  exit 2\nfi\nif [ ! -f \"$dir/Caddyfile\" ]; then\n  echo 'bundle is missing Caddyfile' >&2\n  exit 2\nfi\n$PRIV env DOCKER=\"$DOCKER\" PRIV=\"$PRIV\" flock \"$lock\" sh -s -- \"$etc\" \"$dir\" <<'CADDY_RELOAD'\n{inner}\nCADDY_RELOAD\n";
+pub const CADDYFILE_RELOAD_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/caddyfile_reload_script.sh");
 /// Inner script validating a staged Caddyfile and installing it when absent.
-pub const CADDYFILE_INSTALL_INNER_SCRIPT: &str = "set -eu\netc=$1\ndir=$2\ncd \"$dir\"\numask 022\ncandidate=$(mktemp -- \"$etc/.ingress.XXXXXX\")\ncleanup() {\n  if [ -n \"${candidate:-}\" ]; then $PRIV rm -f -- \"$candidate\"; fi\n}\ntrap cleanup EXIT\n$PRIV cp -- Caddyfile \"$candidate\"\n$PRIV chmod 0644 -- \"$candidate\"\nimage=$($DOCKER inspect caddy --format '{{.Image}}' 2>/dev/null || true)\nif [ -z \"$image\" ] && [ -f .env ]; then\n  image=$(sed -n 's/^CADDY_IMAGE=//p' .env 2>/dev/null | head -n 1 | tr -d '\\r')\n  image=$(printf '%s' \"$image\" | tr -d '\"\\047')\nfi\nif [ -z \"$image\" ]; then\n  image=caddy:latest\nfi\n$DOCKER run --rm --network host --entrypoint caddy -v \"$etc:/etc/caddy:ro\" \"$image\" validate --config \"/etc/caddy/${candidate##*/}\" --adapter caddyfile >&2\nif [ ! -e \"$etc/Caddyfile\" ]; then\n  $PRIV mv -f -- \"$candidate\" \"$etc/Caddyfile\"\n  $PRIV chmod 0644 -- \"$etc/Caddyfile\"\n  candidate=\"\"\nfi";
+pub const CADDYFILE_INSTALL_INNER_SCRIPT: &str =
+    include_str!("templates/caddyfile_install_inner.sh");
 /// Inner script validating a staged Caddyfile, reloading Caddy and replacing it.
-pub const CADDYFILE_RELOAD_INNER_SCRIPT: &str = "set -eu\netc=$1\ndir=$2\ncd \"$dir\"\nif [ -f \"$etc/Caddyfile\" ] && cmp -s -- \"$etc/Caddyfile\" \"$dir/Caddyfile\"; then\n  exit 0\nfi\numask 022\ncandidate=$(mktemp -- \"$etc/.ingress.XXXXXX\")\ncleanup() {\n  if [ -n \"${candidate:-}\" ]; then $PRIV rm -f -- \"$candidate\"; fi\n}\ntrap cleanup EXIT\n$PRIV cp -- \"$dir/Caddyfile\" \"$candidate\"\n$PRIV chmod 0644 -- \"$candidate\"\nimage=$($DOCKER inspect caddy --format '{{.Image}}' 2>/dev/null || true)\nif [ -z \"$image\" ] && [ -f .env ]; then\n  image=$(sed -n 's/^CADDY_IMAGE=//p' .env 2>/dev/null | head -n 1 | tr -d '\\r')\n  image=$(printf '%s' \"$image\" | tr -d '\"\\047')\nfi\nif [ -z \"$image\" ]; then\n  image=caddy:latest\nfi\n$DOCKER run --rm --network host --entrypoint caddy -v \"$etc:/etc/caddy:ro\" \"$image\" validate --config \"/etc/caddy/${candidate##*/}\" --adapter caddyfile >&2\n$DOCKER exec caddy caddy reload --config \"/etc/caddy/${candidate##*/}\" --adapter caddyfile\n$PRIV mv -f -- \"$candidate\" \"$etc/Caddyfile\"\n$PRIV chmod 0644 -- \"$etc/Caddyfile\"\ncandidate=\"\"";
+pub const CADDYFILE_RELOAD_INNER_SCRIPT: &str = include_str!("templates/caddyfile_reload_inner.sh");
 /// Fallback container name in compose ps health errors.
 pub const CONTAINER_FALLBACK_NAME: &str = "container";
 /// Placeholder of a port in templated messages.
@@ -2168,3 +2163,15 @@ pub const OTTI_SERVER_URL_TEMPLATE: &str = "http://{address}:{port}";
 pub const IO_OS_ERROR_TEXT_PREFIX: &str = " (os error ";
 /// Placeholder of an ssh option value name.
 pub const OPT_VALUE_NAME: &str = "OPT";
+
+/// First codepoint of each Unicode decimal-digit block (category Nd), whose
+/// ten codepoints carry digit values zero through nine in order.
+pub const UNICODE_DECIMAL_DIGIT_ZERO_STARTS: [u32; 68] = [
+    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+    0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+    0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
+    0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650,
+    0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0,
+    0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
+    0x1fbf0,
+];
