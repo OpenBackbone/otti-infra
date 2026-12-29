@@ -18,6 +18,7 @@ use crate::git_sync::GitSync;
 use crate::op_log::{OpLog, OpLogEntry, OpLogRecord, build_hex_digest};
 use crate::otti_client::{HttpResponse, UreqHttpRequester};
 use crate::render_emitters::{RenderedOutputs, build_templated_text, render_all};
+use crate::ssh_transport::SystemProcessRunner;
 use crate::teardown::DataDisposition;
 use crate::topology::{Target, TargetSelection, resolve_targets};
 use crate::workflow::{WorkflowDispatcher, WorkflowInputs, WorkflowRun, WorkflowRunStatus};
@@ -483,6 +484,98 @@ fn build_health_response() -> HttpResponse {
         Value::String(keys::SERVE_OK_VALUE.to_string()),
     );
     build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
+}
+
+/// Builds the state of one service process from its settings.
+///
+/// The instance repository is synchronized and the served reference
+/// is resolved and checked out under the state directory, so the
+/// declared endpoints answer for that revision from the first
+/// request and later syncs never mutate the served config. Applied
+/// labels are replayed from the op log, so a restart keeps reporting
+/// what earlier apply runs completed.
+pub fn build_serve_state(
+    arguments: ServeArguments,
+    dispatcher: Option<Arc<dyn WorkflowDispatcher + Send + Sync>>,
+) -> Result<ServeState, ServeError> {
+    let git_sync = GitSync::new(
+        Box::new(SystemProcessRunner),
+        arguments.repository_directory.clone(),
+        arguments.remote_url.clone(),
+    );
+    git_sync
+        .ensure_repository()
+        .map_err(|error| ServeError::new(error.0))?;
+    let sha = git_sync
+        .resolve_reference(&arguments.reference)
+        .map_err(|error| ServeError::new(error.0))?;
+    let checkout = arguments
+        .state_directory
+        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
+        .join(&sha);
+    match git_sync.is_checkout_at(&checkout, &sha) {
+        true => {}
+        false => {
+            git_sync
+                .checkout_reference(&sha, &checkout)
+                .map_err(|error| ServeError::new(error.0))?;
+        }
+    }
+    let config_directory = get_checkout_config_directory(&checkout).map_err(ServeError::new)?;
+    let config = load_config(&config_directory).map_err(|error| ServeError::new(error.0))?;
+    let op_log = Arc::new(OpLog::new(
+        arguments.state_directory.join(keys::OP_LOG_FILENAME),
+    ));
+    let applied_labels =
+        collect_applied_labels(&op_log).map_err(|error| ServeError::new(error.0))?;
+    Ok(ServeState {
+        arguments,
+        config,
+        op_log,
+        git_sync,
+        dispatcher,
+        applied_labels: Arc::new(Mutex::new(applied_labels)),
+        apply_in_progress: Arc::new(Mutex::new(false)),
+    })
+}
+
+/// Replays the applied label set from the op log.
+///
+/// Only succeeded apply records move the set: their target labels are
+/// added and their removal labels dropped, in log order. Every other
+/// record (accepted, failed, drift detections) leaves it untouched.
+pub fn collect_applied_labels(op_log: &OpLog) -> Result<BTreeSet<String>, OpLogError> {
+    let mut applied = BTreeSet::new();
+    for entry in op_log.read_entries()? {
+        let record = &entry.record;
+        if record.operation == keys::APPLY_COMMAND && record.result == keys::SERVE_RESULT_SUCCEEDED
+        {
+            apply_record_labels(&mut applied, &record.detail);
+        }
+    }
+    Ok(applied)
+}
+
+/// Applies the target and removal labels of one succeeded record.
+fn apply_record_labels(applied: &mut BTreeSet<String>, detail: &Value) {
+    for label in get_detail_labels(detail, keys::TARGETS_KEY) {
+        applied.insert(label);
+    }
+    for label in get_detail_labels(detail, keys::SERVE_REMOVALS_KEY) {
+        applied.remove(&label);
+    }
+}
+
+/// Returns the string labels one detail object carries under one key.
+fn get_detail_labels(detail: &Value, key: &str) -> Vec<String> {
+    match detail.get(key).and_then(Value::as_array) {
+        Some(values) => values
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect(),
+        None => Vec::new(),
+    }
 }
 
 /// Returns a snapshot of the applied labels recorded so far.

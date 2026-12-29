@@ -53,6 +53,62 @@ struct SelectionArguments {
     changed_files_from_stdin: bool,
 }
 
+/// Settings flags of the `serve` command.
+#[derive(Debug, clap::Args)]
+struct ServeCommandArguments {
+    /// Bind address of the HTTP listener (host and port).
+    #[arg(long = otti_infra::constant::SERVE_BIND_ADDRESS_FLAG, default_value = otti_infra::constant::SERVE_DEFAULT_BIND_ADDRESS)]
+    bind_address: String,
+    /// Directory holding the op log, artifacts and checkouts.
+    #[arg(long = otti_infra::constant::SERVE_STATE_DIRECTORY_FLAG)]
+    state_directory: PathBuf,
+    /// Local checkout directory of the instance repository.
+    #[arg(long = otti_infra::constant::SERVE_REPOSITORY_DIRECTORY_FLAG)]
+    repository_directory: PathBuf,
+    /// Remote url the instance repository is cloned and fetched from.
+    #[arg(long = otti_infra::constant::SERVE_REMOTE_URL_FLAG)]
+    remote_url: String,
+    /// Reference whose config the declared endpoints serve.
+    #[arg(long = otti_infra::constant::SERVE_REFERENCE_FLAG, default_value = otti_infra::constant::SERVE_DEFAULT_REFERENCE)]
+    reference: String,
+    /// Read-scope service bearer token (or `OTTI_INFRA_READ_TOKEN`).
+    #[arg(long = otti_infra::constant::SERVE_READ_TOKEN_FLAG)]
+    read_token: Option<String>,
+    /// Write-scope service bearer token (or `OTTI_INFRA_WRITE_TOKEN`).
+    #[arg(long = otti_infra::constant::SERVE_WRITE_TOKEN_FLAG)]
+    write_token: Option<String>,
+    /// Otti server base URL override (or `OTTI_SERVER`).
+    #[arg(long = otti_infra::constant::OTTI_SERVER_PROJECT)]
+    otti_server: Option<String>,
+    /// Otti read token (or `OTTI_READ_TOKEN`).
+    #[arg(long = otti_infra::constant::SERVE_OTTI_READ_TOKEN_FLAG)]
+    otti_read_token: Option<String>,
+    /// Otti write token (or `OTTI_WRITE_TOKEN`).
+    #[arg(long = otti_infra::constant::SERVE_OTTI_WRITE_TOKEN_FLAG)]
+    otti_write_token: Option<String>,
+    /// Deploy workflow name dispatched for applies.
+    #[arg(long = otti_infra::constant::SERVE_WORKFLOW_FLAG)]
+    workflow: Option<String>,
+    /// Git host API base url of the workflow dispatcher.
+    #[arg(long = otti_infra::constant::SERVE_WORKFLOW_BASE_URL_FLAG)]
+    workflow_base_url: Option<String>,
+    /// `owner/repository` the workflow dispatcher dispatches in.
+    #[arg(long = otti_infra::constant::SERVE_WORKFLOW_REPOSITORY_FLAG)]
+    workflow_repository: Option<String>,
+    /// Workflow dispatcher token (or `OTTI_INFRA_WORKFLOW_TOKEN`).
+    #[arg(long = otti_infra::constant::SERVE_WORKFLOW_TOKEN_FLAG)]
+    workflow_token: Option<String>,
+    /// Whether drift sweeps may auto-reconcile.
+    #[arg(long = otti_infra::constant::SERVE_AUTO_RECONCILE_FLAG)]
+    auto_reconcile: bool,
+    /// Seconds between background run polls.
+    #[arg(long = otti_infra::constant::SERVE_POLL_INTERVAL_FLAG, default_value_t = otti_infra::constant::SERVE_DEFAULT_POLL_INTERVAL_SECONDS)]
+    poll_interval_seconds: u64,
+    /// Seconds between background drift watch polls; zero disables.
+    #[arg(long = otti_infra::constant::SERVE_DRIFT_WATCH_INTERVAL_FLAG, default_value_t = otti_infra::constant::SERVE_DRIFT_WATCH_INTERVAL_SECONDS)]
+    drift_watch_interval_seconds: u64,
+}
+
 /// The supported engine commands.
 #[derive(Debug, Subcommand)]
 enum Command {
@@ -181,6 +237,13 @@ enum Command {
         #[arg(long = otti_infra::constant::SUDO_FLAG)]
         sudo: bool,
     },
+    /// Run the declared-infra HTTP service over the instance repository.
+    #[command(name = otti_infra::constant::SERVE_COMMAND)]
+    Serve {
+        /// Serve settings flags.
+        #[command(flatten)]
+        arguments: ServeCommandArguments,
+    },
 }
 
 /// Runs one command and prints its outcome.
@@ -300,6 +363,7 @@ fn run(arguments: Arguments) -> Result<(), String> {
             ssh_options,
             sudo,
         }),
+        Command::Serve { arguments } => run_serve_command(arguments),
     }
 }
 
@@ -444,6 +508,124 @@ fn run_teardown_command(arguments: otti_infra::teardown::TeardownArguments) -> R
         });
     otti_infra::teardown::run_teardown(&loaded, &targets, &arguments, &mut transport_factory, None)
         .map_err(|error| error.0)
+}
+
+/// Executes the `serve` command: resolve settings, build state, serve.
+///
+/// Token and workflow settings are validated before any repository
+/// work, so a misconfigured process fails fast instead of syncing.
+fn run_serve_command(arguments: ServeCommandArguments) -> Result<(), String> {
+    let write_token = get_serve_token(
+        arguments.write_token,
+        otti_infra::constant::SERVE_WRITE_TOKEN_ENV,
+    );
+    if write_token.is_empty() {
+        return Err(otti_infra::constant::SERVE_WRITE_TOKEN_REQUIRED_MESSAGE.to_string());
+    }
+    let dispatcher = build_serve_dispatcher(
+        &arguments.workflow,
+        arguments.workflow_base_url,
+        arguments.workflow_repository,
+        get_serve_token(
+            arguments.workflow_token,
+            otti_infra::constant::SERVE_WORKFLOW_TOKEN_ENV,
+        ),
+    )?;
+    let state = otti_infra::serve::build_serve_state(
+        otti_infra::serve::ServeArguments {
+            bind_address: arguments.bind_address,
+            read_token: get_serve_token(
+                arguments.read_token,
+                otti_infra::constant::SERVE_READ_TOKEN_ENV,
+            ),
+            write_token,
+            state_directory: arguments.state_directory,
+            repository_directory: arguments.repository_directory,
+            remote_url: arguments.remote_url,
+            reference: arguments.reference,
+            otti_server: get_serve_otti_server(arguments.otti_server),
+            otti_read_token: get_serve_token(
+                arguments.otti_read_token,
+                otti_infra::constant::OTTI_READ_TOKEN_ENV,
+            ),
+            otti_write_token: get_serve_token(
+                arguments.otti_write_token,
+                otti_infra::constant::OTTI_TOKEN_ENV,
+            ),
+            workflow: arguments.workflow,
+            auto_reconcile: arguments.auto_reconcile,
+            poll_interval_seconds: arguments.poll_interval_seconds,
+            drift_watch_interval_seconds: arguments.drift_watch_interval_seconds,
+        },
+        dispatcher,
+    )
+    .map_err(|error| error.0)?;
+    otti_infra::serve::run_server(state).map_err(|error| error.0)
+}
+
+/// Returns one serve token from its flag value or its environment variable.
+fn get_serve_token(value: Option<String>, environment_name: &str) -> String {
+    match value {
+        Some(token) => token,
+        None => std::env::var(environment_name)
+            .unwrap_or_default()
+            .trim()
+            .to_string(),
+    }
+}
+
+/// Returns the configured Otti server, trimmed of trailing slashes.
+fn get_serve_otti_server(value: Option<String>) -> Option<String> {
+    let configured = match value {
+        Some(server) => server,
+        None => std::env::var(otti_infra::constant::OTTI_SERVER_ENV).unwrap_or_default(),
+    };
+    let trimmed = configured
+        .trim()
+        .trim_end_matches(otti_infra::constant::PATH_SEPARATOR);
+    match trimmed.is_empty() {
+        true => None,
+        false => Some(trimmed.to_string()),
+    }
+}
+
+/// Builds the workflow dispatcher of a configured workflow name.
+///
+/// Without a workflow name there is no dispatcher and applies fail
+/// closed at dispatch time; with one, every dispatcher setting must
+/// be present before the service starts.
+fn build_serve_dispatcher(
+    workflow: &Option<String>,
+    base_url: Option<String>,
+    repository: Option<String>,
+    token: String,
+) -> Result<
+    Option<std::sync::Arc<dyn otti_infra::workflow::WorkflowDispatcher + Send + Sync>>,
+    String,
+> {
+    match workflow {
+        None => Ok(None),
+        Some(_name) => match (base_url, repository) {
+            (Some(base_url), Some(repository))
+                if !base_url.trim().is_empty()
+                    && !repository.trim().is_empty()
+                    && !token.trim().is_empty() =>
+            {
+                Ok(Some(
+                    std::sync::Arc::new(otti_infra::workflow::HttpWorkflowDispatcher::new(
+                        base_url,
+                        repository,
+                        token,
+                        Box::new(otti_infra::otti_client::UreqHttpRequester),
+                    ))
+                        as std::sync::Arc<
+                            dyn otti_infra::workflow::WorkflowDispatcher + Send + Sync,
+                        >,
+                ))
+            }
+            _ => Err(otti_infra::constant::SERVE_WORKFLOW_CONFIGURATION_MESSAGE.to_string()),
+        },
+    }
 }
 
 /// Prints the validate-only success line of the Python engine.
