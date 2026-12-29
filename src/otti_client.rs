@@ -27,6 +27,24 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
     /// Timeout in seconds.
     pub timeout_seconds: u64,
+    /// Extra headers to send, as `(name, value)` pairs.
+    pub headers: Vec<(String, String)>,
+}
+
+/// Returns header pairs safe to print, redacting credential values.
+pub(crate) fn get_debug_headers<'a>(
+    headers: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Vec<(&'a str, &'a str)> {
+    headers
+        .into_iter()
+        .map(|(name, value)| {
+            let shown = match name.eq_ignore_ascii_case(keys::HTTP_AUTHORIZATION_HEADER) {
+                true => keys::REDACTED_TOKEN_TEXT,
+                false => value,
+            };
+            (name, shown)
+        })
+        .collect()
 }
 
 impl fmt::Debug for HttpRequest {
@@ -38,6 +56,14 @@ impl fmt::Debug for HttpRequest {
             .field("token", &keys::REDACTED_TOKEN_TEXT)
             .field("body", &self.body)
             .field("timeout_seconds", &self.timeout_seconds)
+            .field(
+                "headers",
+                &get_debug_headers(
+                    self.headers
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), value.as_str())),
+                ),
+            )
             .finish()
     }
 }
@@ -49,6 +75,8 @@ pub struct HttpResponse {
     pub status: u16,
     /// Response body bytes.
     pub body: Vec<u8>,
+    /// Response headers as `(lowercase name, value)` pairs.
+    pub headers: Vec<(String, String)>,
 }
 
 /// Sends HTTP requests to the Otti server.
@@ -70,21 +98,27 @@ impl HttpRequester for UreqHttpRequester {
         let authorization = format!("{}{}", keys::HTTP_BEARER_PREFIX, request.token);
         match request.method.as_str() {
             keys::HTTP_METHOD_POST => {
-                let response = agent
+                let mut builder = agent
                     .post(&request.url)
                     .header(keys::HTTP_AUTHORIZATION_HEADER, &authorization)
                     .header(keys::HTTP_CONTENT_TYPE_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
-                    .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
-                    .send(request.body.clone());
+                    .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE);
+                for (name, value) in &request.headers {
+                    builder = builder.header(name, value);
+                }
+                let response = builder.send(request.body.clone());
                 convert_ureq_response(response)
             }
             keys::HTTP_METHOD_GET => {
-                let response = agent
+                let mut builder = agent
                     .get(&request.url)
                     .header(keys::HTTP_AUTHORIZATION_HEADER, &authorization)
                     .header(keys::HTTP_CONTENT_TYPE_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
-                    .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
-                    .call();
+                    .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE);
+                for (name, value) in &request.headers {
+                    builder = builder.header(name, value);
+                }
+                let response = builder.call();
                 convert_ureq_response(response)
             }
             other => Err(build_templated_text(
@@ -102,11 +136,21 @@ fn convert_ureq_response(
     match result {
         Ok(mut response) => {
             let status = response.status().as_u16();
+            let headers: Vec<(String, String)> = response
+                .headers()
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.as_str().to_ascii_lowercase(),
+                        value.to_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect();
             let body = response
                 .body_mut()
                 .read_to_vec()
                 .map_err(|error| error.to_string());
-            build_http_response(status, body)
+            build_http_response(status, headers, body)
         }
         Err(error) => Err(error.to_string()),
     }
@@ -117,12 +161,21 @@ fn convert_ureq_response(
 /// A failed body read on an error status keeps the status with an empty
 /// body, like a Python HTTPError whose body cannot be read: the conflict
 /// and HTTP-error classification must survive the read failure.
-fn build_http_response(status: u16, body: Result<Vec<u8>, String>) -> Result<HttpResponse, String> {
+fn build_http_response(
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Result<Vec<u8>, String>,
+) -> Result<HttpResponse, String> {
     match body {
-        Ok(body) => Ok(HttpResponse { status, body }),
+        Ok(body) => Ok(HttpResponse {
+            status,
+            body,
+            headers,
+        }),
         Err(_) if is_http_error_status(status) => Ok(HttpResponse {
             status,
             body: Vec::new(),
+            headers,
         }),
         Err(error) => Err(error),
     }
@@ -266,6 +319,7 @@ impl OttiClient {
             token: self.token.clone(),
             body: build_python_json_bytes(payload),
             timeout_seconds: self.timeout_seconds,
+            headers: Vec::new(),
         };
         let response = self.requester.send(&request).map_err(|error| {
             OttiError::new(build_templated_text(

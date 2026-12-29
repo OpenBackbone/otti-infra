@@ -151,7 +151,11 @@ impl HttpRequester for FakeHttpRequester {
 
 /// Builds one scripted HTTP response with a raw body.
 pub fn build_http_response(status: u16, body: Vec<u8>) -> Result<HttpResponse, String> {
-    Ok(HttpResponse { status, body })
+    Ok(HttpResponse {
+        status,
+        body,
+        headers: Vec::new(),
+    })
 }
 
 /// Reads one Otti client case fixture by file name as bytes.

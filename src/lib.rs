@@ -10,8 +10,14 @@ pub mod config;
 pub mod constant;
 /// Pure unified-diff helpers over rendered and live file sets.
 pub mod diff;
+/// Tiered drift detection between declared topology and the Otti graph.
+pub mod drift;
 /// Operator-facing config errors.
 pub mod error;
+/// Git synchronization of the instance repository the service operates on.
+pub mod git_sync;
+/// Append-only, hash-chained operation log and content-addressed artifacts.
+pub mod op_log;
 /// Minimal Otti HTTP client for deployment change records.
 pub mod otti_client;
 /// Core render emitters: SSH, deploy, routes, probes and Otti agents.
@@ -20,9 +26,13 @@ pub mod render_emitters;
 pub mod render_ingress;
 /// Workload render emitters: env files, Compose overrides and observability.
 pub mod render_workloads;
+/// HTTP service mode: declared-topology API and async apply dispatch.
+pub mod serve;
 /// SSH transport, deterministic bundle staging and remote command helpers.
 pub mod ssh_transport;
 /// First-class workload teardown with an explicit data disposition.
 pub mod teardown;
 /// Deployment target resolution from a validated config.
 pub mod topology;
+/// Dispatch of the instance repository's deploy workflows over HTTP.
+pub mod workflow;
