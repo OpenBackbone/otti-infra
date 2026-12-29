@@ -365,3 +365,23 @@ pub const SERVE_TEST_PAD_HEADER_NAME: &str = "X-Pad";
 pub const SERVE_TEST_HEADER_OVERFLOW_BYTES: usize = 4;
 /// Occurrences of Content-Length and Connection in one framed response.
 pub const SERVE_TEST_EXPECTED_HEADER_COUNT: usize = 1;
+/// Remote url configured in git sync tests.
+pub const GIT_SYNC_TEST_REMOTE_URL: &str = "https://example.test/instance.git";
+/// Commit id replayed by fake git outputs.
+pub const GIT_SYNC_TEST_COMMIT_ID: &str = "abc123";
+/// Reference the git sync tests expect to be unknown or invalid.
+pub const GIT_SYNC_TEST_UNKNOWN_REFERENCE: &str = "missing-branch";
+/// Author name of commits in the real-repository git sync test.
+pub const GIT_SYNC_TEST_USER_NAME: &str = "Sync Tester";
+/// Author email of commits in the real-repository git sync test.
+pub const GIT_SYNC_TEST_USER_EMAIL: &str = "sync@example.test";
+/// File tracked by the real-repository git sync test.
+pub const GIT_SYNC_TEST_FILE_NAME: &str = "version.txt";
+/// First content of the tracked file in the real-repository test.
+pub const GIT_SYNC_TEST_FIRST_CONTENT: &str = "version-one";
+/// Second content of the tracked file in the real-repository test.
+pub const GIT_SYNC_TEST_SECOND_CONTENT: &str = "version-two";
+/// Stale file planted in a replaced checkout destination.
+pub const GIT_SYNC_TEST_STALE_NAME: &str = "stale.txt";
+/// Checkout subdir name inside the git sync test destination roots.
+pub const GIT_SYNC_TEST_CHECKOUT_NAME: &str = "checkout";

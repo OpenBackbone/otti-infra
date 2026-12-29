@@ -2,7 +2,6 @@
 
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::{BUNDLE_FILE_MODE, TARGET_KIND_INGRESS, TARGET_KIND_WORKLOAD};
-use otti_infra::error::TransportError;
 use otti_infra::ssh_transport::{
     ProcessCommand, ProcessOutput, ProcessRunner, RemoteTransport, SshTransport,
     SystemProcessRunner, build_remote_preamble, build_ssh_command, get_env_redact_values,
@@ -10,65 +9,65 @@ use otti_infra::ssh_transport::{
 };
 use otti_infra::topology::Target;
 use serde_json::Value;
-use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use crate::common;
 use crate::common::constant as test_keys;
-
-/// Records commands and replays programmed outputs, instead of running ssh.
-struct FakeProcessRunner {
-    state: Rc<RefCell<FakeProcessState>>,
-}
-
-/// Mutable recorder behind one fake process runner.
-struct FakeProcessState {
-    /// Commands received, in order.
-    commands: Vec<ProcessCommand>,
-    /// Outputs replayed in order.
-    outputs: VecDeque<Result<ProcessOutput, String>>,
-}
-
-impl ProcessRunner for FakeProcessRunner {
-    fn run_command(&self, command: &ProcessCommand) -> Result<ProcessOutput, TransportError> {
-        let mut state = self.state.borrow_mut();
-        state.commands.push(command.clone());
-        match state.outputs.pop_front() {
-            Some(Ok(output)) => Ok(output),
-            Some(Err(message)) => Err(TransportError::new(message)),
-            None => Ok(build_output(0, b"", b"")),
-        }
-    }
-}
-
-/// Builds one raw process output.
-fn build_output(returncode: i32, stdout: &[u8], stderr: &[u8]) -> ProcessOutput {
-    ProcessOutput {
-        returncode,
-        stdout: stdout.to_vec(),
-        stderr: stderr.to_vec(),
-    }
-}
 
 /// Builds a transport over a fake runner holding the given outputs.
 fn build_fake_transport(
     host: &Value,
     force_sudo: bool,
     outputs: Vec<Result<ProcessOutput, String>>,
-) -> (SshTransport, Rc<RefCell<FakeProcessState>>) {
-    let state = Rc::new(RefCell::new(FakeProcessState {
-        commands: Vec::new(),
-        outputs: outputs.into_iter().collect(),
-    }));
-    let runner = FakeProcessRunner {
-        state: Rc::clone(&state),
-    };
+) -> (SshTransport, Arc<Mutex<crate::common::FakeProcessState>>) {
+    let (runner, state) = crate::common::build_fake_process_runner(outputs);
     let transport =
         SshTransport::with_process_runner(host, None, &[], force_sudo, Box::new(runner))
             .expect("transport builds");
     (transport, state)
+}
+
+/// Builds a fake transport holding one empty successful output.
+fn build_fake_transport_with_empty_output(
+    host: &Value,
+) -> (SshTransport, Arc<Mutex<crate::common::FakeProcessState>>) {
+    build_fake_transport(
+        host,
+        false,
+        vec![Ok(crate::common::build_process_output(0, b"", b""))],
+    )
+}
+
+/// Builds a fake transport answering with one tar case archive.
+fn build_tar_case_transport(host: &Value, case_name: &str) -> SshTransport {
+    let (transport, _state) = build_fake_transport(
+        host,
+        false,
+        vec![Ok(crate::common::build_process_output(
+            0,
+            &read_tar_case(case_name),
+            b"",
+        ))],
+    );
+    transport
+}
+
+/// Builds the one-file Traefik bundle used by the staging fixtures.
+fn build_traefik_bundle() -> Bundle {
+    let mut bundle = Bundle::new(build_traefik_target());
+    bundle
+        .add_file("compose.yaml", b"services: {}\n", BUNDLE_FILE_MODE)
+        .expect("adds file");
+    bundle
+}
+
+/// Returns the script argument of the last recorded fake command.
+fn get_last_command_script(state: &Arc<Mutex<crate::common::FakeProcessState>>) -> String {
+    let recorded = common::lock_fake_state(state);
+    let command = &recorded.commands[recorded.commands.len() - 1];
+    command.argv[command.argv.len() - 1].clone()
 }
 
 /// Builds the ingress Traefik target used by the script fixtures.
@@ -238,40 +237,30 @@ fn computes_target_directories() {
 #[test]
 fn captures_preamble_at_construction() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let (transport, state) =
-        build_fake_transport(&host, false, vec![Ok(build_output(0, b"", b""))]);
+    let (transport, state) = build_fake_transport_with_empty_output(&host);
     transport.set_force_sudo(true);
     assert!(transport.get_force_sudo());
-    let mut bundle = Bundle::new(build_traefik_target());
-    bundle
-        .add_file("compose.yaml", b"services: {}\n", BUNDLE_FILE_MODE)
-        .expect("adds file");
+    let bundle = build_traefik_bundle();
     transport
         .stage_bundle("/opt/homelab", &build_traefik_target(), &bundle)
         .expect("stages");
-    let commands = state.borrow();
-    let script = &commands.commands[0].argv[commands.commands[0].argv.len() - 1];
-    assert!(script.starts_with(&read_case_text(
-        test_keys::SSH_TRANSPORT_PREAMBLE_PLAIN_FILE
-    )));
+    let script = get_last_command_script(&state);
+    let prefix = read_case_text(test_keys::SSH_TRANSPORT_PREAMBLE_PLAIN_FILE);
+    assert!(script.starts_with(&prefix));
 }
 
 /// Stages a bundle with the oracle script and tar bytes.
 #[test]
 fn stages_bundle_with_oracle_script() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let (transport, state) =
-        build_fake_transport(&host, false, vec![Ok(build_output(0, b"", b""))]);
-    let mut bundle = Bundle::new(build_traefik_target());
-    bundle
-        .add_file("compose.yaml", b"services: {}\n", BUNDLE_FILE_MODE)
-        .expect("adds file");
+    let (transport, state) = build_fake_transport_with_empty_output(&host);
+    let bundle = build_traefik_bundle();
     let expected_tar = bundle.build_tar_bytes();
     transport
         .stage_bundle("/opt/homelab", &build_traefik_target(), &bundle)
         .expect("stages");
     {
-        let commands = state.borrow();
+        let commands = common::lock_fake_state(&state);
         let command = &commands.commands[0];
         assert_eq!(command.argv[0], "ssh");
         assert_eq!(command.argv[command.argv.len() - 2], "deploy@192.0.2.10");
@@ -287,7 +276,7 @@ fn stages_bundle_with_oracle_script() {
     let (failing, _state) = build_fake_transport(
         &host,
         false,
-        vec![Ok(build_output(
+        vec![Ok(crate::common::build_process_output(
             2,
             b"",
             b"refusing symlink target directory\n",
@@ -307,8 +296,11 @@ fn stages_bundle_with_oracle_script() {
 fn reads_current_files_from_oracle_tar() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
     let tar_bytes = read_case_bytes(test_keys::SSH_TRANSPORT_REMOTE_FILES_TAR_FILE);
-    let (transport, state) =
-        build_fake_transport(&host, false, vec![Ok(build_output(0, &tar_bytes, b""))]);
+    let (transport, state) = build_fake_transport(
+        &host,
+        false,
+        vec![Ok(crate::common::build_process_output(0, &tar_bytes, b""))],
+    );
     let files = transport
         .get_current_files("/opt/homelab", &build_traefik_target())
         .expect("files read");
@@ -321,21 +313,24 @@ fn reads_current_files_from_oracle_tar() {
             ("sub/b.txt".to_string(), b"beta\n".to_vec()),
         ])
     );
-    let commands = state.borrow();
+    let commands = common::lock_fake_state(&state);
     assert_eq!(
         commands.commands[0].argv[commands.commands[0].argv.len() - 1],
         read_case_text(test_keys::SSH_TRANSPORT_READ_CURRENT_FILES_SCRIPT_FILE)
     );
     drop(commands);
-    let (empty, _state) = build_fake_transport(&host, false, vec![Ok(build_output(0, b"", b""))]);
+    let (empty, _state) = build_fake_transport_with_empty_output(&host);
     assert_eq!(
         empty
             .get_current_files("/opt/homelab", &build_traefik_target())
             .expect("empty reads empty"),
         BTreeMap::new()
     );
-    let (failing, _state) =
-        build_fake_transport(&host, false, vec![Ok(build_output(1, b"", b"boom\n"))]);
+    let (failing, _state) = build_fake_transport(
+        &host,
+        false,
+        vec![Ok(crate::common::build_process_output(1, b"", b"boom\n"))],
+    );
     assert_eq!(
         failing
             .get_current_files("/opt/homelab", &build_traefik_target())
@@ -431,11 +426,7 @@ fn parses_tar_cases_like_cpython() {
         ),
     ];
     for (case_name, expected) in ok_cases {
-        let (transport, _state) = build_fake_transport(
-            &host,
-            false,
-            vec![Ok(build_output(0, &read_tar_case(case_name), b""))],
-        );
+        let transport = build_tar_case_transport(&host, case_name);
         let files = transport
             .get_current_files("/opt/homelab", &build_traefik_target())
             .expect("tar case parses");
@@ -480,11 +471,7 @@ fn parses_tar_cases_like_cpython() {
         ),
     ];
     for (case_name, expected_message) in error_cases {
-        let (transport, _state) = build_fake_transport(
-            &host,
-            false,
-            vec![Ok(build_output(0, &read_tar_case(case_name), b""))],
-        );
+        let transport = build_tar_case_transport(&host, case_name);
         assert_eq!(
             transport
                 .get_current_files("/opt/homelab", &build_traefik_target())
@@ -500,15 +487,7 @@ fn parses_tar_cases_like_cpython() {
 #[test]
 fn enforces_aggregate_sparse_extraction_budget() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let (transport, _state) = build_fake_transport(
-        &host,
-        false,
-        vec![Ok(build_output(
-            0,
-            &read_tar_case("pax-sparse-aggregate"),
-            b"",
-        ))],
-    );
+    let transport = build_tar_case_transport(&host, "pax-sparse-aggregate");
     let files = transport
         .get_current_files("/opt/homelab", &build_traefik_target())
         .expect("archive parses");
@@ -525,10 +504,10 @@ fn reads_remote_files() {
         &host,
         false,
         vec![
-            Ok(build_output(0, b"hello\n", b"")),
-            Ok(build_output(3, b"", b"")),
-            Ok(build_output(1, b"", b"denied\n")),
-            Ok(build_output(0, &[0xff, 0xfe], b"")),
+            Ok(crate::common::build_process_output(0, b"hello\n", b"")),
+            Ok(crate::common::build_process_output(3, b"", b"")),
+            Ok(crate::common::build_process_output(1, b"", b"denied\n")),
+            Ok(crate::common::build_process_output(0, &[0xff, 0xfe], b"")),
         ],
     );
     let path = "/opt/homelab/workloads/demo/.env";
@@ -536,7 +515,7 @@ fn reads_remote_files() {
         transport.read_remote_file(path).expect("reads"),
         Some("hello\n".to_string())
     );
-    let commands = state.borrow();
+    let commands = common::lock_fake_state(&state);
     assert_eq!(
         commands.commands[0].argv[commands.commands[0].argv.len() - 1],
         read_case_text(test_keys::SSH_TRANSPORT_READ_REMOTE_FILE_SCRIPT_FILE)
@@ -568,12 +547,16 @@ fn writes_remote_files_redacting_secrets() {
         &host,
         false,
         vec![
-            Ok(build_output(
+            Ok(crate::common::build_process_output(
                 2,
                 b"",
                 b"boom secretvalue Authorization: Bearer abc123 TOKEN=secretvalue end\n",
             )),
-            Ok(build_output(1, b"", b"again secretvalue\n")),
+            Ok(crate::common::build_process_output(
+                1,
+                b"",
+                b"again secretvalue\n",
+            )),
         ],
     );
     assert_eq!(
@@ -584,7 +567,7 @@ fn writes_remote_files_redacting_secrets() {
         "remote file write failed on host `control-01` (exit 2): boom [REDACTED] Authorization: Bearer [REDACTED] TOKEN=[REDACTED] end"
     );
     {
-        let commands = state.borrow();
+        let commands = common::lock_fake_state(&state);
         let command = &commands.commands[0];
         assert_eq!(
             command.argv[command.argv.len() - 1],
@@ -599,8 +582,7 @@ fn writes_remote_files_redacting_secrets() {
             .to_string(),
         "remote command failed on host `control-01` (exit 1): again [REDACTED]"
     );
-    let (fresh, fresh_state) =
-        build_fake_transport(&host, false, vec![Ok(build_output(0, b"", b""))]);
+    let (fresh, fresh_state) = build_fake_transport_with_empty_output(&host);
     assert_eq!(
         fresh
             .write_remote_file("/data/demo/.env", content, "888", &[])
@@ -608,11 +590,17 @@ fn writes_remote_files_redacting_secrets() {
             .to_string(),
         "invalid remote file mode `888`"
     );
-    assert!(fresh_state.borrow().commands.is_empty());
+    assert!(
+        fresh_state
+            .lock()
+            .expect("fake state locks")
+            .commands
+            .is_empty()
+    );
     fresh
         .write_remote_file("/data/demo/.env", content, "060", &[])
         .expect("short mode writes");
-    let commands = fresh_state.borrow();
+    let commands = common::lock_fake_state(&fresh_state);
     assert!(
         commands.commands[0].argv[commands.commands[0].argv.len() - 1].contains("chmod 060 --")
     );
@@ -626,9 +614,13 @@ fn runs_scripts() {
         &host,
         false,
         vec![
-            Ok(build_output(7, b"out", b"err")),
-            Ok(build_output(7, b"", b"x".repeat(2500).as_slice())),
-            Ok(build_output(0, &[0xff], b"")),
+            Ok(crate::common::build_process_output(7, b"out", b"err")),
+            Ok(crate::common::build_process_output(
+                7,
+                b"",
+                b"x".repeat(2500).as_slice(),
+            )),
+            Ok(crate::common::build_process_output(0, &[0xff], b"")),
         ],
     );
     let unchecked = transport
@@ -658,7 +650,7 @@ fn redacts_every_credential_in_error_text() {
     let (transport, _state) = build_fake_transport(
         &host,
         false,
-        vec![Ok(build_output(
+        vec![Ok(crate::common::build_process_output(
             1,
             b"",
             b"Authorization: Bearer aaa111 Authorization: Bearer bbb222 TOKEN=ccc333 PASSWORD=ddd444 end\n",
@@ -677,14 +669,11 @@ fn redacts_every_credential_in_error_text() {
 #[test]
 fn keeps_placeholder_text_in_paths_literal() {
     let host = read_host_fixture(test_keys::HOST_FIXTURE_FILE);
-    let (transport, state) =
-        build_fake_transport(&host, false, vec![Ok(build_output(0, b"", b""))]);
+    let (transport, state) = build_fake_transport_with_empty_output(&host);
     transport
         .write_remote_file("/tmp/{mode}/file.txt", b"data\n", "0600", &[])
         .expect("writes");
-    let commands = state.borrow();
-    let command = &commands.commands[0];
-    let script = &command.argv[command.argv.len() - 1];
+    let script = get_last_command_script(&state);
     assert!(
         script.contains("path='/tmp/{mode}/file.txt'"),
         "path stays literal: {script}"

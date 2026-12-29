@@ -2395,3 +2395,67 @@ pub const SERVE_TRANSFER_ENCODING_HEADER_NAME: &str = "transfer-encoding";
 pub const SERVE_ACCEPT_MESSAGE: &str = "cannot accept serve connections: {error}";
 /// Milliseconds a finished serve connection drains leftover input.
 pub const SERVE_DRAIN_TIMEOUT_MILLIS: u64 = 250;
+
+/// Git `clone` subcommand.
+pub const GIT_CLONE_ARG: &str = "clone";
+/// Git `fetch` subcommand.
+pub const GIT_FETCH_ARG: &str = "fetch";
+/// Git `worktree` subcommand.
+pub const GIT_WORKTREE_ARG: &str = "worktree";
+/// Git `add` subcommand (also the worktree add subcommand).
+pub const GIT_ADD_ARG: &str = "add";
+/// Git `remove` subcommand (also the worktree remove subcommand).
+pub const GIT_REMOVE_ARG: &str = "remove";
+/// Git `prune` subcommand (also the worktree prune subcommand).
+pub const GIT_PRUNE_ARG: &str = "prune";
+/// Git `init` subcommand.
+pub const GIT_INIT_ARG: &str = "init";
+/// Git `commit` subcommand.
+pub const GIT_COMMIT_ARG: &str = "commit";
+/// Git `-m` message flag.
+pub const GIT_MESSAGE_ARG: &str = "-m";
+/// Git `-c` configuration flag.
+pub const GIT_CONFIG_FLAG: &str = "-c";
+/// Git `-C` directory flag.
+pub const GIT_CWD_ARG: &str = "-C";
+/// Git `--force` flag.
+pub const GIT_FORCE_FLAG: &str = "--force";
+/// Git `--all` flag.
+pub const GIT_ALL_FLAG: &str = "--all";
+/// Git `--prune` flag.
+pub const GIT_PRUNE_FLAG: &str = "--prune";
+/// Git `--verify` flag.
+pub const GIT_VERIFY_FLAG: &str = "--verify";
+/// Git `--detach` flag.
+pub const GIT_DETACH_FLAG: &str = "--detach";
+/// Suffix resolving a reference to its commit id.
+pub const GIT_COMMIT_SUFFIX: &str = "^{commit}";
+/// Default remote name of a cloned repository.
+pub const GIT_DEFAULT_REMOTE: &str = "origin";
+/// Marker entry of a git repository directory.
+pub const GIT_REPOSITORY_MARKER: &str = ".git";
+/// Git user name configuration key.
+pub const GIT_USER_NAME_KEY: &str = "user.name";
+/// Git user email configuration key.
+pub const GIT_USER_EMAIL_KEY: &str = "user.email";
+/// Seconds a git clone may take in the service.
+pub const GIT_CLONE_TIMEOUT_SECONDS: u64 = 300;
+/// Seconds a git fetch or checkout may take in the service.
+pub const GIT_SYNC_TIMEOUT_SECONDS: u64 = 120;
+/// Placeholder of a git reference in a templated message.
+pub const REFERENCE_PLACEHOLDER: &str = "{reference}";
+/// Error message of an invalid git reference.
+pub const GIT_SYNC_INVALID_REFERENCE_MESSAGE: &str = "invalid git reference `{reference}`";
+/// Error template when cloning the instance repository fails.
+pub const GIT_SYNC_CLONE_FAILED_MESSAGE: &str = "cannot clone repository `{path}`: {detail}";
+/// Error template when fetching the instance repository fails.
+pub const GIT_SYNC_FETCH_FAILED_MESSAGE: &str = "cannot fetch repository `{path}`: {detail}";
+/// Error template when resolving a git reference fails.
+pub const GIT_SYNC_RESOLVE_FAILED_MESSAGE: &str =
+    "cannot resolve reference `{reference}`: {detail}";
+/// Error template when checking out a git reference fails.
+pub const GIT_SYNC_CHECKOUT_FAILED_MESSAGE: &str =
+    "cannot check out reference `{reference}`: {detail}";
+/// Error template when preparing a checkout destination fails.
+pub const GIT_SYNC_PREPARE_FAILED_MESSAGE: &str =
+    "cannot prepare checkout directory `{path}`: {detail}";
