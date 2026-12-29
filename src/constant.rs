@@ -1861,3 +1861,5 @@ pub const EXACT_DECIMAL_POSITIVE_EXPONENT_FACTOR: u8 = 2;
 pub const EXACT_DECIMAL_NEGATIVE_EXPONENT_FACTOR: u8 = 5;
 /// Largest single decimal digit value.
 pub const DECIMAL_MAX_DIGIT: u8 = 9;
+/// Python json text of negative infinity.
+pub const PYTHON_JSON_NEGATIVE_INFINITY_VALUE: &str = "-Infinity";

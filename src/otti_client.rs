@@ -1318,23 +1318,26 @@ impl PythonJsonParser {
                 Ok((PythonJsonValue::Text(text), end))
             }
             Some('t') => self
-                .parse_literal(position, "true")
+                .parse_literal(position, keys::JSON_TRUE_VALUE)
                 .map(|end| (PythonJsonValue::Bool(true), end)),
             Some('f') => self
-                .parse_literal(position, "false")
+                .parse_literal(position, keys::JSON_FALSE_VALUE)
                 .map(|end| (PythonJsonValue::Bool(false), end)),
             Some('n') => self
-                .parse_literal(position, "null")
+                .parse_literal(position, keys::TYPE_NULL)
                 .map(|end| (PythonJsonValue::Null, end)),
             Some('N') => self
-                .parse_literal(position, "NaN")
+                .parse_literal(position, keys::PYTHON_JSON_NAN_VALUE)
                 .map(|end| (PythonJsonValue::Float(f64::NAN), end)),
             Some('I') => self
-                .parse_literal(position, "Infinity")
+                .parse_literal(position, keys::PYTHON_JSON_INFINITY_VALUE)
                 .map(|end| (PythonJsonValue::Float(f64::INFINITY), end)),
             Some('-') => {
-                if self.starts_with(position, "-Infinity") {
-                    Ok((PythonJsonValue::Float(f64::NEG_INFINITY), position + 9))
+                if self.starts_with(position, keys::PYTHON_JSON_NEGATIVE_INFINITY_VALUE) {
+                    Ok((
+                        PythonJsonValue::Float(f64::NEG_INFINITY),
+                        position + keys::PYTHON_JSON_NEGATIVE_INFINITY_VALUE.len(),
+                    ))
                 } else {
                     self.parse_number(position)
                 }
