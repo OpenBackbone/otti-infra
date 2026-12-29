@@ -2,9 +2,8 @@
 
 use crate::common::constant as test_keys;
 
-use otti_infra::otti_client::{
-    HttpRequest, HttpRequester, HttpResponse, OttiClient, UreqHttpRequester,
-};
+use otti_infra::http::{HttpRequest, HttpRequester, HttpResponse, UreqHttpRequester};
+use otti_infra::otti_client::OttiClient;
 use std::sync::{Arc, Mutex};
 
 /// Builds a client over a fake requester.

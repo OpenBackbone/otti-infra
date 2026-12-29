@@ -605,7 +605,7 @@ fn build_serve_dispatcher(
                         base_url,
                         repository,
                         token,
-                        Box::new(otti_infra::otti_client::UreqHttpRequester),
+                        Box::new(otti_infra::http::UreqHttpRequester),
                     ))
                         as std::sync::Arc<
                             dyn otti_infra::workflow::WorkflowDispatcher + Send + Sync,

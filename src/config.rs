@@ -5,6 +5,7 @@
 
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
+use crate::text::build_python_string_repr;
 use serde::Deserialize;
 use serde::de::{Error as DeError, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
@@ -459,62 +460,6 @@ fn copy_single_quoted_span(characters: &[char], start: usize) -> (String, usize)
         }
     }
     (span, index)
-}
-
-/// Renders one string the way Python's repr() would.
-pub(crate) fn build_python_string_repr(text: &str) -> String {
-    // Python repr() picks double quotes when the value has a single
-    // quote and no double quote; otherwise it single-quotes.
-    let quote = match (text.contains('\''), text.contains('"')) {
-        (true, false) => '"',
-        _ => '\'',
-    };
-    let mut repr = String::new();
-    repr.push(quote);
-    for character in text.chars() {
-        match character {
-            '\\' => {
-                repr.push('\\');
-                repr.push('\\');
-            }
-            '\n' => repr.push_str(keys::BYTE_ESCAPE_NEWLINE),
-            '\r' => repr.push_str(keys::BYTE_ESCAPE_CARRIAGE),
-            '\t' => repr.push_str(keys::BYTE_ESCAPE_TAB),
-            character if character == quote => {
-                repr.push('\\');
-                repr.push(character);
-            }
-            character if is_python_printable(character) => repr.push(character),
-            character => append_python_escape(&mut repr, character),
-        }
-    }
-    repr.push(quote);
-    repr
-}
-
-/// Returns whether Python's `repr` prints one character literally.
-fn is_python_printable(character: char) -> bool {
-    let codepoint = character as u32;
-    let is_nonprintable_range = keys::PYTHON_NONPRINTABLE_RANGES
-        .iter()
-        .any(|(start, end)| codepoint >= *start && codepoint <= *end);
-    character == ' '
-        || (!character.is_control() && !character.is_whitespace() && !is_nonprintable_range)
-}
-
-/// Appends one non-printable character in Python's escape form for its range.
-fn append_python_escape(repr: &mut String, character: char) {
-    let codepoint = character as u32;
-    let escaped = match codepoint {
-        value if value < keys::PYTHON_HEX_ESCAPE_LIMIT => {
-            format!("{}{:02x}", keys::BYTE_ESCAPE_HEX_PREFIX, value)
-        }
-        value if value < keys::PYTHON_UNICODE_ESCAPE_LIMIT => {
-            format!("{}{:04x}", keys::BYTE_ESCAPE_UNICODE_PREFIX, value)
-        }
-        value => format!("{}{:08x}", keys::BYTE_ESCAPE_LONG_UNICODE_PREFIX, value),
-    };
-    repr.push_str(&escaped);
 }
 
 /// Returns the Python repr replacing a bare JSON scalar at `start`, if any.

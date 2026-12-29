@@ -7,9 +7,10 @@ use crate::config::{Config, get_route_documents, image_is_registry_qualified};
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
 use crate::render_emitters::{
-    RenderedOutputs, build_route_label_key, build_templated_text, get_string_field, route_via_chain,
+    RenderedOutputs, build_route_label_key, get_string_field, route_via_chain,
 };
 use crate::render_ingress::{build_compose_override, build_object};
+use crate::text::build_templated_text;
 use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde_json::{Map, Value};
 use std::borrow::Cow;

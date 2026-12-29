@@ -4,8 +4,8 @@ use crate::common;
 use crate::common::constant as test_keys;
 use otti_infra::constant as keys;
 use otti_infra::error::WorkflowError;
+use otti_infra::http::HttpResponse;
 use otti_infra::op_log::{OpLog, OpLogRecord};
-use otti_infra::otti_client::HttpResponse;
 use otti_infra::serve::{
     ServeArguments, ServeHttpRequest, ServeState, build_serve_state, collect_applied_labels,
     handle_request, run_server, start_serve_server,

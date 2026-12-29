@@ -7,11 +7,11 @@ use otti_infra::bundle::Bundle;
 use otti_infra::config::{Config, load_config};
 use otti_infra::constant as keys;
 use otti_infra::error::{OttiError, TransportError};
-use otti_infra::otti_client::{HttpRequest, HttpRequester, HttpResponse, OttiClient};
+use otti_infra::http::{HttpRequest, HttpRequester, HttpResponse};
+use otti_infra::otti_client::OttiClient;
+use otti_infra::process::{ProcessCommand, ProcessOutput, ProcessRunner};
 use otti_infra::render_emitters::RenderedOutputs;
-use otti_infra::ssh_transport::{
-    ProcessCommand, ProcessOutput, ProcessRunner, RemoteResult, RemoteTransport,
-};
+use otti_infra::ssh_transport::{RemoteResult, RemoteTransport};
 use otti_infra::topology::Target;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};

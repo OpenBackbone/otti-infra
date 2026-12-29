@@ -6,9 +6,9 @@
 
 use crate::bundle::{
     Bundle, build_bundle, get_hook_path, is_falsy_manifest_value, merge_env, parse_env,
-    select_compose_file, split_env_lines, strip_python_whitespace, validate_env_keys,
+    select_compose_file, split_env_lines, validate_env_keys,
 };
-use crate::config::{Config, build_python_string_repr};
+use crate::config::Config;
 use crate::constant as keys;
 use crate::diff::{old_files_for_diff, unified_file_diff};
 use crate::error::{ApplyError, OttiError, TransportError};
@@ -16,13 +16,18 @@ use crate::otti_client::{
     OttiClient, PythonJsonValue, convert_value_to_python_str, get_table_member,
     parse_python_json_document,
 };
-use crate::render_emitters::{RenderedOutputs, build_templated_text, get_role_host_id, render_all};
+use crate::process::{ProcessCommand, ProcessRunner, SystemProcessRunner};
+use crate::render_emitters::{RenderedOutputs, get_role_host_id, render_all};
 use crate::render_workloads::{ManifestValue, get_manifest_map_value, get_manifest_python_str};
 use crate::ssh_transport::{
-    ProcessCommand, ProcessRunner, RemoteResult, RemoteTransport, SshTransport,
-    SystemProcessRunner, build_remote_preamble, convert_json_scalar_text, expand_home_path,
-    get_env_redact_values, get_target_directory, parse_python_integer_digits, quote_shell_value,
+    RemoteResult, RemoteTransport, SshTransport, build_remote_preamble, convert_json_scalar_text,
+    expand_home_path, get_env_redact_values, get_target_directory, parse_python_integer_digits,
+    quote_shell_value,
 };
+use crate::text::build_python_string_repr;
+use crate::text::build_templated_text;
+use crate::text::get_strerror_text;
+use crate::text::strip_python_whitespace;
 use crate::topology::{Target, normalize_changed_path};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -165,15 +170,6 @@ fn read_token_file(path: &Path) -> Result<Option<String>, ApplyError> {
         )));
     }
     Ok(Some(token))
-}
-
-/// Returns the OS error text of one io error, without the Rust suffix.
-pub(crate) fn get_strerror_text(error: &std::io::Error) -> String {
-    let text = error.to_string();
-    match text.rfind(keys::IO_OS_ERROR_TEXT_PREFIX) {
-        Some(position) => text[..position].to_string(),
-        None => text,
-    }
 }
 
 /// Expands a leading `~` of one path from `$HOME`, like `Path.expanduser`.

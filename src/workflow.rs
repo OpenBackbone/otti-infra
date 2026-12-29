@@ -6,9 +6,9 @@
 
 use crate::constant as keys;
 use crate::error::WorkflowError;
-use crate::otti_client::{HttpRequest, HttpRequester, quote_path_segment, redact_token};
-use crate::render_emitters::build_templated_text;
+use crate::http::{HttpRequest, HttpRequester, quote_path_segment, redact_token};
 use crate::teardown::DataDisposition;
+use crate::text::build_templated_text;
 use crate::topology::TargetSelection;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -218,7 +218,7 @@ impl HttpWorkflowDispatcher {
         &self,
         url: &str,
         failure_template: &str,
-    ) -> Result<crate::otti_client::HttpResponse, WorkflowError> {
+    ) -> Result<crate::http::HttpResponse, WorkflowError> {
         let request = self.build_request(keys::HTTP_METHOD_GET, url, Vec::new());
         self.requester.send(&request).map_err(|detail| {
             let redacted = redact_token(&detail, &self.token);

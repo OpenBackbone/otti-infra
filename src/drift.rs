@@ -5,8 +5,8 @@
 
 use crate::constant as keys;
 use crate::error::DriftError;
-use crate::otti_client::{HttpRequest, HttpRequester, HttpResponse, redact_token};
-use crate::render_emitters::build_templated_text;
+use crate::http::{HttpRequest, HttpRequester, HttpResponse, redact_token};
+use crate::text::build_templated_text;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
