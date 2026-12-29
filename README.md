@@ -1,4 +1,8 @@
-# otti-infra
+<p align="center">
+  <img src="assets/otti-infra.png" width="128" height="128" alt="otti-infra">
+</p>
+
+<h1 align="center">otti-infra</h1>
 
 Declared-infra control plane over [Otti](https://github.com/OpenBackbone/otti):
 one Rust binary that is both the HTTP service agents and CI operate through and
