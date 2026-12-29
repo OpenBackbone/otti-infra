@@ -801,15 +801,17 @@ pub(crate) fn split_env_lines(text: &str) -> Vec<String> {
     let mut current = String::new();
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {
-        if character == '\r' {
-            if characters.peek() == Some(&'\n') {
-                characters.next();
+        match character {
+            '\r' => {
+                if characters.peek() == Some(&'\n') {
+                    characters.next();
+                }
+                lines.push(std::mem::take(&mut current));
             }
-            lines.push(std::mem::take(&mut current));
-        } else if keys::CHANGED_PATH_LINE_BREAKS.contains(&character) {
-            lines.push(std::mem::take(&mut current));
-        } else {
-            current.push(character);
+            ch if keys::CHANGED_PATH_LINE_BREAKS.contains(&ch) => {
+                lines.push(std::mem::take(&mut current));
+            }
+            ch => current.push(ch),
         }
     }
     if !current.is_empty() {

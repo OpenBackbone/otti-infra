@@ -16,10 +16,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Serializes one YAML document exactly like the Python engine.
-pub fn yaml_document_text(document: &Value) -> Result<String, ConfigError> {
-    crate::render_emitters::yaml_document_text(document)
-}
+pub use crate::render_emitters::yaml_document_text;
 
 /// Returns a required host address, failing with the Python message.
 pub fn require_address(

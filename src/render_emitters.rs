@@ -638,7 +638,7 @@ fn append_native_services(config: &Config, otti: &Value, document: &mut Map<Stri
 }
 
 /// Maps route names to their route documents.
-fn build_route_by_name(config: &Config) -> BTreeMap<String, Value> {
+pub(crate) fn build_route_by_name(config: &Config) -> BTreeMap<String, Value> {
     let mut route_by_name = BTreeMap::new();
     if let Some(routes) = &config.routes {
         for route in crate::config::get_route_documents(routes) {
@@ -2065,19 +2065,23 @@ fn ensure_output_parents(out_directory: &Path, relative_path: &Path) -> Result<(
                 &parent,
             ));
         }
-        if parent.exists() {
-            if !parent.is_dir() {
+        match parent.exists() {
+            true if !parent.is_dir() => {
                 return Err(fail_output_path(
                     keys::OUTPUT_PATH_NOT_DIRECTORY_MESSAGE,
                     &parent,
                 ));
             }
-        } else if let Err(error) = std::fs::create_dir(&parent) {
-            return Err(fail_output_path_error(
-                keys::CANNOT_CREATE_DIRECTORY_MESSAGE,
-                &parent,
-                &error.to_string(),
-            ));
+            true => {}
+            false => {
+                if let Err(error) = std::fs::create_dir(&parent) {
+                    return Err(fail_output_path_error(
+                        keys::CANNOT_CREATE_DIRECTORY_MESSAGE,
+                        &parent,
+                        &error.to_string(),
+                    ));
+                }
+            }
         }
         if parent.is_symlink() || !parent.is_dir() {
             return Err(fail_output_path(
@@ -2262,9 +2266,11 @@ pub(crate) fn get_role_host_id(config: &Config, role_key: &str) -> String {
     }
 }
 
+/// Fallback empty object returned for a role with no matching host document.
+static EMPTY_HOST: OnceLock<Value> = OnceLock::new();
+
 /// Returns the host document assigned to one instance role.
 pub(crate) fn get_role_host<'a>(config: &'a Config, role_key: &str) -> &'a Value {
-    static EMPTY_HOST: OnceLock<Value> = OnceLock::new();
     let host_id = get_role_host_id(config, role_key);
     match config.hosts_by_id.get(&host_id) {
         Some(host) => host,

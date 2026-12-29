@@ -89,7 +89,12 @@ fn replace_diff_placeholders(
                 replaced.push_str(rest);
                 break;
             }
-            (Some(at), _) if second_at.is_none_or(|other| at <= other) => {
+            (Some(at), None) => {
+                replaced.push_str(&rest[..at]);
+                replaced.push_str(first_value);
+                rest = &rest[at + first_name.len()..];
+            }
+            (Some(at), Some(other)) if at <= other => {
                 replaced.push_str(&rest[..at]);
                 replaced.push_str(first_value);
                 rest = &rest[at + first_name.len()..];
@@ -99,7 +104,6 @@ fn replace_diff_placeholders(
                 replaced.push_str(second_value);
                 rest = &rest[at + second_name.len()..];
             }
-            _ => unreachable!(),
         }
     }
     replaced
@@ -451,14 +455,11 @@ fn opcodes_from_blocks(blocks: &[(usize, usize, usize)]) -> Vec<DiffOpcode> {
     let mut opcodes = Vec::new();
     let (mut ai, mut bi) = (0, 0);
     for &(i, j, k) in blocks {
-        let tag = if ai < i && bi < j {
-            Some(DiffTag::Replace)
-        } else if ai < i {
-            Some(DiffTag::Delete)
-        } else if bi < j {
-            Some(DiffTag::Insert)
-        } else {
-            None
+        let tag = match (ai < i, bi < j) {
+            (true, true) => Some(DiffTag::Replace),
+            (true, false) => Some(DiffTag::Delete),
+            (false, true) => Some(DiffTag::Insert),
+            (false, false) => None,
         };
         if let Some(tag) = tag {
             opcodes.push(DiffOpcode {

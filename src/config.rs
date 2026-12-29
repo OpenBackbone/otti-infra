@@ -505,25 +505,16 @@ fn is_python_printable(character: char) -> bool {
 /// Appends one non-printable character in Python's escape form for its range.
 fn append_python_escape(repr: &mut String, character: char) {
     let codepoint = character as u32;
-    if codepoint < keys::PYTHON_HEX_ESCAPE_LIMIT {
-        repr.push_str(&format!(
-            "{}{:02x}",
-            keys::BYTE_ESCAPE_HEX_PREFIX,
-            codepoint
-        ));
-    } else if codepoint < keys::PYTHON_UNICODE_ESCAPE_LIMIT {
-        repr.push_str(&format!(
-            "{}{:04x}",
-            keys::BYTE_ESCAPE_UNICODE_PREFIX,
-            codepoint
-        ));
-    } else {
-        repr.push_str(&format!(
-            "{}{:08x}",
-            keys::BYTE_ESCAPE_LONG_UNICODE_PREFIX,
-            codepoint
-        ));
-    }
+    let escaped = match codepoint {
+        value if value < keys::PYTHON_HEX_ESCAPE_LIMIT => {
+            format!("{}{:02x}", keys::BYTE_ESCAPE_HEX_PREFIX, value)
+        }
+        value if value < keys::PYTHON_UNICODE_ESCAPE_LIMIT => {
+            format!("{}{:04x}", keys::BYTE_ESCAPE_UNICODE_PREFIX, value)
+        }
+        value => format!("{}{:08x}", keys::BYTE_ESCAPE_LONG_UNICODE_PREFIX, value),
+    };
+    repr.push_str(&escaped);
 }
 
 /// Returns the Python repr replacing a bare JSON scalar at `start`, if any.
