@@ -270,6 +270,15 @@ fn bind_serve_listener(bind_address: &str) -> Result<TcpListener, ServeError> {
     TcpListener::bind(bind_address).map_err(|error| build_bind_error(bind_address, &error))
 }
 
+/// Builds the error reported when the serve listener cannot accept or
+/// be configured for its loop.
+fn build_accept_error(error: &std::io::Error) -> ServeError {
+    ServeError::new(build_templated_text(
+        keys::SERVE_ACCEPT_MESSAGE,
+        &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(error))],
+    ))
+}
+
 /// Builds the error reported when the serve listener cannot bind.
 fn build_bind_error(bind_address: &str, error: &std::io::Error) -> ServeError {
     ServeError::new(build_templated_text(
@@ -292,7 +301,9 @@ fn run_serve_loop(
     listener: TcpListener,
     stop: Arc<(Mutex<bool>, Condvar)>,
 ) -> Result<(), ServeError> {
-    let _nonblocking = listener.set_nonblocking(true);
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| build_accept_error(&error))?;
     let mut watch_handle = start_drift_watch(&state, Arc::clone(&stop));
     loop {
         if is_stop_requested(&stop) {
@@ -300,19 +311,20 @@ fn run_serve_loop(
             return Ok(());
         }
         match listener.accept() {
-            Ok((stream, _address)) => {
-                let _blocking = stream.set_nonblocking(false);
-                handle_connection(stream, &state)
-            }
+            Ok((stream, _address)) => match stream.set_nonblocking(false) {
+                Ok(_configured) => handle_connection(stream, &state),
+                Err(error) => {
+                    let failure = build_accept_error(&error);
+                    finish_drift_watch(&stop, watch_handle.take());
+                    return Err(failure);
+                }
+            },
             Err(error) => match is_retryable_accept_error(&error) {
                 true => std::thread::sleep(std::time::Duration::from_millis(
                     keys::SERVE_ACCEPT_POLL_MILLIS,
                 )),
                 false => {
-                    let failure = ServeError::new(build_templated_text(
-                        keys::SERVE_ACCEPT_MESSAGE,
-                        &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(&error))],
-                    ));
+                    let failure = build_accept_error(&error);
                     finish_drift_watch(&stop, watch_handle.take());
                     return Err(failure);
                 }

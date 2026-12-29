@@ -811,7 +811,9 @@ fn spawn_repeating_graph_server(document: Value) -> RepeatingGraphServer {
     let body_text = document.to_string();
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = Arc::clone(&stop);
-    let _nonblocking = listener.set_nonblocking(true);
+    listener
+        .set_nonblocking(true)
+        .expect("graph listener nonblocking");
     let handle = std::thread::spawn(move || {
         loop {
             if thread_stop.load(Ordering::SeqCst) {
@@ -819,7 +821,9 @@ fn spawn_repeating_graph_server(document: Value) -> RepeatingGraphServer {
             }
             match listener.accept() {
                 Ok((mut stream, _peer)) => {
-                    let _blocking = stream.set_nonblocking(false);
+                    stream
+                        .set_nonblocking(false)
+                        .expect("graph stream blocking");
                     let _received = read_graph_request_text(&mut stream);
                     let _ = stream.write_all(build_graph_response_text(&body_text).as_bytes());
                 }
