@@ -409,6 +409,12 @@ pub const SERVE_TEST_GRAPH_REDIS_SERVICE_NAME: &str = "redis";
 pub const SERVE_TEST_GRAPH_OTHER_PROJECT: &str = "other-project";
 pub const SERVE_TEST_DRIFT_ORPHAN_PUBLIC_ID: &str = "ghost-host/other-project/svc-1";
 pub const SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS: u64 = 1;
+/// Prefix of the stderr line reporting a drift watch failure.
+pub const SERVE_TEST_DRIFT_WATCH_ERROR_PREFIX: &str = "drift watch failed:";
+/// Delay letting a slow test connection enter the server before another request.
+pub const SERVE_TEST_SLOW_CONNECTION_DELAY_MILLIS: u64 = 100;
+/// Timeout waiting for the serve CLI child to report its stderr line.
+pub const SERVE_TEST_PROCESS_OUTPUT_TIMEOUT_MILLIS: u64 = 5000;
 /// Platform directory copied into the serve diff test repository.
 pub const SERVE_TEST_PLATFORM_DIRECTORY_NAME: &str = "platform";
 /// Ephemeral bind address of the fake graph server in serve tests.
@@ -484,6 +490,14 @@ pub const SERVE_TEST_APPLY_WAIT_DELAY_MILLIS: u64 = 10;
 pub const COMPOSE_DOWN_COMMAND: &str = "down";
 /// Git `init` subcommand.
 pub const GIT_INIT_ARG: &str = "init";
+/// Git `init` initial branch flag.
+pub const GIT_INIT_BRANCH_FLAG: &str = "-b";
+/// Prefix of one long CLI flag name.
+pub const CLI_FLAG_PREFIX: &str = "--";
+/// Origin repository directory inside one serve test tempdir.
+pub const SERVE_TEST_ORIGIN_DIRECTORY_NAME: &str = "origin";
+/// Clone repository directory inside one serve test state directory.
+pub const SERVE_TEST_REPOSITORY_DIRECTORY_NAME: &str = "repository";
 /// Git `commit` subcommand.
 pub const GIT_COMMIT_ARG: &str = "commit";
 /// Git `-m` message flag.

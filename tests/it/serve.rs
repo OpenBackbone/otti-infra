@@ -2,65 +2,90 @@
 
 use crate::common;
 use crate::common::constant as test_keys;
-use otti_infra::config::load_config;
 use otti_infra::constant as keys;
 use otti_infra::error::WorkflowError;
-use otti_infra::git_sync::GitSync;
 use otti_infra::op_log::{OpLog, OpLogRecord};
 use otti_infra::otti_client::HttpResponse;
 use otti_infra::serve::{
-    ServeArguments, ServeHttpRequest, ServeState, collect_applied_labels, handle_request,
-    run_server, start_serve_server,
+    ServeArguments, ServeHttpRequest, ServeState, build_serve_state, collect_applied_labels,
+    handle_request, run_server, start_serve_server,
 };
-use otti_infra::ssh_transport::SystemProcessRunner;
 use otti_infra::teardown::DataDisposition;
 use otti_infra::workflow::{WorkflowDispatcher, WorkflowInputs, WorkflowRun, WorkflowRunStatus};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::{Read as _, Write as _};
+use std::io::{BufRead as _, Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 
-/// Builds one serve state over the example config in one directory.
-fn build_test_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
-    ServeState {
-        arguments: ServeArguments {
-            bind_address: test_keys::SERVE_TEST_BIND_ADDRESS.to_string(),
-            read_token: test_keys::SERVE_TEST_READ_TOKEN.to_string(),
-            write_token: test_keys::SERVE_TEST_WRITE_TOKEN.to_string(),
-            state_directory: directory.to_path_buf(),
-            repository_directory: directory.to_path_buf(),
-            remote_url: String::new(),
-            reference: test_keys::OP_LOG_TEST_REFERENCE.to_string(),
-            otti_server: None,
-            otti_read_token: String::new(),
-            workflow: None,
-            poll_interval_seconds: 0,
-            drift_watch_interval_seconds: 0,
-        },
-        config: load_config(config_directory).expect("example config loads"),
-        op_log: Arc::new(OpLog::new(
-            directory
-                .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME)
-                .join(test_keys::OP_LOG_TEST_LOG_FILENAME),
-        )),
-        git_sync: GitSync {
-            runner: Box::new(SystemProcessRunner),
-            repository_directory: directory.to_path_buf(),
-            remote_url: String::new(),
-        },
-        dispatcher: None,
-        applied_labels: Arc::new(Mutex::new(BTreeSet::new())),
-        apply_in_progress: Arc::new(Mutex::new(false)),
-    }
+/// Initializes one origin repository with the example config and platform.
+fn init_example_origin(origin: &Path) {
+    common::copy_directory(
+        &common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME),
+        &origin.join(keys::SERVE_CONFIG_DIRECTORY_NAME),
+    );
+    common::copy_directory(
+        &common::constant::fixture_directory(test_keys::REPOSITORY_EXAMPLE_NAME)
+            .join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
+        &origin.join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
+    );
+    common::run_git_command(
+        origin,
+        &[
+            test_keys::GIT_INIT_ARG.to_string(),
+            test_keys::GIT_INIT_BRANCH_FLAG.to_string(),
+            keys::SERVE_DEFAULT_REFERENCE.to_string(),
+        ],
+    );
+    common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
 }
 
-/// Builds a serve state over a copied example config in a fresh tempdir.
+/// Builds one serve state over the given origin repository and reference.
+fn build_serve_state_for_origin_reference(
+    origin: &Path,
+    state_directory: &Path,
+    reference: &str,
+) -> ServeState {
+    let arguments = ServeArguments {
+        bind_address: test_keys::SERVE_TEST_BIND_ADDRESS.to_string(),
+        read_token: test_keys::SERVE_TEST_READ_TOKEN.to_string(),
+        write_token: test_keys::SERVE_TEST_WRITE_TOKEN.to_string(),
+        state_directory: state_directory.to_path_buf(),
+        repository_directory: state_directory.join(test_keys::SERVE_TEST_REPOSITORY_DIRECTORY_NAME),
+        remote_url: origin.display().to_string(),
+        reference: reference.to_string(),
+        otti_server: None,
+        otti_read_token: String::new(),
+        workflow: None,
+        poll_interval_seconds: 0,
+        drift_watch_interval_seconds: 0,
+    };
+    build_serve_state(arguments, None).expect("serve state builds")
+}
+
+/// Builds one serve state over the given origin repository's main branch.
+fn build_serve_state_for_origin(origin: &Path, state_directory: &Path) -> ServeState {
+    build_serve_state_for_origin_reference(
+        origin,
+        state_directory,
+        test_keys::OP_LOG_TEST_REFERENCE,
+    )
+}
+
+/// Builds a serve state over a fresh example origin repository.
 fn build_example_state() -> (tempfile::TempDir, ServeState) {
-    let (directory, config_directory) = common::build_example_config(None);
-    let state = build_test_serve_state(directory.path(), &config_directory);
+    let directory = tempfile::tempdir().expect("tempdir");
+    let origin = directory
+        .path()
+        .join(test_keys::SERVE_TEST_ORIGIN_DIRECTORY_NAME);
+    init_example_origin(&origin);
+    let state_directory = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME);
+    let state = build_serve_state_for_origin(&origin, &state_directory);
     (directory, state)
 }
 
@@ -250,24 +275,91 @@ fn validate_accepts_the_declared_config() {
 
 #[test]
 fn scaffold_workloads_stay_out_of_topology_and_validate() {
-    let (_directory, mut state) = build_example_state();
-    let demo = state
-        .config
-        .workloads
-        .get_mut(test_keys::DEMO_PROJECT)
-        .expect("demo workload");
-    demo.as_object_mut().expect("demo object").insert(
-        keys::MODE_KEY.to_string(),
-        Value::String(keys::WORKLOAD_MODE_SCAFFOLD.to_string()),
+    let directory = tempfile::tempdir().expect("tempdir");
+    let origin = directory
+        .path()
+        .join(test_keys::SERVE_TEST_ORIGIN_DIRECTORY_NAME);
+    init_example_origin(&origin);
+    common::copy_directory(
+        &common::constant::variant_directory(test_keys::SCAFFOLD_WORKLOAD_VARIANT),
+        &origin.join(keys::SERVE_CONFIG_DIRECTORY_NAME),
+    );
+    common::commit_all_changes(&origin, test_keys::GIT_SYNC_TEST_SECOND_CONTENT);
+    let state = build_serve_state_for_origin(
+        &origin,
+        &directory
+            .path()
+            .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME),
     );
 
     assert_validate_ok(&state);
     let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
     assert!(
         targets.iter().all(|target| {
-            target.get(keys::NAME_KEY).and_then(Value::as_str) != Some(test_keys::DEMO_PROJECT)
+            target.get(keys::NAME_KEY).and_then(Value::as_str)
+                != Some(test_keys::WORKER_AGENT_PROJECT)
         }),
-        "scaffold demo excluded"
+        "scaffold workload excluded"
+    );
+}
+
+#[test]
+fn served_config_refreshes_when_the_reference_advances() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let origin = directory
+        .path()
+        .join(test_keys::SERVE_TEST_ORIGIN_DIRECTORY_NAME);
+    init_example_origin(&origin);
+    let state_directory = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME);
+    let state = build_serve_state_for_origin(&origin, &state_directory);
+    assert_validate_ok(&state);
+    let initial_sha = get_head_sha(&origin);
+    let instance_path = origin
+        .join(keys::SERVE_CONFIG_DIRECTORY_NAME)
+        .join(keys::INSTANCE_FILE);
+    let instance_text = std::fs::read_to_string(&instance_path).expect("instance reads");
+    std::fs::write(&instance_path, test_keys::SERVE_TEST_BROKEN_INSTANCE_TEXT)
+        .expect("instance breaks");
+    common::commit_all_changes(&origin, test_keys::GIT_SYNC_TEST_SECOND_CONTENT);
+    let broken_sha = get_head_sha(&origin);
+
+    let response = serve_get_read(&state, keys::SERVE_VALIDATE_PATH);
+    assert_eq!(response.status, keys::HTTP_ERROR_STATUS_MINIMUM);
+    let body = read_json(&response);
+    assert_eq!(body.get(keys::SERVE_VALID_KEY), Some(&Value::Bool(false)));
+    assert!(
+        body.get(keys::ERROR_KEY)
+            .and_then(Value::as_str)
+            .is_some_and(|message| !message.is_empty()),
+        "refresh failure reported"
+    );
+    let checkouts_root = state_directory.join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME);
+    assert!(
+        checkouts_root.join(&initial_sha).exists(),
+        "pinned served checkout kept after failed refresh"
+    );
+    assert!(
+        checkouts_root.join(&broken_sha).exists(),
+        "failed refresh checkout kept until replaced"
+    );
+
+    std::fs::write(&instance_path, instance_text).expect("instance restores");
+    common::commit_all_changes(&origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
+    let restored_sha = get_head_sha(&origin);
+    assert_validate_ok(&state);
+    assert!(
+        !checkouts_root.join(&initial_sha).exists(),
+        "previous checkout pruned after refresh"
+    );
+    assert!(
+        !checkouts_root.join(&broken_sha).exists(),
+        "failed refresh checkout pruned after refresh"
+    );
+    assert!(
+        checkouts_root.join(&restored_sha).exists(),
+        "refreshed checkout kept"
     );
 }
 
@@ -330,6 +422,19 @@ fn run_server_reports_a_bind_failure() {
     );
 }
 
+/// Builds one raw HTTP request text from a request line and headers.
+fn build_raw_request_with_headers(request_line: &str, headers: &[String]) -> String {
+    let mut text = String::new();
+    text.push_str(request_line);
+    text.push_str(keys::SERVE_CRLF);
+    for header in headers {
+        text.push_str(header);
+        text.push_str(keys::SERVE_CRLF);
+    }
+    text.push_str(keys::SERVE_CRLF);
+    text
+}
+
 /// Builds one raw HTTP request text from a request line and extra headers.
 fn build_raw_request(request_line: &str, extra_headers: &[String]) -> String {
     let bearer = format!(
@@ -337,22 +442,15 @@ fn build_raw_request(request_line: &str, extra_headers: &[String]) -> String {
         keys::HTTP_BEARER_PREFIX,
         test_keys::SERVE_TEST_READ_TOKEN
     );
-    let mut text = String::new();
-    text.push_str(request_line);
-    text.push_str(keys::SERVE_CRLF);
-    text.push_str(&format!(
-        "{}{}{}{}",
+    let authorization = format!(
+        "{}{}{}",
         keys::HTTP_AUTHORIZATION_HEADER,
         keys::COLON_SPACE,
-        bearer,
-        keys::SERVE_CRLF
-    ));
-    for header in extra_headers {
-        text.push_str(header);
-        text.push_str(keys::SERVE_CRLF);
-    }
-    text.push_str(keys::SERVE_CRLF);
-    text
+        bearer
+    );
+    let mut headers = vec![authorization];
+    headers.extend(extra_headers.iter().cloned());
+    build_raw_request_with_headers(request_line, &headers)
 }
 
 /// Builds the GET health request line in one HTTP version.
@@ -545,6 +643,68 @@ fn server_answers_valid_and_rejects_malformed_requests() {
             keys::SERVE_MAX_REQUEST_HEADER_BYTES + test_keys::SERVE_TEST_HEADER_OVERFLOW_BYTES,
         ),
     );
+    server.stop().expect("serve server stops");
+}
+
+#[test]
+fn duplicate_authorization_headers_are_rejected() {
+    let (_directory, mut state) = build_example_state();
+    state.arguments.bind_address = test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS.to_string();
+    let server = start_serve_server(state).expect("serve server starts");
+    let port = server.get_address().port();
+    let valid_line = build_health_line(keys::SERVE_HTTP_VERSION);
+    let valid_authorization = format!(
+        "{}{}{}{}",
+        keys::HTTP_AUTHORIZATION_HEADER,
+        keys::COLON_SPACE,
+        keys::HTTP_BEARER_PREFIX,
+        test_keys::SERVE_TEST_READ_TOKEN
+    );
+    let other_authorization = format!(
+        "{}{}{}{}",
+        keys::HTTP_AUTHORIZATION_HEADER.to_ascii_uppercase(),
+        keys::COLON_SPACE,
+        keys::HTTP_BEARER_PREFIX,
+        test_keys::OP_LOG_TEST_ACTOR
+    );
+    let header_orders = [
+        [valid_authorization.clone(), other_authorization.clone()],
+        [other_authorization, valid_authorization],
+    ];
+    for headers in header_orders {
+        let request_text = build_raw_request_with_headers(&valid_line, &headers);
+        assert_bad_request(port, &request_text);
+    }
+    server.stop().expect("serve server stops");
+}
+
+#[test]
+fn slow_connection_does_not_block_other_requests() {
+    let (_directory, mut state) = build_example_state();
+    state.arguments.bind_address = test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS.to_string();
+    let server = start_serve_server(state).expect("serve server starts");
+    let port = server.get_address().port();
+    let mut stalled = std::net::TcpStream::connect((test_keys::SERVE_TEST_LOOPBACK_HOST, port))
+        .expect("stalled connection opens");
+    let partial_head = format!(
+        "{}{}",
+        build_health_line(keys::SERVE_HTTP_VERSION),
+        keys::SERVE_CRLF
+    );
+    stalled
+        .write_all(partial_head.as_bytes())
+        .expect("partial head writes");
+    std::thread::sleep(std::time::Duration::from_millis(
+        test_keys::SERVE_TEST_SLOW_CONNECTION_DELAY_MILLIS,
+    ));
+
+    let valid_text = exchange(
+        port,
+        &build_raw_request(&build_health_line(keys::SERVE_HTTP_VERSION), &[]),
+    );
+    assert_response_framing(&valid_text, keys::HTTP_OK_STATUS, keys::SERVE_REASON_OK);
+
+    drop(stalled);
     server.stop().expect("serve server stops");
 }
 
@@ -1051,7 +1211,14 @@ fn build_diff_origin(edit_second_commit: fn(&Path)) -> (tempfile::TempDir, Strin
             .join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
         &origin.join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
     );
-    common::run_git_command(origin, &[test_keys::GIT_INIT_ARG.to_string()]);
+    common::run_git_command(
+        origin,
+        &[
+            test_keys::GIT_INIT_ARG.to_string(),
+            test_keys::GIT_INIT_BRANCH_FLAG.to_string(),
+            keys::SERVE_DEFAULT_REFERENCE.to_string(),
+        ],
+    );
     common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
     let first_sha = get_head_sha(origin);
     edit_second_commit(origin);
@@ -1061,17 +1228,9 @@ fn build_diff_origin(edit_second_commit: fn(&Path)) -> (tempfile::TempDir, Strin
     (origin_root, first_sha, second_sha)
 }
 
-/// Builds one serve state whose git sync clones the given origin repository.
-fn build_diff_state(origin: &Path, state_root: &Path) -> (ServeState, tempfile::TempDir) {
-    let config_directory = common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME);
-    let mut state = build_test_serve_state(state_root, &config_directory);
-    let clone_root = tempfile::tempdir().expect("tempdir");
-    state.git_sync = GitSync::new(
-        Box::new(SystemProcessRunner),
-        clone_root.path().to_path_buf(),
-        origin.display().to_string(),
-    );
-    (state, clone_root)
+/// Builds one serve state cloning the given origin repository.
+fn build_diff_state(origin: &Path, state_root: &Path) -> ServeState {
+    build_serve_state_for_origin(origin, state_root)
 }
 
 #[test]
@@ -1079,7 +1238,7 @@ fn diff_between_references_reports_changed_files_and_unified_diff() {
     let (origin_root, first_sha, second_sha) = build_diff_origin(edit_host_address);
     let origin = origin_root.path();
     let state_root = tempfile::tempdir().expect("tempdir");
-    let (state, _clone_root) = build_diff_state(origin, state_root.path());
+    let state = build_diff_state(origin, state_root.path());
 
     let query = build_query(&[
         (keys::SERVE_FROM_KEY, first_sha.as_str()),
@@ -1189,11 +1348,42 @@ fn diff_between_references_reports_changed_files_and_unified_diff() {
 }
 
 #[test]
+fn diff_prunes_stale_checkouts_and_keeps_the_served_commit() {
+    let (origin_root, first_sha, second_sha) = build_diff_origin(edit_host_address);
+    let origin = origin_root.path();
+    let state_root = tempfile::tempdir().expect("tempdir");
+    let state = build_diff_state(origin, state_root.path());
+    let checkouts_root = state_root.path().join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME);
+    let first_checkout = checkouts_root.join(&first_sha);
+    let second_checkout = checkouts_root.join(&second_sha);
+    let first_query = build_query(&[
+        (keys::SERVE_FROM_KEY, first_sha.as_str()),
+        (keys::SERVE_TO_KEY, second_sha.as_str()),
+    ]);
+    let first_response = serve_get_with_query(&state, keys::SERVE_DIFF_PATH, &first_query);
+    assert_eq!(first_response.status, keys::HTTP_OK_STATUS);
+    assert!(first_checkout.exists(), "first diff checkout created");
+    assert!(second_checkout.exists(), "served checkout kept");
+
+    let repeated_query = build_query(&[
+        (keys::SERVE_FROM_KEY, second_sha.as_str()),
+        (keys::SERVE_TO_KEY, second_sha.as_str()),
+    ]);
+    let repeated_response = serve_get_with_query(&state, keys::SERVE_DIFF_PATH, &repeated_query);
+    assert_eq!(repeated_response.status, keys::HTTP_OK_STATUS);
+    assert!(!first_checkout.exists(), "stale diff checkout pruned");
+    assert!(
+        second_checkout.exists(),
+        "served commit checkout kept after prune"
+    );
+}
+
+#[test]
 fn diff_with_broken_instance_reports_bad_request() {
     let (origin_root, first_sha, second_sha) = build_diff_origin(break_instance_config);
     let origin = origin_root.path();
     let state_root = tempfile::tempdir().expect("tempdir");
-    let (state, _clone_root) = build_diff_state(origin, state_root.path());
+    let state = build_serve_state_for_origin_reference(origin, state_root.path(), &first_sha);
     let query = build_query(&[
         (keys::SERVE_FROM_KEY, first_sha.as_str()),
         (keys::SERVE_TO_KEY, second_sha.as_str()),
@@ -2071,6 +2261,79 @@ fn drift_ingress_components_match_their_compose_projects() {
         [redis_public_id]
     );
     graph_server.stop();
+}
+
+#[test]
+fn drift_watch_surfaces_poll_errors_on_stderr() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let origin = directory
+        .path()
+        .join(test_keys::SERVE_TEST_ORIGIN_DIRECTORY_NAME);
+    init_example_origin(&origin);
+    let state_directory = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME);
+    let repository_directory =
+        state_directory.join(test_keys::SERVE_TEST_REPOSITORY_DIRECTORY_NAME);
+    let flag = |name: &str| format!("{}{}", test_keys::CLI_FLAG_PREFIX, name);
+    let mut command = Command::new(env!("CARGO_BIN_EXE_otti-infra"));
+    command.args([
+        keys::SERVE_COMMAND.to_string(),
+        flag(keys::SERVE_STATE_DIRECTORY_FLAG),
+        state_directory.display().to_string(),
+        flag(keys::SERVE_REPOSITORY_DIRECTORY_FLAG),
+        repository_directory.display().to_string(),
+        flag(keys::SERVE_REMOTE_URL_FLAG),
+        origin.display().to_string(),
+        flag(keys::SERVE_BIND_ADDRESS_FLAG),
+        test_keys::SERVE_TEST_EPHEMERAL_BIND_ADDRESS.to_string(),
+        flag(keys::SERVE_WRITE_TOKEN_FLAG),
+        test_keys::SERVE_TEST_WRITE_TOKEN.to_string(),
+        flag(keys::OTTI_SERVER_PROJECT),
+        test_keys::SERVE_TEST_UNREACHABLE_OTTI_URL.to_string(),
+        flag(keys::SERVE_OTTI_READ_TOKEN_FLAG),
+        test_keys::SERVE_TEST_OTTI_READ_TOKEN.to_string(),
+        flag(keys::SERVE_DRIFT_WATCH_INTERVAL_FLAG),
+        test_keys::SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS.to_string(),
+    ]);
+    command.stdout(Stdio::null()).stderr(Stdio::piped());
+    let mut child = command.spawn().expect("serve child spawns");
+    let stderr = child.stderr.take().expect("child stderr piped");
+    let (sender, receiver) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr).lines() {
+            let Ok(text) = line else { break };
+            if sender.send(text).is_err() {
+                break;
+            }
+        }
+    });
+    let mut captured = String::new();
+    let deadline = std::time::Instant::now()
+        + std::time::Duration::from_millis(test_keys::SERVE_TEST_PROCESS_OUTPUT_TIMEOUT_MILLIS);
+    while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
+        match receiver.recv_timeout(remaining) {
+            Ok(line) => {
+                captured.push_str(&line);
+                captured.push_str(keys::LINE_ENDING);
+                if line.contains(test_keys::SERVE_TEST_DRIFT_WATCH_ERROR_PREFIX) {
+                    break;
+                }
+            }
+            Err(_error) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = reader.join();
+    assert!(
+        captured.contains(test_keys::SERVE_TEST_DRIFT_WATCH_ERROR_PREFIX),
+        "drift watch error reported: {captured}"
+    );
+    assert!(
+        captured.contains(test_keys::SERVE_TEST_UNREACHABLE_OTTI_URL),
+        "failing Otti url reported: {captured}"
+    );
 }
 
 #[test]

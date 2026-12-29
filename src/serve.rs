@@ -13,7 +13,7 @@ use crate::diff::unified_file_diff;
 use crate::drift::{
     DriftReport, GraphNode, build_drift_report, check_graph_watch, fetch_graph_nodes,
 };
-use crate::error::{OpLogError, ServeError};
+use crate::error::{GitSyncError, OpLogError, ServeError};
 use crate::git_sync::GitSync;
 use crate::op_log::{OpLog, OpLogEntry, OpLogRecord, build_hex_digest};
 use crate::otti_client::{HttpResponse, UreqHttpRequester};
@@ -131,19 +131,28 @@ pub struct ApplyPlan {
     pub plan_id: String,
 }
 
+/// Cached commit and declared config of the served reference.
+struct ServedConfig {
+    /// Commit id the config was loaded from.
+    sha: String,
+    /// Declared config loaded from that commit's checkout.
+    config: Arc<Config>,
+}
+
 /// State shared by every request of one service process.
 pub struct ServeState {
     /// Settings of the process.
     pub arguments: ServeArguments,
-    /// Declared config of the served reference.
-    pub config: Config,
     /// Operation log recording every accepted operation.
     ///
     /// Shared behind an `Arc` so background polling threads append
     /// through the same serialized instance as the request handlers.
     pub op_log: Arc<OpLog>,
-    /// Synchronizer of the instance repository.
-    pub git_sync: GitSync,
+    /// Synchronizer of the instance repository, serialized across requests.
+    git_sync: Mutex<GitSync>,
+    /// Last verified served commit and config, shared across requests and
+    /// the drift watch.
+    served_config: Mutex<Option<ServedConfig>>,
     /// Workflow dispatcher for apply operations, when configured.
     ///
     /// Shared behind an `Arc` so background polling threads can own a
@@ -180,13 +189,13 @@ pub fn handle_request(state: &ServeState, request: &ServeHttpRequest) -> HttpRes
 
 /// Runs the HTTP listener loop until the process is stopped.
 ///
-/// Connections are handled one at a time; each request is answered and
-/// its connection closed. A configured drift watch starts once the
-/// listener is bound.
+/// Each accepted connection is handled on its own thread and closed
+/// after its request is answered, so a slow client cannot stall other
+/// requests. A configured drift watch starts once the listener is bound.
 pub fn run_server(state: ServeState) -> Result<(), ServeError> {
     let listener = bind_serve_listener(&state.arguments.bind_address)?;
     run_serve_loop(
-        state,
+        Arc::new(state),
         listener,
         Arc::new((Mutex::new(false), Condvar::new())),
     )
@@ -204,7 +213,7 @@ pub fn start_serve_server(state: ServeState) -> Result<ServeServer, ServeError> 
         .map_err(|error| build_bind_error(&state.arguments.bind_address, &error))?;
     let stop = Arc::new((Mutex::new(false), Condvar::new()));
     let thread_stop = Arc::clone(&stop);
-    let handle = std::thread::spawn(move || run_serve_loop(state, listener, thread_stop));
+    let handle = std::thread::spawn(move || run_serve_loop(Arc::new(state), listener, thread_stop));
     Ok(ServeServer {
         address,
         stop,
@@ -290,7 +299,7 @@ fn build_bind_error(bind_address: &str, error: &std::io::Error) -> ServeError {
 /// accepts, so a stop never depends on a wakeup connection succeeding;
 /// accepted streams are put back in blocking mode for their handler.
 fn run_serve_loop(
-    state: ServeState,
+    state: Arc<ServeState>,
     listener: TcpListener,
     stop: Arc<(Mutex<bool>, Condvar)>,
 ) -> Result<(), ServeError> {
@@ -305,7 +314,12 @@ fn run_serve_loop(
         }
         match listener.accept() {
             Ok((stream, _address)) => match stream.set_nonblocking(false) {
-                Ok(_configured) => handle_connection(stream, &state),
+                Ok(_configured) => {
+                    let connection_state = Arc::clone(&state);
+                    std::thread::spawn(move || {
+                        handle_connection(stream, &connection_state);
+                    });
+                }
                 Err(error) => {
                     let failure = build_accept_error(&error);
                     finish_drift_watch(&stop, watch_handle.take());
@@ -339,26 +353,22 @@ fn finish_drift_watch(
 
 /// Owned state of the background drift watch.
 struct DriftWatchState {
-    /// Operation log receiving detected drift records.
-    op_log: Arc<OpLog>,
-    /// Declared targets later live nodes are projected onto.
-    targets: Vec<Target>,
+    /// Shared service state supplying config, targets and the op log.
+    state: Arc<ServeState>,
     /// Otti server base url watched for graph revisions.
     server_url: String,
     /// Otti read token of the conditional graph requests.
     token: String,
-    /// Reference later drift records are attributed to.
-    reference: String,
     /// Seconds between watch polls.
     interval_seconds: u64,
 }
 
 /// Starts the tier-1 conditional graph watch when Otti is configured.
 ///
-/// Poll and append failures never stop the watch: the next sweep
-/// still reports whatever drift remains.
+/// Startup and later poll failures are surfaced on stderr and never stop
+/// the watch: the next sweep still reports whatever drift remains.
 fn start_drift_watch(
-    state: &ServeState,
+    state: &Arc<ServeState>,
     stop: Arc<(Mutex<bool>, Condvar)>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let server = match &state.arguments.otti_server {
@@ -370,16 +380,14 @@ fn start_drift_watch(
         }
         _ => return None,
     };
-    let targets = match resolve_targets(&state.config, &build_declared_selection()) {
-        Ok(targets) => targets,
-        Err(_error) => return None,
-    };
+    if let Err(message) = build_declared_targets(state) {
+        surface_drift_watch_failure(&message);
+        return None;
+    }
     let watch = DriftWatchState {
-        op_log: Arc::clone(&state.op_log),
-        targets,
+        state: Arc::clone(state),
         server_url: server,
         token: state.arguments.otti_read_token.clone(),
-        reference: state.arguments.reference.clone(),
         interval_seconds: state.arguments.drift_watch_interval_seconds,
     };
     Some(std::thread::spawn(move || poll_drift_watch(watch, stop)))
@@ -415,7 +423,7 @@ fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
                     etag = Some(current.clone());
                 }
             }
-            Err(_error) => {}
+            Err(error) => surface_drift_watch_failure(&error.0),
         }
         wait_for_drift_watch_interval(&stop, watch.interval_seconds);
     }
@@ -453,14 +461,21 @@ fn wait_for_drift_watch_interval(stop: &Arc<(Mutex<bool>, Condvar)>, seconds: u6
 /// records nothing, a failed append is surfaced on stderr and reports
 /// false so the watched revision is not advanced past it.
 fn record_detected_drift(watch: &DriftWatchState, nodes: &[GraphNode]) -> bool {
-    let declared: Vec<String> = watch.targets.iter().map(get_target_label).collect();
-    let live = get_live_label_sets(nodes, &watch.targets);
+    let targets = match build_declared_targets(&watch.state) {
+        Ok(targets) => targets,
+        Err(message) => {
+            surface_drift_watch_failure(&message);
+            return false;
+        }
+    };
+    let declared: Vec<String> = targets.iter().map(get_target_label).collect();
+    let live = get_live_label_sets(nodes, &targets);
     let report = build_drift_report_for_targets(&declared, &live);
     match report.missing.is_empty() && report.stopped.is_empty() && report.orphaned.is_empty() {
         true => true,
         false => {
-            let record = build_drift_op_log_record(&watch.reference, &report);
-            match watch.op_log.append(&record) {
+            let record = build_drift_op_log_record(&watch.state.arguments.reference, &report);
+            match watch.state.op_log.append(&record) {
                 Ok(_entry) => true,
                 Err(error) => {
                     surface_op_log_record_failure(&error);
@@ -469,6 +484,17 @@ fn record_detected_drift(watch: &DriftWatchState, nodes: &[GraphNode]) -> bool {
             }
         }
     }
+}
+
+/// Reports one drift watch failure on stderr.
+fn surface_drift_watch_failure(error: &str) {
+    eprintln!(
+        "{}",
+        build_templated_text(
+            keys::SERVE_DRIFT_WATCH_ERROR_MESSAGE,
+            &[(keys::ERROR_PLACEHOLDER, error)],
+        )
+    );
 }
 
 /// Builds the JSON detail object of one drift report.
@@ -604,11 +630,12 @@ fn build_health_response() -> HttpResponse {
 /// Builds the state of one service process from its settings.
 ///
 /// The instance repository is synchronized and the served reference
-/// is resolved and checked out under the state directory, so the
-/// declared endpoints answer for that revision from the first
-/// request and later syncs never mutate the served config. Applied
-/// labels are replayed from the op log, so a restart keeps reporting
-/// what earlier apply runs completed.
+/// is resolved and checked out under the state directory, so startup
+/// fails closed on an unreadable reference or config. Declared endpoints
+/// reload the configured reference from the synchronized repository, so
+/// the served config follows git while each request stays on one commit.
+/// Applied labels are replayed from the op log, so a restart keeps
+/// reporting what earlier apply runs completed.
 pub fn build_serve_state(
     arguments: ServeArguments,
     dispatcher: Option<Arc<dyn WorkflowDispatcher + Send + Sync>>,
@@ -624,20 +651,16 @@ pub fn build_serve_state(
     let sha = git_sync
         .resolve_reference(&arguments.reference)
         .map_err(|error| ServeError::new(error.0))?;
-    let checkout = arguments
+    let checkouts = arguments
         .state_directory
-        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
-        .join(&sha);
-    match git_sync.is_checkout_at(&checkout, &sha) {
-        true => {}
-        false => {
-            git_sync
-                .checkout_reference(&sha, &checkout)
-                .map_err(|error| ServeError::new(error.0))?;
-        }
-    }
+        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME);
+    let checkout = checkouts.join(&sha);
+    ensure_checkout_at(&git_sync, &checkout, &sha).map_err(|error| ServeError::new(error.0))?;
     let config_directory = get_checkout_config_directory(&checkout).map_err(ServeError::new)?;
     let config = load_config(&config_directory).map_err(|error| ServeError::new(error.0))?;
+    git_sync
+        .prune_checkouts(&checkouts, std::slice::from_ref(&sha))
+        .map_err(|error| ServeError::new(error.0))?;
     let op_log = Arc::new(OpLog::new(
         arguments.state_directory.join(keys::OP_LOG_FILENAME),
     ));
@@ -645,13 +668,97 @@ pub fn build_serve_state(
         collect_applied_labels(&op_log).map_err(|error| ServeError::new(error.0))?;
     Ok(ServeState {
         arguments,
-        config,
         op_log,
-        git_sync,
+        git_sync: Mutex::new(git_sync),
+        served_config: Mutex::new(Some(ServedConfig {
+            sha,
+            config: Arc::new(config),
+        })),
         dispatcher,
         applied_labels: Arc::new(Mutex::new(applied_labels)),
         apply_in_progress: Arc::new(Mutex::new(false)),
     })
+}
+
+/// Ensures one checkout directory sits cleanly at the given commit.
+fn ensure_checkout_at(git_sync: &GitSync, checkout: &Path, sha: &str) -> Result<(), GitSyncError> {
+    match git_sync.is_checkout_at(checkout, sha) {
+        true => Ok(()),
+        false => git_sync
+            .checkout_reference(sha, checkout)
+            .map(|_checked_out_sha| ()),
+    }
+}
+
+/// Loads the served reference config from the synchronized repository.
+///
+/// The repository is fetched and the reference resolved on every call so
+/// declared endpoints follow git; the loaded config is cached by commit
+/// id. Git operations are serialized by the state lock, and stale
+/// scratch checkouts are pruned to the current commit.
+fn load_served_config(state: &ServeState) -> Result<Arc<Config>, ServeError> {
+    let git_sync = state.git_sync.lock().expect("git sync lock");
+    git_sync
+        .ensure_repository()
+        .map_err(|error| ServeError::new(error.0))?;
+    let sha = git_sync
+        .resolve_reference(&state.arguments.reference)
+        .map_err(|error| ServeError::new(error.0))?;
+    let mut cached = state.served_config.lock().expect("served config lock");
+    if let Some(served) = cached.as_ref()
+        && served.sha == sha
+    {
+        return Ok(Arc::clone(&served.config));
+    }
+    let checkout = get_checkout_directory(state, &sha);
+    ensure_checkout_at(&git_sync, &checkout, &sha).map_err(|error| ServeError::new(error.0))?;
+    let config_directory = get_checkout_config_directory(&checkout).map_err(ServeError::new)?;
+    let config =
+        Arc::new(load_config(&config_directory).map_err(|error| ServeError::new(error.0))?);
+    git_sync
+        .prune_checkouts(&get_checkouts_directory(state), std::slice::from_ref(&sha))
+        .map_err(|error| ServeError::new(error.0))?;
+    *cached = Some(ServedConfig {
+        sha,
+        config: Arc::clone(&config),
+    });
+    Ok(config)
+}
+
+/// Returns the checkout root of one service state.
+fn get_checkouts_directory(state: &ServeState) -> PathBuf {
+    state
+        .arguments
+        .state_directory
+        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
+}
+
+/// Returns the checkout names to keep during a prune.
+///
+/// The currently cached served commit is always kept alongside any
+/// commit the caller is actively processing.
+fn get_checkout_keep_list(state: &ServeState, extra: &[String]) -> Vec<String> {
+    let mut keep = extra.to_vec();
+    if let Some(sha) = get_served_sha(state) {
+        keep.push(sha);
+    }
+    keep
+}
+
+/// Returns the commit id of the cached served config, when loaded.
+fn get_served_sha(state: &ServeState) -> Option<String> {
+    state
+        .served_config
+        .lock()
+        .expect("served config lock")
+        .as_ref()
+        .map(|served| served.sha.clone())
+}
+
+/// Builds the declared targets of the current served reference config.
+fn build_declared_targets(state: &ServeState) -> Result<Vec<Target>, String> {
+    let config = load_served_config(state).map_err(|error| error.0)?;
+    resolve_targets(&config, &build_declared_selection()).map_err(|error| error.0)
 }
 
 /// Replays the applied label set from the op log.
@@ -811,9 +918,18 @@ fn build_current_apply_plan(
     state: &ServeState,
     parsed: &ApplyRequest,
 ) -> Result<(ApplyPlan, Vec<String>), HttpResponse> {
+    let config = match load_served_config(state) {
+        Ok(config) => config,
+        Err(error) => {
+            return Err(build_error_response(
+                keys::HTTP_ERROR_STATUS_MINIMUM,
+                &error.0,
+            ));
+        }
+    };
     let applied = get_applied_snapshot(state);
     match build_apply_plan(
-        &state.config,
+        &config,
         &parsed.selection,
         &applied,
         &state.arguments.reference,
@@ -1389,13 +1505,8 @@ fn pad_timestamp_field(value: u64) -> String {
 
 /// Resolves every declared target, or the error response naming the failure.
 fn get_declared_targets(state: &ServeState) -> Result<Vec<Target>, HttpResponse> {
-    match resolve_targets(&state.config, &build_declared_selection()) {
-        Ok(targets) => Ok(targets),
-        Err(error) => Err(build_error_response(
-            keys::HTTP_ERROR_STATUS_MINIMUM,
-            &error.0,
-        )),
-    }
+    build_declared_targets(state)
+        .map_err(|message| build_error_response(keys::HTTP_ERROR_STATUS_MINIMUM, &message))
 }
 
 /// Builds the declared topology response from the served config.
@@ -1413,16 +1524,16 @@ fn build_topology_response(state: &ServeState) -> HttpResponse {
 
 /// Builds the declared config validation response.
 fn build_validate_response(state: &ServeState) -> HttpResponse {
-    match resolve_targets(&state.config, &build_declared_selection()) {
+    match build_declared_targets(state) {
         Ok(_targets) => {
             let mut body = Map::new();
             body.insert(keys::SERVE_VALID_KEY.to_string(), Value::Bool(true));
             build_json_response(keys::HTTP_OK_STATUS, Value::Object(body))
         }
-        Err(error) => {
+        Err(message) => {
             let mut body = Map::new();
             body.insert(keys::SERVE_VALID_KEY.to_string(), Value::Bool(false));
-            body.insert(keys::ERROR_KEY.to_string(), Value::String(error.0.clone()));
+            body.insert(keys::ERROR_KEY.to_string(), Value::String(message));
             build_json_response(keys::HTTP_ERROR_STATUS_MINIMUM, Value::Object(body))
         }
     }
@@ -1720,20 +1831,20 @@ fn build_diff_body(
     from_reference: &str,
     to_reference: &str,
 ) -> Result<Value, String> {
-    state
-        .git_sync
-        .ensure_repository()
-        .map_err(|error| error.0)?;
-    let from_sha = state
-        .git_sync
+    let git_sync = state.git_sync.lock().expect("git sync lock");
+    git_sync.ensure_repository().map_err(|error| error.0)?;
+    let from_sha = git_sync
         .resolve_reference(from_reference)
         .map_err(|error| error.0)?;
-    let to_sha = state
-        .git_sync
+    let to_sha = git_sync
         .resolve_reference(to_reference)
         .map_err(|error| error.0)?;
-    let from_outputs = render_reference(state, &from_sha)?;
-    let to_outputs = render_reference(state, &to_sha)?;
+    let keep = get_checkout_keep_list(state, &[from_sha.clone(), to_sha.clone()]);
+    git_sync
+        .prune_checkouts(&get_checkouts_directory(state), &keep)
+        .map_err(|error| error.0)?;
+    let from_outputs = render_reference(state, &git_sync, &from_sha)?;
+    let to_outputs = render_reference(state, &git_sync, &to_sha)?;
     let mut paths = BTreeSet::new();
     paths.extend(from_outputs.keys().cloned());
     paths.extend(to_outputs.keys().cloned());
@@ -1766,17 +1877,13 @@ fn build_diff_body(
 }
 
 /// Renders the outputs of one resolved commit from its checkout.
-fn render_reference(state: &ServeState, sha: &str) -> Result<RenderedOutputs, String> {
+fn render_reference(
+    state: &ServeState,
+    git_sync: &GitSync,
+    sha: &str,
+) -> Result<RenderedOutputs, String> {
     let checkout = get_checkout_directory(state, sha);
-    match state.git_sync.is_checkout_at(&checkout, sha) {
-        true => {}
-        false => {
-            state
-                .git_sync
-                .checkout_reference(sha, &checkout)
-                .map_err(|error| error.0)?;
-        }
-    }
+    ensure_checkout_at(git_sync, &checkout, sha).map_err(|error| error.0)?;
     let config_directory = get_checkout_config_directory(&checkout)?;
     let config = load_config(&config_directory).map_err(|error| error.0)?;
     render_all(&config, &checkout).map_err(|error| error.to_string())
@@ -2034,7 +2141,9 @@ fn parse_request_head(head: &str) -> Result<RequestHead, ()> {
                 if name == keys::SERVE_TRANSFER_ENCODING_HEADER_NAME {
                     return Err(());
                 }
-                if name == keys::SERVE_CONTENT_LENGTH_HEADER_NAME && headers.contains_key(&name) {
+                let duplicate_rejected = name == keys::SERVE_CONTENT_LENGTH_HEADER_NAME
+                    || name == keys::SERVE_AUTHORIZATION_HEADER_NAME;
+                if duplicate_rejected && headers.contains_key(&name) {
                     return Err(());
                 }
                 headers.insert(name, value.trim().to_string());

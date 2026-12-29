@@ -2347,6 +2347,8 @@ pub const SERVE_HEADER_TERMINATOR: &[u8] = b"\r\n\r\n";
 pub const SERVE_CONTENT_LENGTH_HEADER: &str = "Content-Length";
 /// Lowercase name of the serve request content-length header.
 pub const SERVE_CONTENT_LENGTH_HEADER_NAME: &str = "content-length";
+/// Lowercase name of the serve request authorization header.
+pub const SERVE_AUTHORIZATION_HEADER_NAME: &str = "authorization";
 /// Name of the serve response connection header.
 pub const SERVE_CONNECTION_HEADER: &str = "Connection";
 /// Value asking the client to close the serve connection.
@@ -2606,6 +2608,8 @@ pub const SERVE_RESULT_DISPATCHED: &str = "dispatched";
 pub const SERVE_RESULT_SUCCEEDED: &str = "succeeded";
 /// Op log result word of a failed apply.
 pub const SERVE_RESULT_FAILED: &str = "failed";
+/// Error template when the background drift watch request fails.
+pub const SERVE_DRIFT_WATCH_ERROR_MESSAGE: &str = "drift watch failed: {error}";
 /// Error template when an apply request body cannot be parsed.
 pub const SERVE_APPLY_INVALID_BODY_MESSAGE: &str = "invalid apply request body: {detail}";
 /// Error detail when an apply selection has the wrong shape.

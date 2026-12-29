@@ -157,9 +157,27 @@ impl GitSync {
 
     /// Removes one existing checkout destination before it is recreated.
     fn prepare_checkout_destination(&self, destination: &Path) -> Result<(), GitSyncError> {
+        if self.remove_checkout_destination(destination)? {
+            self.prune_worktree_metadata();
+        }
+        Ok(())
+    }
+
+    /// Prunes stale git worktree registrations after checkout removals.
+    fn prune_worktree_metadata(&self) {
+        self.run_git_best_effort(vec![
+            keys::GIT_WORKTREE_ARG.to_string(),
+            keys::GIT_PRUNE_ARG.to_string(),
+        ]);
+    }
+
+    /// Removes one checkout directory and its git worktree registration.
+    ///
+    /// Returns whether an existing destination was removed.
+    fn remove_checkout_destination(&self, destination: &Path) -> Result<bool, GitSyncError> {
         let metadata = match destination.symlink_metadata() {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(build_prepare_error(destination, &get_strerror_text(&error))),
         };
         self.run_git_best_effort(vec![
@@ -177,10 +195,45 @@ impl GitSync {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(build_prepare_error(destination, &get_strerror_text(&error))),
         }
-        self.run_git_best_effort(vec![
-            keys::GIT_WORKTREE_ARG.to_string(),
-            keys::GIT_PRUNE_ARG.to_string(),
-        ]);
+        Ok(true)
+    }
+
+    /// Removes every checkout directory whose name is not kept.
+    ///
+    /// Stale worktree registrations are pruned once after the removals so
+    /// the repository metadata does not retain deleted checkouts.
+    pub fn prune_checkouts(
+        &self,
+        checkouts_directory: &Path,
+        keep_names: &[String],
+    ) -> Result<(), GitSyncError> {
+        let entries = match std::fs::read_dir(checkouts_directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => {
+                return Err(build_prepare_error(
+                    checkouts_directory,
+                    &get_strerror_text(&error),
+                ));
+            }
+        };
+        let mut removed_any = false;
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                build_prepare_error(checkouts_directory, &get_strerror_text(&error))
+            })?;
+            let name = entry.file_name();
+            let keep_entry = name
+                .to_str()
+                .is_some_and(|text| keep_names.iter().any(|keep| keep == text));
+            if keep_entry {
+                continue;
+            }
+            removed_any = self.remove_checkout_destination(&entry.path())? || removed_any;
+        }
+        if removed_any {
+            self.prune_worktree_metadata();
+        }
         Ok(())
     }
 
