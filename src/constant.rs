@@ -1610,3 +1610,119 @@ pub const TAR_EMPTY_HEADER_MESSAGE: &str = "empty header";
 pub const TAR_SPARSE_VERSION_10_MAJOR: &str = "1";
 /// GNU sparse format 1.0 minor version text.
 pub const TAR_SPARSE_VERSION_10_MINOR: &str = "0";
+/// Default timeout in seconds for Otti API requests.
+pub const OTTI_DEFAULT_TIMEOUT_SECONDS: u64 = 30;
+/// Path of the Otti changes collection endpoint.
+pub const OTTI_CHANGES_PATH: &str = "/v1/changes";
+/// Suffix of the Otti change close endpoint path.
+pub const OTTI_CHANGE_CLOSE_SUFFIX: &str = "/close";
+/// Default actor recorded when opening Otti changes.
+pub const OTTI_DEFAULT_ACTOR: &str = "homelab-apply";
+/// JSON media type used for Otti API requests and responses.
+pub const OTTI_JSON_CONTENT_TYPE: &str = "application/json";
+/// Authorization header name of Otti API requests.
+pub const HTTP_AUTHORIZATION_HEADER: &str = "Authorization";
+/// Content type header name of Otti API requests.
+pub const HTTP_CONTENT_TYPE_HEADER: &str = "Content-Type";
+/// Accept header name of Otti API requests.
+pub const HTTP_ACCEPT_HEADER: &str = "Accept";
+/// Bearer scheme prefix of Otti API authorization headers.
+pub const HTTP_BEARER_PREFIX: &str = "Bearer ";
+/// HTTP POST method name.
+pub const HTTP_METHOD_POST: &str = "POST";
+/// HTTP GET method name.
+pub const HTTP_METHOD_GET: &str = "GET";
+/// JSON payload key carrying the change intent.
+pub const INTENT_KEY: &str = "intent";
+/// JSON payload key carrying the change actor.
+pub const ACTOR_KEY: &str = "actor";
+/// JSON payload key carrying the touched resources.
+pub const TOUCHES_KEY: &str = "touches";
+/// JSON response key carrying a nested change document.
+pub const CHANGE_KEY: &str = "change";
+/// JSON error document key carrying a human-readable error.
+pub const ERROR_KEY: &str = "error";
+/// JSON error document key carrying a machine-readable code.
+pub const CODE_KEY: &str = "code";
+/// JSON error document key carrying a human-readable message.
+pub const MESSAGE_KEY: &str = "message";
+/// JSON error document key carrying detail text.
+pub const DETAIL_KEY: &str = "detail";
+/// JSON error document key carrying conflict entries.
+pub const CONFLICTS_KEY: &str = "conflicts";
+/// Server URL validation message of the Otti client.
+pub const OTTI_SERVER_URL_REQUIRED_MESSAGE: &str = "Otti server URL is required";
+/// Token validation message of the Otti client.
+pub const OTTI_TOKEN_REQUIRED_MESSAGE: &str = "Otti write token is required";
+/// Change-conflict message template of the Otti client.
+pub const OTTI_CONFLICT_MESSAGE: &str =
+    "Otti change conflict (409 change_conflict) on {method} {path}: {detail}";
+/// Request failure message template of the Otti client.
+pub const OTTI_REQUEST_FAILED_MESSAGE: &str =
+    "Otti request {method} {path} failed with HTTP {code}: {detail}";
+/// Unreachable-server message template of the Otti client.
+pub const OTTI_UNREACHABLE_MESSAGE: &str = "cannot reach Otti at {server}: {error}";
+/// Invalid-JSON response message template of the Otti client.
+pub const OTTI_INVALID_JSON_MESSAGE: &str =
+    "Otti response for {method} {path} is not valid JSON: {error}";
+/// Open-change response shape message of the Otti client.
+pub const OTTI_OPEN_NOT_OBJECT_MESSAGE: &str = "Otti open change response must be a JSON object";
+/// Open-change missing-id message of the Otti client.
+pub const OTTI_OPEN_MISSING_ID_MESSAGE: &str =
+    "Otti open change response did not include a change id";
+/// Description of an empty HTTP response body.
+pub const EMPTY_RESPONSE_BODY_MESSAGE: &str = "empty response body";
+/// Description of a non-JSON HTTP response body.
+pub const NON_JSON_RESPONSE_MESSAGE: &str = "non-JSON response";
+/// Description template of a non-JSON response with a status.
+pub const HTTP_NON_JSON_RESPONSE_MESSAGE: &str = "HTTP {status} non-JSON response";
+/// Prefix of the rendered conflicts part of an error description.
+pub const CONFLICTS_PART_PREFIX: &str = "conflicts=";
+/// Maximum characters in one rendered response-body description.
+pub const OTTI_RESPONSE_DETAIL_LIMIT: usize = 1000;
+/// Percent sign introducing one percent-encoded byte.
+pub const PERCENT_SIGN: &str = "%";
+/// Uppercase hex digits used by percent encoding.
+pub const UPPERCASE_HEX_DIGITS: &str = "0123456789ABCDEF";
+/// Largest codepoint written literally in ASCII-escaped JSON text.
+pub const JSON_ASCII_LITERAL_MAX: u32 = 0x7e;
+/// First codepoint needing a surrogate pair in JSON escape output.
+pub const JSON_SUPPLEMENTARY_PLANE_START: u32 = 0x10000;
+/// High surrogate range start offset from the supplementary plane origin.
+pub const JSON_HIGH_SURROGATE_START: u32 = 0xd800;
+/// Low surrogate range start offset from the supplementary plane origin.
+pub const JSON_LOW_SURROGATE_START: u32 = 0xdc00;
+/// Bit shift splitting a supplementary codepoint into surrogate halves.
+pub const JSON_SURROGATE_SHIFT: u32 = 10;
+/// Mask of the low surrogate bits of a supplementary codepoint.
+pub const JSON_SURROGATE_MASK: u32 = 0x3ff;
+/// HTTP status code reporting an Otti change conflict.
+pub const OTTI_CONFLICT_STATUS: u16 = 409;
+/// First HTTP status code treated as a request failure.
+pub const OTTI_HTTP_ERROR_STATUS_MIN: u16 = 400;
+/// Last HTTP status code treated as a request failure.
+pub const OTTI_HTTP_ERROR_STATUS_MAX: u16 = 599;
+/// Unsupported-method message template of the system HTTP requester.
+pub const OTTI_UNSUPPORTED_METHOD_MESSAGE: &str = "unsupported HTTP method `{method}`";
+/// Lowercase hex digits used by JSON unicode escapes.
+pub const JSON_LOWERCASE_HEX_DIGITS: &str = "0123456789abcdef";
+/// Placeholder of the HTTP method in Otti client message templates.
+pub const METHOD_PLACEHOLDER: &str = "{method}";
+/// Placeholder of the request path in Otti client message templates.
+pub const PATH_PLACEHOLDER: &str = "{path}";
+/// Placeholder of the error detail in Otti client message templates.
+pub const DETAIL_PLACEHOLDER: &str = "{detail}";
+/// Placeholder of the HTTP status code in Otti client message templates.
+pub const CODE_PLACEHOLDER: &str = "{code}";
+/// Placeholder of the Otti server URL in Otti client message templates.
+pub const SERVER_PLACEHOLDER: &str = "{server}";
+/// Placeholder of the wrapped error in Otti client message templates.
+pub const ERROR_PLACEHOLDER: &str = "{error}";
+/// Placeholder of the status code in non-JSON response descriptions.
+pub const STATUS_PLACEHOLDER: &str = "{status}";
+/// JSON escape of the backspace character.
+pub const JSON_ESCAPE_BACKSPACE: &str = "\\b";
+/// JSON escape of the form feed character.
+pub const JSON_ESCAPE_FORM_FEED: &str = "\\f";
+/// JSON escape of the double quote character.
+pub const JSON_ESCAPE_DOUBLE_QUOTE: &str = "\\\"";
