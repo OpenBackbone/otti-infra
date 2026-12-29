@@ -621,9 +621,19 @@ fn get_python_int_text(value: &ManifestValue) -> Option<String> {
         ManifestValue::Int(text) => Some(text.clone()),
         ManifestValue::Float(number) => get_float_int_text(*number),
         ManifestValue::Str(text) => get_string_int_text(text),
-        ManifestValue::Bytes(data) => get_string_int_text(&String::from_utf8_lossy(data)),
+        ManifestValue::Bytes(data) => get_bytes_int_text(data),
         _ => None,
     }
+}
+
+/// Returns the integer text of parsing one bytes value like Python `int()`.
+///
+/// Unlike strings, bytes accept only ASCII digits and whitespace.
+fn get_bytes_int_text(data: &[u8]) -> Option<String> {
+    if !data.is_ascii() {
+        return None;
+    }
+    get_string_int_text(std::str::from_utf8(data).ok()?)
 }
 
 /// Returns the integer text of truncating one float, when finite.

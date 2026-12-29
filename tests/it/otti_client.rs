@@ -7,31 +7,14 @@ use otti_infra::otti_client::{
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// A scripted requester that records requests and replays responses.
-struct FakeRequester {
-    requests: Rc<RefCell<Vec<HttpRequest>>>,
-    outcomes: RefCell<Vec<Result<HttpResponse, String>>>,
-}
-
-impl HttpRequester for FakeRequester {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        self.requests.borrow_mut().push(request.clone());
-        let mut outcomes = self.outcomes.borrow_mut();
-        if outcomes.is_empty() {
-            return Err("no scripted response".to_string());
-        }
-        outcomes.remove(0)
-    }
-}
-
 /// Builds a client over a fake requester.
 fn build_client(
     outcomes: Vec<Result<HttpResponse, String>>,
 ) -> (OttiClient, Rc<RefCell<Vec<HttpRequest>>>) {
     let requests = Rc::new(RefCell::new(Vec::new()));
-    let requester = FakeRequester {
+    let requester = crate::common::FakeHttpRequester {
         requests: Rc::clone(&requests),
-        outcomes: RefCell::new(outcomes),
+        outcomes: Rc::new(RefCell::new(outcomes)),
     };
     let client = OttiClient::with_requester(
         "https://otti.example/",
@@ -43,26 +26,20 @@ fn build_client(
     (client, requests)
 }
 
-/// Builds one response with a raw body.
-fn response_with(status: u16, body: Vec<u8>) -> Result<HttpResponse, String> {
-    Ok(HttpResponse { status, body })
-}
-
 /// Builds one success response from a fixture file.
 fn ok_fixture(file_name: &str) -> Result<HttpResponse, String> {
-    response_with(200, read_case_bytes(file_name))
+    crate::common::build_http_response(
+        test_keys::HTTP_SUCCESS_STATUS,
+        crate::common::read_otti_client_case_bytes(file_name),
+    )
 }
 
 /// Builds one error response from a fixture file.
 fn error_fixture(status: u16, file_name: &str) -> Result<HttpResponse, String> {
-    response_with(status, read_case_bytes(file_name))
-}
-
-/// Reads one client case fixture by file name as bytes.
-fn read_case_bytes(file_name: &str) -> Vec<u8> {
-    let path = crate::common::constant::fixture_directory(test_keys::OTTI_CLIENT_CASES_NAME)
-        .join(file_name);
-    std::fs::read(&path).expect("client case reads")
+    crate::common::build_http_response(
+        status,
+        crate::common::read_otti_client_case_bytes(file_name),
+    )
 }
 
 /// Rejects an empty server URL and an empty token.
@@ -72,9 +49,9 @@ fn rejects_empty_server_and_token() {
         "",
         "token",
         30,
-        Box::new(FakeRequester {
+        Box::new(crate::common::FakeHttpRequester {
             requests: Rc::new(RefCell::new(Vec::new())),
-            outcomes: RefCell::new(Vec::new()),
+            outcomes: Rc::new(RefCell::new(Vec::new())),
         }),
     )
     .expect_err("empty server rejected");
@@ -83,9 +60,9 @@ fn rejects_empty_server_and_token() {
         "https://otti.example",
         "",
         30,
-        Box::new(FakeRequester {
+        Box::new(crate::common::FakeHttpRequester {
             requests: Rc::new(RefCell::new(Vec::new())),
-            outcomes: RefCell::new(Vec::new()),
+            outcomes: Rc::new(RefCell::new(Vec::new())),
         }),
     )
     .expect_err("empty token rejected");
@@ -267,7 +244,8 @@ fn closes_change_with_quoted_id() {
 /// Treats an empty response body as an empty object.
 #[test]
 fn accepts_empty_body() {
-    let (client, _requests) = build_client(vec![response_with(204, Vec::new())]);
+    let (client, _requests) =
+        build_client(vec![crate::common::build_http_response(204, Vec::new())]);
     let value = client.close_change("chg-1").expect("empty body closes");
     assert_eq!(value.to_string(), "{}");
 }
@@ -340,7 +318,8 @@ fn describes_non_json_error_bodies() {
         "Otti request POST /v1/changes failed with HTTP 500: HTTP 500 non-JSON response"
     );
 
-    let (client, _requests) = build_client(vec![response_with(500, Vec::new())]);
+    let (client, _requests) =
+        build_client(vec![crate::common::build_http_response(500, Vec::new())]);
     let error = client
         .open_change("intent", "actor", &[])
         .expect_err("http error reported");

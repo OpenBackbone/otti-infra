@@ -3,9 +3,12 @@
 pub mod constant;
 
 use otti_infra::config::{Config, load_config};
+use otti_infra::otti_client::{HttpRequest, HttpRequester, HttpResponse};
 use otti_infra::render_emitters::RenderedOutputs;
 use otti_infra::topology::Target;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Copies the example config into a fresh temp directory, then overlays the
 /// variant's files (paths relative to the config root) when one is named.
@@ -120,4 +123,50 @@ pub fn build_demo_target() -> Target {
         group: None,
         mode: otti_infra::constant::WORKLOAD_MODE_PIPELINE.to_string(),
     }
+}
+
+/// A scripted HTTP requester recording requests and replaying responses.
+pub struct FakeHttpRequester {
+    /// Recorded requests, shared with the owning test.
+    pub requests: Rc<RefCell<Vec<HttpRequest>>>,
+    /// Scripted outcomes to replay in order.
+    pub outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
+}
+
+impl HttpRequester for FakeHttpRequester {
+    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
+        self.requests.borrow_mut().push(request.clone());
+        let mut outcomes = self.outcomes.borrow_mut();
+        if outcomes.is_empty() {
+            return Err("no scripted response".to_string());
+        }
+        outcomes.remove(0)
+    }
+}
+
+/// Builds one scripted HTTP response with a raw body.
+pub fn build_http_response(status: u16, body: Vec<u8>) -> Result<HttpResponse, String> {
+    Ok(HttpResponse { status, body })
+}
+
+/// Reads one Otti client case fixture by file name as bytes.
+pub fn read_otti_client_case_bytes(file_name: &str) -> Vec<u8> {
+    let path = constant::fixture_directory(constant::OTTI_CLIENT_CASES_NAME).join(file_name);
+    std::fs::read(&path).expect("client case reads")
+}
+
+/// Builds successful scripted outcomes from Otti client fixture files.
+pub fn build_otti_outcomes(
+    fixture_files: &[&str],
+) -> Rc<RefCell<Vec<Result<HttpResponse, String>>>> {
+    let outcomes: Vec<Result<HttpResponse, String>> = fixture_files
+        .iter()
+        .map(|file_name| {
+            build_http_response(
+                constant::HTTP_SUCCESS_STATUS,
+                read_otti_client_case_bytes(file_name),
+            )
+        })
+        .collect();
+    Rc::new(RefCell::new(outcomes))
 }

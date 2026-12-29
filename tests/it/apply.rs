@@ -10,7 +10,7 @@ use otti_infra::apply::{
 use otti_infra::bundle::Bundle;
 use otti_infra::constant::BUNDLE_FILE_MODE;
 use otti_infra::error::{OttiError, TransportError};
-use otti_infra::otti_client::{HttpRequest, HttpRequester, HttpResponse, OttiClient};
+use otti_infra::otti_client::{HttpRequest, HttpResponse, OttiClient};
 use otti_infra::render_workloads::ManifestValue;
 use otti_infra::ssh_transport::{
     ProcessCommand, ProcessOutput, ProcessRunner, RemoteResult, RemoteTransport,
@@ -994,6 +994,54 @@ fn rejects_file_separator_wait_like_python() {
     );
 }
 
+/// Rejects a bytes `wait` with non-ASCII digits, like Python `int(bytes)`.
+#[test]
+fn rejects_bytes_wait_with_unicode_digits_like_python() {
+    let bundle = build_fake_bundle(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        test_keys::DEMO_PROJECT,
+        vec![(
+            otti_infra::constant::SERVICE_WAIT_KEY,
+            ManifestValue::Bytes("\u{ff14}\u{ff15}".as_bytes().to_vec()),
+        )],
+        &[(
+            otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
+            "services: {}\n",
+        )],
+    );
+    let transport = FakeTransport::new(None);
+    let error = apply_target(&transport, &ApplyArguments::default(), &bundle)
+        .expect_err("bytes unicode wait rejected");
+    assert_eq!(
+        error.0,
+        "target `demo` service.yaml wait must be an integer"
+    );
+}
+
+/// Converts an ASCII bytes `wait` like Python `int(bytes)`.
+#[test]
+fn accepts_ascii_bytes_wait_like_python() {
+    let bundle = build_fake_bundle(
+        otti_infra::constant::TARGET_KIND_WORKLOAD,
+        test_keys::DEMO_PROJECT,
+        vec![(
+            otti_infra::constant::SERVICE_WAIT_KEY,
+            ManifestValue::Bytes(b"45".to_vec()),
+        )],
+        &[(
+            otti_infra::constant::BLUEPRINT_COMPOSE_FILENAMES[0],
+            "services: {}\n",
+        )],
+    );
+    let transport = FakeTransport::new(None);
+    apply_target(&transport, &ApplyArguments::default(), &bundle)
+        .expect("ascii bytes wait converts");
+    let has_wait_timeout = transport.calls.borrow().iter().any(|call| {
+        matches!(call, RecordedCall::Script(script) if script.contains("--wait-timeout 45 "))
+    });
+    assert!(has_wait_timeout, "up script carries the wait timeout 45");
+}
+
 /// Surfaces a transport failure unwrapped from one direct apply.
 #[test]
 fn fails_apply_target_with_raw_transport_error() {
@@ -1056,44 +1104,13 @@ fn wraps_diff_current_files_failure_with_label() {
     assert_eq!(error.0, "diff failed for workload:demo: current boom");
 }
 
-/// A scripted HTTP requester recording Otti requests and replaying responses.
-struct FakeHttpRequester {
-    requests: Rc<RefCell<Vec<HttpRequest>>>,
-    outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
-}
-
-impl HttpRequester for FakeHttpRequester {
-    fn send(&self, request: &HttpRequest) -> Result<HttpResponse, String> {
-        self.requests.borrow_mut().push(request.clone());
-        let mut outcomes = self.outcomes.borrow_mut();
-        if outcomes.is_empty() {
-            return Err("no scripted response".to_string());
-        }
-        outcomes.remove(0)
-    }
-}
-
-/// Builds scripted Otti outcomes from fixture file contents.
-fn build_otti_outcomes(fixture_files: &[&str]) -> Rc<RefCell<Vec<Result<HttpResponse, String>>>> {
-    let outcomes: Vec<Result<HttpResponse, String>> = fixture_files
-        .iter()
-        .map(|file_name| {
-            let path = common::constant::fixture_directory(test_keys::OTTI_CLIENT_CASES_NAME)
-                .join(file_name);
-            let body = std::fs::read(&path).expect("otti fixture reads");
-            Ok(HttpResponse { status: 200, body })
-        })
-        .collect();
-    Rc::new(RefCell::new(outcomes))
-}
-
 /// Builds an Otti client factory recording requests against scripted outcomes.
 fn build_fake_otti_factory(
     requests: Rc<RefCell<Vec<HttpRequest>>>,
     outcomes: Rc<RefCell<Vec<Result<HttpResponse, String>>>>,
 ) -> impl FnMut(&str, &str) -> Result<OttiClient, OttiError> {
     move |server_url: &str, token: &str| {
-        let requester = FakeHttpRequester {
+        let requester = common::FakeHttpRequester {
             requests: Rc::clone(&requests),
             outcomes: Rc::clone(&outcomes),
         };
@@ -1130,7 +1147,7 @@ fn run_apply_with_otti(
         ..ApplyArguments::default()
     };
     let requests = Rc::new(RefCell::new(Vec::new()));
-    let outcomes = build_otti_outcomes(fixture_files);
+    let outcomes = common::build_otti_outcomes(fixture_files);
     let mut otti_factory = build_fake_otti_factory(Rc::clone(&requests), outcomes);
     let mut transport_factory = |_host: &serde_json::Value| {
         let transport = match failing {
