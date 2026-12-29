@@ -1,7 +1,7 @@
 //! Parses arguments, calls the library, and maps errors to exit codes.
 
 use clap::{Parser, Subcommand};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// Declared-infra engine CLI, flag-compatible subset of the Python tools.
@@ -438,7 +438,7 @@ fn load_and_resolve_targets(
     String,
 > {
     let loaded = otti_infra::config::load_config(config).map_err(|error| error.0)?;
-    let repository_root = get_repository_root(config);
+    let repository_root = otti_infra::topology::get_repository_root(config);
     let target_selection = otti_infra::topology::TargetSelection {
         projects: selection.project_host.projects,
         hosts: selection.project_host.hosts,
@@ -474,7 +474,9 @@ fn run_list_targets(config: &Path, mut selection: SelectionArguments) -> Result<
         let mut text = String::new();
         std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
             .map_err(|error| error.to_string())?;
-        selection.changed_files.extend(split_changed_lines(&text));
+        selection
+            .changed_files
+            .extend(otti_infra::diff::split_changed_lines(&text));
     }
     let (_loaded, targets, _repository_root) = load_and_resolve_targets(config, selection)?;
     print_target_documents(&targets)
@@ -491,7 +493,7 @@ fn run_apply_command(arguments: otti_infra::apply::ApplyArguments) -> Result<(),
         }
         false => None,
     };
-    let collect_root = get_repository_root(&arguments.config);
+    let collect_root = otti_infra::topology::get_repository_root(&arguments.config);
     let changed_files = otti_infra::apply::collect_changed_paths(
         &arguments,
         stdin_text.as_deref(),
@@ -683,29 +685,10 @@ fn build_serve_dispatcher(
 
 /// Prints the validate-only success line of the Python engine.
 fn print_validated_message(config: &Path) {
-    println!("ok: validated {}", get_normalized_display_path(config));
-}
-
-/// Returns the `pathlib.Path` spelling of one CLI path for display.
-///
-/// Rebuilding from components drops `.` segments and trailing separators,
-/// matching what Python prints for the same command-line paths.
-fn get_normalized_display_path(path: &Path) -> String {
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::RootDir => normalized.push(otti_infra::constant::PATH_SEPARATOR),
-            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
-            Component::ParentDir => normalized.push(Component::ParentDir.as_os_str()),
-            Component::Normal(part) => normalized.push(part),
-        }
-    }
-    if normalized.as_os_str().is_empty() {
-        otti_infra::constant::DOT.to_string()
-    } else {
-        normalized.display().to_string()
-    }
+    println!(
+        "ok: validated {}",
+        otti_infra::text::get_normalized_display_path(config)
+    );
 }
 
 /// Executes the `render` command: validate-only, in-memory, or writing outputs.
@@ -715,7 +698,7 @@ fn run_render(config: &Path, out: Option<PathBuf>, validate: bool) -> Result<(),
         print_validated_message(config);
         return Ok(());
     }
-    let repository_root = get_repository_root(config).unwrap_or_default();
+    let repository_root = otti_infra::topology::get_repository_root(config).unwrap_or_default();
     let outputs = otti_infra::render_emitters::render_all(&loaded, &repository_root)
         .map_err(|error| error.to_string())?;
     if let Some(out_directory) = out {
@@ -725,35 +708,12 @@ fn run_render(config: &Path, out: Option<PathBuf>, validate: bool) -> Result<(),
             let path = out_directory.join(&relative_path);
             println!(
                 "{}",
-                otti_infra::constant::WROTE_OUTPUT_FORMAT
-                    .replace("{path}", &get_normalized_display_path(&path))
+                otti_infra::constant::WROTE_OUTPUT_FORMAT.replace(
+                    "{path}",
+                    &otti_infra::text::get_normalized_display_path(&path)
+                )
             );
         }
     }
     Ok(())
-}
-
-/// Splits changed-path stdin text on the Python engine's line boundaries.
-///
-/// Python `splitlines` also breaks on a bare carriage return, which Rust
-/// `str::lines` misses; the empty pieces a `\r\n` pair yields are filtered
-/// out during changed-path normalization.
-fn split_changed_lines(text: &str) -> Vec<String> {
-    text.split(|character: char| {
-        otti_infra::constant::CHANGED_PATH_LINE_BREAKS.contains(&character)
-    })
-    .map(str::to_string)
-    .collect()
-}
-
-/// Returns the repository root that changed paths are relative to.
-///
-/// A bare relative config directory such as `config` has an empty parent,
-/// which names the working directory the paths were given from.
-fn get_repository_root(config: &Path) -> Option<PathBuf> {
-    match config.parent() {
-        Some(parent) if parent.as_os_str().is_empty() => std::env::current_dir().ok(),
-        Some(parent) => Some(parent.to_path_buf()),
-        None => None,
-    }
 }

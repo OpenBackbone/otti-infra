@@ -1,7 +1,7 @@
 //! Workload manifest loading, image validation and naming patterns.
 
 use super::fields::{
-    get_field, get_object, get_object_mut, get_optional_string_field, get_string_field,
+    get_field, get_object, get_object_mut, get_optional_string_field, get_required_string_field,
     load_checked_document,
 };
 use super::hosts::get_labels_object_value;
@@ -235,7 +235,7 @@ fn validate_workload_hosts(
     project: &str,
 ) -> Result<(String, Option<String>), ConfigError> {
     let build_on = get_optional_string_field(document_object, keys::BUILD_ON_KEY);
-    let host_field = get_string_field(document_object, keys::HOST_KEY, context)?;
+    let host_field = get_required_string_field(document_object, keys::HOST_KEY, context)?;
     for (field, host_id) in [
         (keys::HOST_KEY, Some(host_field.as_str())),
         (keys::BUILD_ON_KEY, build_on.as_deref()),

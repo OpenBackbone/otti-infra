@@ -39,7 +39,7 @@ pub mod ssh_transport;
 /// First-class workload teardown with an explicit data disposition.
 pub mod teardown;
 /// Shared text, template, whitespace, repr and OS error helpers.
-mod text;
+pub mod text;
 /// Deployment target resolution from a validated config.
 pub mod topology;
 /// Dispatch of the instance repository's deploy workflows over HTTP.

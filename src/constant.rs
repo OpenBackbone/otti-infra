@@ -16,7 +16,7 @@ pub const CONFIG_FLAG: &str = "config";
 /// CLI flag naming one workload project to deploy.
 pub const PROJECT_FLAG: &str = "project";
 /// CLI flag naming a host id or alias limiting the targets.
-pub const HOST_FLAG: &str = "host";
+pub const HOST_FLAG: &str = HOST_KEY;
 /// CLI flag naming the ingress group to deploy.
 pub const INGRESS_FLAG: &str = "ingress";
 /// CLI flag selecting every pipeline workload.
@@ -92,17 +92,17 @@ pub const PROBES_FILE: &str = "probes.yaml";
 /// Schema name for `instance.yaml`.
 pub const SCHEMA_INSTANCE: &str = "instance";
 /// Schema name for `hosts.yaml`.
-pub const SCHEMA_HOSTS: &str = "hosts";
+pub const SCHEMA_HOSTS: &str = HOSTS_KEY;
 /// Schema name for `routes.yaml`.
-pub const SCHEMA_ROUTES: &str = "routes";
+pub const SCHEMA_ROUTES: &str = ROUTES_KEY;
 /// Schema name for `probes.yaml`.
-pub const SCHEMA_PROBES: &str = "probes";
+pub const SCHEMA_PROBES: &str = PROBES_KEY;
 /// Schema name for one `workloads/<project>.yaml`.
-pub const SCHEMA_WORKLOAD: &str = "workload";
+pub const SCHEMA_WORKLOAD: &str = WORKLOAD_KEY;
 /// Default scheme for route targets and probes without one.
 pub const DEFAULT_TARGET_SCHEME: &str = "http";
 /// Default path for probes without one.
-pub const DEFAULT_PROBE_PATH: &str = "/";
+pub const DEFAULT_PROBE_PATH: &str = PATH_SEPARATOR;
 /// Route access mode requiring the login portal.
 pub const ACCESS_BROWSER_MFA: &str = "browser-mfa";
 /// Route access mode for natively authenticated services.
@@ -122,13 +122,13 @@ pub const WORKLOAD_MODE_SCAFFOLD: &str = "scaffold";
 /// Workload mode applied only on explicit request.
 pub const WORKLOAD_MODE_MANUAL: &str = "manual";
 /// Target kind of a workload deployment.
-pub const TARGET_KIND_WORKLOAD: &str = "workload";
+pub const TARGET_KIND_WORKLOAD: &str = WORKLOAD_KEY;
 /// Target kind of an ingress component deployment.
-pub const TARGET_KIND_INGRESS: &str = "ingress";
+pub const TARGET_KIND_INGRESS: &str = INGRESS_FLAG;
 /// Remote bundle directory segment for workloads.
-pub const WORKLOAD_REMOTE_KIND: &str = "workloads";
+pub const WORKLOAD_REMOTE_KIND: &str = WORKLOADS_DIRECTORY;
 /// Remote bundle directory segment for ingress components.
-pub const INGRESS_REMOTE_KIND: &str = "ingress";
+pub const INGRESS_REMOTE_KIND: &str = INGRESS_FLAG;
 /// Ingress component names, in deterministic order.
 pub const INGRESS_COMPONENTS: [&str; 3] = [
     VIA_TRAEFIK,
@@ -144,9 +144,9 @@ pub const OBSERVABILITY_PROJECT: &str = "observability";
 /// Ingress selection covering every group.
 pub const INGRESS_GROUP_ALL: &str = "all";
 /// Scope limiting targets to workloads.
-pub const SCOPE_WORKLOADS: &str = "workloads";
+pub const SCOPE_WORKLOADS: &str = WORKLOADS_DIRECTORY;
 /// Scope limiting targets to ingress components.
-pub const SCOPE_INGRESS: &str = "ingress";
+pub const SCOPE_INGRESS: &str = INGRESS_FLAG;
 /// Ingress group values accepted by the CLI `--ingress` flag.
 pub const INGRESS_GROUP_VALUES: [&str; 3] =
     [INGRESS_GROUP_ROUTING, INGRESS_GROUP_EDGE, INGRESS_GROUP_ALL];
@@ -214,7 +214,7 @@ pub const HOST_KEY: &str = "host";
 /// The `compose` document key.
 pub const COMPOSE_KEY: &str = "compose";
 /// The `project` document key.
-pub const PROJECT_KEY: &str = "project";
+pub const PROJECT_KEY: &str = PROJECT_FLAG;
 /// The `workload` document key.
 pub const WORKLOAD_KEY: &str = "workload";
 /// The `id` document key.
@@ -425,11 +425,11 @@ pub const LATEST_IMAGE_TAG: &str = "latest";
 /// File extension of workload documents.
 pub const YAML_EXTENSION: &str = "yaml";
 /// Otti document kind of an inventory document.
-pub const OTTI_INVENTORY_KIND: &str = "inventory";
+pub const OTTI_INVENTORY_KIND: &str = INVENTORY_KEY;
 /// Otti document kind of an agent host document.
 pub const OTTI_AGENT_KIND: &str = "agent";
 /// Default designation of an agent host document.
-pub const DEFAULT_OTTI_DESIGNATION: &str = "host";
+pub const DEFAULT_OTTI_DESIGNATION: &str = HOST_KEY;
 /// Default access scope of an agent host document.
 pub const DEFAULT_OTTI_ACCESS_SCOPE: &str = "private";
 /// The `lan_endpoint` document key.
@@ -608,11 +608,11 @@ pub const OIDC_SCOPES: [&str; 4] = ["openid", "profile", "email", "groups"];
 /// The `lifespans` key of the Authelia OIDC provider document.
 pub const OIDC_LIFESPANS_KEY: &str = "lifespans";
 /// The `access_token` lifespan key of the OIDC provider document.
-pub const OIDC_LIFESPAN_ACCESS_TOKEN_KEY: &str = "access_token";
+pub const OIDC_LIFESPAN_ACCESS_TOKEN_KEY: &str = OIDC_ACCESS_TOKEN_KEY;
 /// The `authorize_code` lifespan key of the OIDC provider document.
 pub const OIDC_LIFESPAN_AUTHORIZE_CODE_KEY: &str = "authorize_code";
 /// The `id_token` lifespan key of the OIDC provider document.
-pub const OIDC_LIFESPAN_ID_TOKEN_KEY: &str = "id_token";
+pub const OIDC_LIFESPAN_ID_TOKEN_KEY: &str = OIDC_ID_TOKEN_KEY;
 /// The `refresh_token` lifespan key of the OIDC provider document.
 pub const OIDC_LIFESPAN_REFRESH_TOKEN_KEY: &str = "refresh_token";
 /// Lifespan of access and ID tokens in the OIDC provider document.
@@ -852,7 +852,7 @@ pub const CHECKOUT_FIELD_KEY: &str = "checkout";
 /// The `upstream` field of one routes manifest entry.
 pub const UPSTREAM_KEY: &str = "upstream";
 /// Probe kind of a probe defined in `probes.yaml`.
-pub const KIND_LOCAL: &str = "local";
+pub const KIND_LOCAL: &str = LOCAL_IMAGE_TAG;
 /// Probe kind of a probe derived from a route.
 pub const KIND_EXTERNAL: &str = "external";
 /// Probe module asserting an authenticated browser-MFA page.
@@ -862,7 +862,7 @@ pub const PROBE_LABEL_KEYS: [&str; 4] = [KIND_KEY, MODULE_KEY, ROUTE_KEY, SERVIC
 /// The `devices` key of the Otti inventory document.
 pub const DEVICES_KEY: &str = "devices";
 /// The `type` key of one inventory transport document.
-pub const TYPE_KEY: &str = "type";
+pub const TYPE_KEY: &str = TYPE_KEYWORD;
 /// The `destination` key of one inventory transport document.
 pub const DESTINATION_KEY: &str = "destination";
 /// Field keys kept, in order, from one inventory transport document.
@@ -900,6 +900,255 @@ pub const REQUIRE_PKCE_KEY: &str = "require_pkce";
 pub const SECRET_HASH_KEY: &str = "secret_hash";
 /// The `redirect_path` key of one OIDC client document.
 pub const REDIRECT_PATH_KEY: &str = "redirect_path";
+/// Placeholder for a client id in rendered templates.
+pub const CLIENT_ID_PLACEHOLDER: &str = "{client_id}";
+/// Placeholder for an OIDC redirect path in rendered templates.
+pub const REDIRECT_PATH_PLACEHOLDER: &str = "{redirect_path}";
+/// Placeholder for an instance zone in rendered templates.
+pub const ZONE_PLACEHOLDER: &str = "{zone}";
+/// Placeholder for a Traefik router name in rendered templates.
+pub const ROUTER_PLACEHOLDER: &str = "{router}";
+/// Placeholder for an output path prefix in rendered templates.
+pub const PREFIX_PLACEHOLDER: &str = "{prefix}";
+/// Placeholder for a Compose project name in rendered templates.
+pub const PROJECT_PLACEHOLDER: &str = "{project}";
+/// Placeholder for a route hostname in rendered templates.
+pub const HOSTNAME_PLACEHOLDER: &str = "{hostname}";
+/// Placeholder for a Caddy block indentation in rendered templates.
+pub const INDENT_PLACEHOLDER: &str = "{indent}";
+/// Placeholder for a regex-escaped session cookie in rendered templates.
+pub const ESCAPED_PLACEHOLDER: &str = "{escaped}";
+/// Placeholder for a Caddy upstream address in rendered templates.
+pub const UPSTREAM_PLACEHOLDER: &str = "{upstream}";
+/// Placeholder for Caddy MFA-bypass paths in rendered templates.
+pub const PATHS_PLACEHOLDER: &str = "{paths}";
+/// Placeholder for an ingress edge mesh IP in rendered templates.
+pub const EDGE_IP_PLACEHOLDER: &str = "{edge_ip}";
+/// Placeholder for an ingress edge host id in rendered templates.
+pub const EDGE_HOST_PLACEHOLDER: &str = "{edge_host}";
+/// Placeholder for the Caddy node reference in rendered templates.
+pub const CADDY_PLACEHOLDER: &str = "{caddy}";
+/// Placeholder for the Authelia node reference in rendered templates.
+pub const AUTHELIA_PLACEHOLDER: &str = "{authelia}";
+/// Placeholder for an ingress routing mesh IP in rendered templates.
+pub const ROUTING_IP_PLACEHOLDER: &str = "{routing_ip}";
+/// Placeholder for an ingress edge host id env value in rendered templates.
+pub const EDGE_HOST_ID_PLACEHOLDER: &str = "{edge_host_id}";
+/// The `default_policy` key of one Authelia policy section.
+pub const AUTHELIA_DEFAULT_POLICY_KEY: &str = "default_policy";
+/// The `rules` key of one Authelia policy section.
+pub const AUTHELIA_RULES_KEY: &str = "rules";
+/// The `policy` key of one Authelia access rule.
+pub const AUTHELIA_POLICY_KEY: &str = "policy";
+/// The `subject` key of one Authelia access rule.
+pub const AUTHELIA_SUBJECT_KEY: &str = "subject";
+/// The `client_id` key of one Authelia OIDC client.
+pub const OIDC_CLIENT_ID_KEY: &str = "client_id";
+/// The `client_name` key of one Authelia OIDC client.
+pub const OIDC_CLIENT_NAME_KEY: &str = "client_name";
+/// The `client_secret` key of one Authelia OIDC client.
+pub const OIDC_CLIENT_SECRET_KEY: &str = "client_secret";
+/// The `authorization_policy` key of one Authelia OIDC client.
+pub const OIDC_AUTHORIZATION_POLICY_KEY: &str = "authorization_policy";
+/// The `pkce_challenge_method` key of one Authelia OIDC client.
+pub const OIDC_PKCE_CHALLENGE_METHOD_KEY: &str = "pkce_challenge_method";
+/// PKCE challenge method of a public Authelia OIDC client.
+pub const OIDC_PKCE_CHALLENGE_METHOD: &str = "S256";
+/// The `redirect_uris` key of one Authelia OIDC client.
+pub const OIDC_REDIRECT_URIS_KEY: &str = "redirect_uris";
+/// The `scopes` key of one Authelia OIDC client.
+pub const OIDC_SCOPES_KEY: &str = "scopes";
+/// The `response_types` key of one Authelia OIDC client.
+pub const OIDC_RESPONSE_TYPES_KEY: &str = "response_types";
+/// Response type of one Authelia OIDC client.
+pub const OIDC_RESPONSE_TYPE_CODE: &str = CODE_KEY;
+/// The `grant_types` key of one Authelia OIDC client.
+pub const OIDC_GRANT_TYPES_KEY: &str = "grant_types";
+/// Grant type of one Authelia OIDC client.
+pub const OIDC_GRANT_TYPE_AUTHORIZATION_CODE: &str = "authorization_code";
+/// The `access_token_signed_response_alg` key of one OIDC client.
+pub const OIDC_ACCESS_TOKEN_SIGNED_RESPONSE_ALG_KEY: &str = "access_token_signed_response_alg";
+/// The `userinfo_signed_response_alg` key of one OIDC client.
+pub const OIDC_USERINFO_SIGNED_RESPONSE_ALG_KEY: &str = "userinfo_signed_response_alg";
+/// Signing algorithm value that disables OIDC response signing.
+pub const OIDC_SIGNING_ALGORITHM_NONE: &str = CONTAINER_NO_HEALTH_VALUE;
+/// The `token_endpoint_auth_method` key of one OIDC client.
+pub const OIDC_TOKEN_ENDPOINT_AUTH_METHOD_KEY: &str = "token_endpoint_auth_method";
+/// Token endpoint authentication method of one Authelia OIDC client.
+pub const OIDC_CLIENT_SECRET_BASIC: &str = "client_secret_basic";
+/// The `claims_policy` key of one Authelia OIDC client.
+pub const OIDC_CLAIMS_POLICY_KEY: &str = "claims_policy";
+/// The `id_token` key of an OIDC claims or lifespan document.
+pub const OIDC_ID_TOKEN_KEY: &str = "id_token";
+/// The `access_token` key of an OIDC claims or lifespan document.
+pub const OIDC_ACCESS_TOKEN_KEY: &str = "access_token";
+/// The `log` key of the Authelia configuration.
+pub const AUTHELIA_LOG_KEY: &str = "log";
+/// The `level` key of the Authelia log section.
+pub const AUTHELIA_LEVEL_KEY: &str = "level";
+/// Info log level of the Authelia log section.
+pub const AUTHELIA_LOG_LEVEL_INFO: &str = "info";
+/// The `authentication_backend` key of the Authelia configuration.
+pub const AUTHELIA_AUTHENTICATION_BACKEND_KEY: &str = "authentication_backend";
+/// The `access_control` key of the Authelia configuration.
+pub const AUTHELIA_ACCESS_CONTROL_KEY: &str = "access_control";
+/// The `session` key of the Authelia configuration.
+pub const AUTHELIA_SESSION_KEY: &str = "session";
+/// The `storage` key of the Authelia configuration.
+pub const AUTHELIA_STORAGE_KEY: &str = "storage";
+/// The `local` storage provider key of the Authelia configuration.
+pub const AUTHELIA_STORAGE_LOCAL_KEY: &str = LOCAL_IMAGE_TAG;
+/// State database path of the Authelia storage section.
+pub const AUTHELIA_STATE_DATABASE_PATH: &str = "/config/state/db.sqlite3";
+/// The `notifier` key of the Authelia configuration.
+pub const AUTHELIA_NOTIFIER_KEY: &str = "notifier";
+/// The `regulation` key of the Authelia configuration.
+pub const AUTHELIA_REGULATION_KEY: &str = "regulation";
+/// The `max_retries` key of the Authelia regulation section.
+pub const AUTHELIA_MAX_RETRIES_KEY: &str = "max_retries";
+/// Maximum authentication retries of the Authelia regulation section.
+pub const AUTHELIA_MAX_RETRIES: i64 = 5;
+/// The `find_time` key of the Authelia regulation section.
+pub const AUTHELIA_FIND_TIME_KEY: &str = "find_time";
+/// Authelia regulation find window.
+pub const AUTHELIA_FIND_TIME: &str = "2m";
+/// The `ban_time` key of the Authelia regulation section.
+pub const AUTHELIA_BAN_TIME_KEY: &str = "ban_time";
+/// Authelia regulation ban duration.
+pub const AUTHELIA_BAN_TIME: &str = "10m";
+/// Listen address of the Authelia server section.
+pub const AUTHELIA_LISTEN_ADDRESS: &str = "tcp://0.0.0.0:9091/";
+/// The `endpoints` key of the Authelia server section.
+pub const AUTHELIA_ENDPOINTS_KEY: &str = "endpoints";
+/// The `authz` endpoint key of the Authelia server section.
+pub const AUTHELIA_AUTHZ_KEY: &str = "authz";
+/// The `forward-auth` endpoint key of the Authelia server section.
+pub const AUTHELIA_FORWARD_AUTH_KEY: &str = "forward-auth";
+/// The `implementation` key of the Authelia forward-auth endpoint.
+pub const AUTHELIA_IMPLEMENTATION_KEY: &str = "implementation";
+/// Implementation name of the Authelia forward-auth endpoint.
+pub const AUTHELIA_FORWARD_AUTH_IMPLEMENTATION: &str = "ForwardAuth";
+/// The `authn_strategies` key of the Authelia forward-auth endpoint.
+pub const AUTHELIA_AUTHN_STRATEGIES_KEY: &str = "authn_strategies";
+/// Authentication strategy name of the Authelia forward-auth endpoint.
+pub const AUTHELIA_COOKIE_SESSION_STRATEGY: &str = "CookieSession";
+/// The `password_reset` key of the Authelia authentication backend.
+pub const AUTHELIA_PASSWORD_RESET_KEY: &str = "password_reset";
+/// The `disable` key of the Authelia password-reset section.
+pub const AUTHELIA_DISABLE_KEY: &str = "disable";
+/// The `file` key of the Authelia authentication backend.
+pub const AUTHELIA_FILE_KEY: &str = "file";
+/// Users file path of the Authelia file authentication backend.
+pub const AUTHELIA_USERS_PATH: &str = "/config/users.yml";
+/// The `watch` key of the Authelia file authentication backend.
+pub const AUTHELIA_WATCH_KEY: &str = "watch";
+/// The `redis` key of the Authelia session section.
+pub const AUTHELIA_REDIS_KEY: &str = "redis";
+/// Redis session socket path of the Authelia session section.
+pub const AUTHELIA_REDIS_SESSION_SOCKET: &str = "/run/redis/session.sock";
+/// The `cookies` key of the Authelia session section.
+pub const AUTHELIA_COOKIES_KEY: &str = "cookies";
+/// The `domain` key of one Authelia session cookie.
+pub const AUTHELIA_DOMAIN_KEY: &str = "domain";
+/// The `authelia_url` key of one Authelia session cookie.
+pub const AUTHELIA_URL_KEY: &str = "authelia_url";
+/// The `same_site` key of one Authelia session cookie.
+pub const AUTHELIA_SAME_SITE_KEY: &str = "same_site";
+/// Same-site policy of one Authelia session cookie.
+pub const AUTHELIA_SAME_SITE: &str = "lax";
+/// The `expiration` key of one Authelia session cookie.
+pub const AUTHELIA_EXPIRATION_KEY: &str = "expiration";
+/// Expiration duration of one Authelia session cookie.
+pub const AUTHELIA_EXPIRATION: &str = "24h";
+/// The `inactivity` key of one Authelia session cookie.
+pub const AUTHELIA_INACTIVITY_KEY: &str = "inactivity";
+/// Inactivity duration of one Authelia session cookie.
+pub const AUTHELIA_INACTIVITY: &str = "4h";
+/// The `remember_me` key of one Authelia session cookie.
+pub const AUTHELIA_REMEMBER_ME_KEY: &str = "remember_me";
+/// Remember-me duration of one Authelia session cookie.
+pub const AUTHELIA_REMEMBER_ME: &str = "30d";
+/// The `smtp` key of the Authelia notifier section.
+pub const AUTHELIA_SMTP_KEY: &str = "smtp";
+/// The `filesystem` key of the Authelia notifier section.
+pub const AUTHELIA_FILESYSTEM_KEY: &str = "filesystem";
+/// The `filename` key of the Authelia notifier section.
+pub const AUTHELIA_FILENAME_KEY: &str = "filename";
+/// Notifications log path of the Authelia filesystem notifier.
+pub const AUTHELIA_NOTIFICATIONS_PATH: &str = "/config/state/notifications.log";
+/// The `identity_providers` key of the Authelia configuration.
+pub const AUTHELIA_IDENTITY_PROVIDERS_KEY: &str = "identity_providers";
+/// The `oidc` key of the Authelia identity providers section.
+pub const AUTHELIA_OIDC_KEY: &str = "oidc";
+/// The `authorization_policies` key of the Authelia OIDC provider.
+pub const AUTHELIA_AUTHORIZATION_POLICIES_KEY: &str = "authorization_policies";
+/// The `clients` key of the Authelia OIDC provider.
+pub const AUTHELIA_CLIENTS_KEY: &str = "clients";
+/// The `claims_policies` key of the Authelia OIDC provider.
+pub const AUTHELIA_CLAIMS_POLICIES_KEY: &str = "claims_policies";
+/// The `http` section key of a Traefik dynamic configuration.
+pub const TRAEFIK_HTTP_KEY: &str = DEFAULT_TARGET_SCHEME;
+/// The `middlewares` key of a Traefik HTTP configuration.
+pub const TRAEFIK_MIDDLEWARES_KEY: &str = "middlewares";
+/// Name of the public-edge IP allow-list middleware.
+pub const TRAEFIK_PUBLIC_EDGE_MIDDLEWARE: &str = "public-edge";
+/// The `ipAllowList` middleware key of a Traefik HTTP configuration.
+pub const TRAEFIK_IP_ALLOW_LIST_KEY: &str = "ipAllowList";
+/// The `sourceRange` key of a Traefik IP allow-list middleware.
+pub const TRAEFIK_SOURCE_RANGE_KEY: &str = "sourceRange";
+/// The `entryPoints` key of a Traefik router.
+pub const TRAEFIK_ENTRY_POINTS_KEY: &str = "entryPoints";
+/// Entrypoint name of the fixed Traefik management router.
+pub const TRAEFIK_MANAGEMENT_ENTRYPOINT: &str = "management";
+/// The `rule` key of a Traefik router.
+pub const TRAEFIK_RULE_KEY: &str = "rule";
+/// Service name of the fixed Traefik dashboard router.
+pub const TRAEFIK_DASHBOARD_API_SERVICE: &str = "api@internal";
+/// The `routers` key of a Traefik HTTP configuration.
+pub const TRAEFIK_ROUTERS_KEY: &str = "routers";
+/// Label carrying the management route hostname in the Traefik override.
+pub const TRAEFIK_ROUTE_HOST_LABEL: &str = "io.otti.route.traefik.host";
+/// Label carrying the management route via chain in the Traefik override.
+pub const TRAEFIK_ROUTE_VIA_LABEL: &str = "io.otti.route.traefik.via";
+/// Label carrying the management route note in the Traefik override.
+pub const TRAEFIK_ROUTE_NOTE_LABEL: &str = "io.otti.route.traefik.note";
+/// Service key of the Traefik Compose override.
+pub const TRAEFIK_SERVICE_NAME: &str = VIA_TRAEFIK;
+/// Entrypoint name of fixed ingress Traefik routes.
+pub const TRAEFIK_INGRESS_ENTRYPOINT: &str = INGRESS_FLAG;
+/// The `loadBalancer` key of a Traefik service.
+pub const TRAEFIK_LOAD_BALANCER_KEY: &str = "loadBalancer";
+/// The `servers` key of a Traefik load balancer.
+pub const TRAEFIK_SERVERS_KEY: &str = "servers";
+/// The `url` key of one Traefik load-balancer server.
+pub const TRAEFIK_URL_KEY: &str = "url";
+/// The `traefik.enable` label key of a Compose service.
+pub const TRAEFIK_ENABLE_LABEL: &str = "traefik.enable";
+/// Default Caddy block indentation.
+pub const CADDY_INDENT: &str = YAML_SNIPPET_INDENT;
+/// Nested Caddy handle-block indentation.
+pub const CADDY_NESTED_INDENT: &str = "        ";
+/// Opening line of one Caddy MFA-bypass handle block.
+pub const CADDY_MFA_BYPASS_HANDLE_OPEN: &str = "    handle @mfa_bypass {";
+/// Opening line of one Caddy fallback handle block.
+pub const CADDY_HANDLE_OPEN: &str = "    handle {";
+/// Closing line of one four-space-indented Caddy block.
+pub const CADDY_INDENTED_CLOSE: &str = "    }";
+/// Closing brace of a top-level Caddy block.
+pub const CADDY_BLOCK_CLOSE: &str = "}";
+/// Caddy zone-block line responding with 404.
+pub const CADDY_RESPOND_NOT_FOUND: &str = "    respond \"Not found\" 404";
+/// Opening line of one Caddy log block.
+pub const CADDY_LOG_OPEN: &str = "    log {";
+/// Caddy portal reverse-proxy line for the Authelia service.
+pub const CADDY_PORTAL_REVERSE_PROXY: &str = "    reverse_proxy 127.0.0.1:19091";
+/// Caddy forward-auth block template indented by `{indent}`.
+pub const CADDY_FORWARD_AUTH_BLOCK_TEMPLATE: &str =
+    include_str!("templates/caddy_forward_auth_block.txt");
+/// Caddy metrics block when metrics are enabled.
+pub const CADDY_METRICS_BLOCK: &str = include_str!("templates/caddy_metrics_block.txt");
+/// Separator between values in a space-delimited list.
+pub const SPACE_SEPARATOR: &str = " ";
 /// Namespace selecting an instance role in workload env templates.
 pub const TEMPLATE_ROLE_NAMESPACE: &str = "role";
 /// Template reference naming the instance forge git base URL.
@@ -1089,7 +1338,7 @@ pub const DIFF_HEADER_TO_FORMAT: &str = "+++ {to_file}\n";
 /// Template of a unified diff hunk header line (`{a_range}`, `{b_range}`).
 pub const DIFF_HUNK_HEADER_FORMAT: &str = "@@ -{a_range} +{b_range} @@\n";
 /// Prefix marking an unchanged unified diff line.
-pub const DIFF_LINE_PREFIX_SPACE: &str = " ";
+pub const DIFF_LINE_PREFIX_SPACE: &str = SPACE_SEPARATOR;
 /// Context lines kept around unified diff changes.
 pub const UNIFIED_DIFF_CONTEXT_LINES: usize = 3;
 /// Default remote bundle root directory of the deployment runner.
@@ -1281,7 +1530,7 @@ pub const PYTHON_NONPRINTABLE_RANGES: [(u32, u32); 42] = [
     (0x10FFFE, 0x10FFFF),
 ];
 /// Program name of the OpenSSH client.
-pub const SSH_PROGRAM: &str = "ssh";
+pub const SSH_PROGRAM: &str = SSH_KEY;
 /// Option flag of the OpenSSH client.
 pub const SSH_OPTION_FLAG: &str = "-o";
 /// Identity file flag of the OpenSSH client.
@@ -1308,7 +1557,7 @@ pub const TRANSPORT_ERROR_DETAIL_LIMIT: usize = 2000;
 /// Suffix marking a truncated transport error detail.
 pub const TRANSPORT_ERROR_DETAIL_SUFFIX: &str = "...";
 /// Separator between a transport error message and its detail.
-pub const TRANSPORT_ERROR_DETAIL_SEPARATOR: &str = ": ";
+pub const TRANSPORT_ERROR_DETAIL_SEPARATOR: &str = COLON_SPACE;
 /// Template of a transport failure message.
 pub const TRANSPORT_ERROR_MESSAGE: &str = "{action} failed on host `{host}` (exit {code}){suffix}";
 /// Action label of a failed remote command.
@@ -1827,7 +2076,7 @@ pub const CADDYFILE_INSTALL_INNER_SCRIPT: &str =
 /// Inner script validating a staged Caddyfile, reloading Caddy and replacing it.
 pub const CADDYFILE_RELOAD_INNER_SCRIPT: &str = include_str!("templates/caddyfile_reload_inner.sh");
 /// Fallback container name in compose ps health errors.
-pub const CONTAINER_FALLBACK_NAME: &str = "container";
+pub const CONTAINER_FALLBACK_NAME: &str = GRAPH_NODE_KIND_CONTAINER;
 /// Placeholder of a port in templated messages.
 pub const PORT_PLACEHOLDER: &str = "{port}";
 /// URL template of the Otti server derived from a host lan address.
@@ -2054,11 +2303,11 @@ pub const SERVE_MAX_REQUEST_BODY_BYTES: usize = 1048576;
 pub const SERVE_BIND_MESSAGE: &str = "{address}: cannot bind serve listener: {error}";
 
 /// Separator between a serve request path and its query string.
-pub const SERVE_QUERY_SEPARATOR: &str = "?";
+pub const SERVE_QUERY_SEPARATOR: &str = UNKNOWN_HOST_ID;
 /// Separator between serve request query parameters.
 pub const SERVE_QUERY_PARAMETER_SEPARATOR: &str = "&";
 /// Separator between a serve request query parameter name and value.
-pub const SERVE_QUERY_ASSIGNMENT: &str = "=";
+pub const SERVE_QUERY_ASSIGNMENT: &str = ENV_EQUALS_SIGN;
 
 /// HTTP version token of HTTP/1.0 serve requests.
 pub const SERVE_HTTP_VERSION_10: &str = "HTTP/1.0";
@@ -2158,9 +2407,9 @@ pub const SERVE_PENDING_KEY: &str = "pending";
 /// JSON key of applied labels no longer declared in the status response.
 pub const SERVE_ORPHANED_KEY: &str = "orphaned";
 /// JSON key of labels with a live node in the status response.
-pub const SERVE_ALIVE_KEY: &str = "alive";
+pub const SERVE_ALIVE_KEY: &str = GRAPH_NODE_STATE_ALIVE;
 /// JSON key of labels with a stopped node in the status response.
-pub const SERVE_STOPPED_KEY: &str = "stopped";
+pub const SERVE_STOPPED_KEY: &str = GRAPH_NODE_STATE_STOPPED;
 /// JSON key of the Otti reachability flag in the status response.
 pub const SERVE_OTTI_AVAILABLE_KEY: &str = "otti_available";
 /// JSON key and query parameter of the source reference in the diff response.
@@ -2170,20 +2419,20 @@ pub const SERVE_TO_KEY: &str = "to";
 /// JSON key of the changed output paths in the diff response.
 pub const SERVE_CHANGED_FILES_KEY: &str = "changed_files";
 /// JSON key of the unified diff text in the diff response.
-pub const SERVE_DIFF_KEY: &str = "diff";
+pub const SERVE_DIFF_KEY: &str = DIFF_FLAG;
 /// Error message when the diff endpoint lacks from or to parameters.
 pub const SERVE_DIFF_PARAMETERS_MESSAGE: &str = "diff requires from and to query parameters";
 /// Error template when a checkout holds no instance configuration.
 pub const SERVE_DIFF_NO_INSTANCE_MESSAGE: &str =
     "checkout `{path}` has no instance.yaml in a config subdirectory or at its root";
 /// Subdirectory holding the instance configuration in a checkout.
-pub const SERVE_CONFIG_DIRECTORY_NAME: &str = "config";
+pub const SERVE_CONFIG_DIRECTORY_NAME: &str = CONFIG_FLAG;
 /// State subdirectory holding per-commit checkouts.
 pub const SERVE_CHECKOUTS_DIRECTORY_NAME: &str = "checkouts";
 /// Offset of hexadecimal letter digits (`a`/`A` = 10) in digit values.
 pub const JSON_HEX_LETTER_OFFSET: u32 = 10;
 /// Git subcommand reading the working tree status.
-pub const GIT_STATUS_ARG: &str = "status";
+pub const GIT_STATUS_ARG: &str = SERVE_STATUS_KEY;
 /// Git flag rendering status as stable machine-readable lines.
 pub const GIT_PORCELAIN_FLAG: &str = "--porcelain";
 /// HTTP status of a response without a body.
@@ -2211,11 +2460,11 @@ pub const WORKFLOW_INPUT_DRY_RUN_KEY: &str = "dry_run";
 /// JSON key of the data disposition dispatch input.
 pub const WORKFLOW_INPUT_DATA_DISPOSITION_KEY: &str = "data_disposition";
 /// JSON key of the ingress group dispatch input.
-pub const WORKFLOW_INPUT_INGRESS_KEY: &str = "ingress";
+pub const WORKFLOW_INPUT_INGRESS_KEY: &str = INGRESS_FLAG;
 /// Run status word of a run accepted but not started yet.
 pub const WORKFLOW_RUN_STATUS_QUEUED: &str = "queued";
 /// Run status word of a run waiting on approval or capacity.
-pub const WORKFLOW_RUN_STATUS_PENDING: &str = "pending";
+pub const WORKFLOW_RUN_STATUS_PENDING: &str = SERVE_PENDING_KEY;
 /// Run status word of a run requested but not scheduled.
 pub const WORKFLOW_RUN_STATUS_REQUESTED: &str = "requested";
 /// Run status word of a run waiting before its first job.
@@ -2352,9 +2601,9 @@ pub const SERVE_TIMESTAMP_MONTH_BLOCK_DAYS: u64 = 153;
 /// Separator of the date and time fields of a timestamp.
 pub const SERVE_TIMESTAMP_DATE_TIME_SEPARATOR: &str = "T";
 /// Separator of the fields of a timestamp date.
-pub const SERVE_TIMESTAMP_DATE_SEPARATOR: &str = "-";
+pub const SERVE_TIMESTAMP_DATE_SEPARATOR: &str = NEGATIVE_SIGN;
 /// Separator of the fields of a timestamp time.
-pub const SERVE_TIMESTAMP_TIME_SEPARATOR: &str = ":";
+pub const SERVE_TIMESTAMP_TIME_SEPARATOR: &str = JSON_COMPACT_COLON_SEPARATOR;
 /// Suffix of a UTC timestamp.
 pub const SERVE_TIMESTAMP_UTC_SUFFIX: &str = "Z";
 /// JSON key of the all-workloads flag of an apply selection.
@@ -2396,7 +2645,7 @@ pub const HTTP_ETAG_HEADER_NAME: &str = "etag";
 /// Path of the report-only drift sweep endpoint.
 pub const SERVE_DRIFT_PATH: &str = "/drift";
 /// JSON key of the missing labels of a drift report.
-pub const SERVE_MISSING_KEY: &str = "missing";
+pub const SERVE_MISSING_KEY: &str = DEFAULT_PULL_POLICY;
 /// Op log operation name of a detected drift change.
 pub const SERVE_DRIFT_OPERATION: &str = "drift";
 /// Op log result word of a detected drift change.
@@ -2420,13 +2669,13 @@ pub const SERVE_REPOSITORY_DIRECTORY_FLAG: &str = "repository-directory";
 /// Flag naming the remote url of the instance repository.
 pub const SERVE_REMOTE_URL_FLAG: &str = "remote-url";
 /// Flag naming the reference the serve endpoints attribute operations to.
-pub const SERVE_REFERENCE_FLAG: &str = "reference";
+pub const SERVE_REFERENCE_FLAG: &str = OP_LOG_REFERENCE_KEY;
 /// Flag carrying the read-scope service bearer token.
 pub const SERVE_READ_TOKEN_FLAG: &str = "read-token";
 /// Flag carrying the write-scope service bearer token.
 pub const SERVE_WRITE_TOKEN_FLAG: &str = "write-token";
 /// Flag naming the deploy workflow dispatched for applies.
-pub const SERVE_WORKFLOW_FLAG: &str = "workflow";
+pub const SERVE_WORKFLOW_FLAG: &str = WORKFLOW_KEY;
 /// Flag naming the git host API base url of the workflow dispatcher.
 pub const SERVE_WORKFLOW_BASE_URL_FLAG: &str = "workflow-base-url";
 /// Flag naming the `owner/repository` of the workflow dispatcher.

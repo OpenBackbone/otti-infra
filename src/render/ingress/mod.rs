@@ -39,7 +39,7 @@ pub fn add_ingress_output(
     if outputs.contains_key(relative_path) {
         return Err(OutputError::new(build_templated_text(
             keys::DUPLICATE_INGRESS_OUTPUT_MESSAGE,
-            &[("{}", relative_path)],
+            &[(keys::MESSAGE_PLACEHOLDER, relative_path)],
         )));
     }
     outputs.insert(relative_path.to_string(), text.to_string());
@@ -99,8 +99,8 @@ fn append_route_ingress_outputs(
         let relative_path = build_templated_text(
             keys::TRAEFIK_ROUTE_PATH_FORMAT,
             &[
-                ("{prefix}", keys::OUTPUT_TRAEFIK_ROUTE_PREFIX),
-                ("{name}", &name),
+                (keys::PREFIX_PLACEHOLDER, keys::OUTPUT_TRAEFIK_ROUTE_PREFIX),
+                (keys::NAME_PLACEHOLDER, &name),
             ],
         );
         let text = render_traefik_route(config, &route)?;
@@ -120,8 +120,11 @@ fn append_compose_ingress_outputs(
         let relative_path = build_templated_text(
             keys::COMPOSE_OVERRIDE_PATH_FORMAT,
             &[
-                ("{prefix}", keys::OUTPUT_COMPOSE_OVERRIDE_PREFIX),
-                ("{project}", &project),
+                (
+                    keys::PREFIX_PLACEHOLDER,
+                    keys::OUTPUT_COMPOSE_OVERRIDE_PREFIX,
+                ),
+                (keys::PROJECT_PLACEHOLDER, &project),
             ],
         );
         add_ingress_output(outputs, &relative_path, &text)?;
