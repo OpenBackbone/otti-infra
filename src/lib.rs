@@ -28,7 +28,7 @@ pub mod process;
 pub use render::emitters as render_emitters;
 mod render;
 /// Ingress render emitters: Caddy, Traefik, Authelia and Compose overrides.
-pub mod render_ingress;
+pub use render::ingress as render_ingress;
 /// Workload render emitters: env files, Compose overrides and observability.
 pub mod render_workloads;
 /// HTTP service mode: declared-topology API and async apply dispatch.
