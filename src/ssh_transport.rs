@@ -178,6 +178,18 @@ impl SshTransport {
             ],
         )
     }
+
+    /// Builds one target-scoped remote script from a preamble + directory template.
+    fn build_directory_script(&self, template: &str, remote_dir: &str, target: &Target) -> String {
+        let directory = get_target_directory(remote_dir, target);
+        build_templated_text(
+            template,
+            &[
+                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
+                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
+            ],
+        )
+    }
 }
 
 impl RemoteTransport for SshTransport {
@@ -230,14 +242,8 @@ impl RemoteTransport for SshTransport {
         target: &Target,
         bundle: &Bundle,
     ) -> Result<(), TransportError> {
-        let directory = get_target_directory(remote_dir, target);
-        let script = build_templated_text(
-            keys::STAGE_BUNDLE_SCRIPT_TEMPLATE,
-            &[
-                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
-                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
-            ],
-        );
+        let script =
+            self.build_directory_script(keys::STAGE_BUNDLE_SCRIPT_TEMPLATE, remote_dir, target);
         let tar_bytes = bundle.build_tar_bytes();
         let output = self.run_process(&script, Some(&tar_bytes))?;
         if output.returncode != 0 {
@@ -256,13 +262,10 @@ impl RemoteTransport for SshTransport {
         remote_dir: &str,
         target: &Target,
     ) -> Result<BTreeMap<String, Vec<u8>>, TransportError> {
-        let directory = get_target_directory(remote_dir, target);
-        let script = build_templated_text(
+        let script = self.build_directory_script(
             keys::READ_CURRENT_FILES_SCRIPT_TEMPLATE,
-            &[
-                (keys::PREAMBLE_PLACEHOLDER, &self.preamble),
-                (keys::DIRECTORY_PLACEHOLDER, &quote_shell_value(&directory)),
-            ],
+            remote_dir,
+            target,
         );
         let output = self.run_process(&script, None)?;
         if output.returncode != 0 {
@@ -497,14 +500,9 @@ pub fn get_env_redact_values(content: &[u8], all_values: bool) -> Vec<String> {
     let pattern = get_secret_key_name_cache();
     let mut ordered_keys: Vec<&String> = Vec::new();
     for raw_line in split_env_lines(&text) {
-        let stripped = strip_python_whitespace(&raw_line);
-        if stripped.is_empty() || stripped.starts_with('#') {
-            continue;
-        }
-        let Some(equals_index) = stripped.find(keys::ENV_EQUALS_SIGN) else {
+        let Some((key, _)) = split_env_assignment(&raw_line) else {
             continue;
         };
-        let key = strip_python_whitespace(&stripped[..equals_index]);
         if let Some(parsed_key) = parsed.keys().find(|candidate| candidate.as_str() == key)
             && !ordered_keys.contains(&parsed_key)
         {
@@ -691,33 +689,38 @@ fn sanitize_error_detail(text: &str, redact_values: &HashSet<String>) -> String 
     for value in sorted {
         detail = detail.replace(value.as_str(), keys::REDACTED_TEXT);
     }
-    detail = get_authorization_bearer_cache()
+    detail = redact_regex_matches(detail, get_authorization_bearer_cache());
+    redact_regex_matches(detail, get_secret_assignment_cache())
+}
+
+/// Replaces capture group 1's suffix for every match of `pattern` with the redaction marker.
+fn redact_regex_matches(detail: String, pattern: &regex::Regex) -> String {
+    pattern
         .replace_all(&detail, |captures: &regex::Captures| {
             format!("{}{}", &captures[1], keys::REDACTED_TEXT)
         })
-        .into_owned();
-    detail = get_secret_assignment_cache()
-        .replace_all(&detail, |captures: &regex::Captures| {
-            format!("{}{}", &captures[1], keys::REDACTED_TEXT)
-        })
-        .into_owned();
-    detail
+        .into_owned()
+}
+
+/// Splits one non-comment env line into trimmed `(key, value)` parts.
+fn split_env_assignment(raw_line: &str) -> Option<(&str, &str)> {
+    let stripped = strip_python_whitespace(raw_line);
+    if stripped.is_empty() || stripped.starts_with('#') {
+        return None;
+    }
+    let equals_index = stripped.find(keys::ENV_EQUALS_SIGN)?;
+    let key = strip_python_whitespace(&stripped[..equals_index]);
+    let value = strip_python_whitespace(&stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..]);
+    Some((key, value))
 }
 
 /// Parses env text line by line, for content `parse_env` rejects.
 fn parse_env_fallback(text: &str) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for raw_line in split_env_lines(text) {
-        let stripped = strip_python_whitespace(&raw_line);
-        if stripped.is_empty() || stripped.starts_with('#') {
-            continue;
-        }
-        let Some(equals_index) = stripped.find(keys::ENV_EQUALS_SIGN) else {
+        let Some((key, value)) = split_env_assignment(&raw_line) else {
             continue;
         };
-        let key = strip_python_whitespace(&stripped[..equals_index]);
-        let value =
-            strip_python_whitespace(&stripped[equals_index + keys::ENV_EQUALS_SIGN.len()..]);
         values.insert(key.to_string(), value.to_string());
     }
     values
