@@ -6,9 +6,9 @@
 //! the operator's explicit `data_disposition` says.
 
 use crate::apply::{
-    ApplyArguments, OttiClientFactory, TransportFactory, append_intent_part,
-    close_change_after_apply, get_git_short_sha, get_or_create_transport, get_sorted_target_names,
-    get_target_label, open_otti_change, report_open_change_after_failure,
+    ApplyArguments, OttiClientFactory, TransportFactory, append_intent_part, finish_otti_change,
+    get_git_short_sha, get_or_create_transport, get_sorted_target_names, get_target_label,
+    open_otti_change,
 };
 use crate::config::{Config, get_project_name_pattern};
 use crate::constant as keys;
@@ -299,16 +299,7 @@ pub fn run_teardown(
         transport_factory,
         &mut transports,
     );
-    let mut closed = false;
-    let outcome = match outcome {
-        Ok(()) => close_change_after_apply(&client, &change_id, &mut closed),
-        Err(error) => Err(error),
-    };
-    if let Err(error) = outcome {
-        report_open_change_after_failure(&apply_arguments, &client, &change_id, closed);
-        return Err(error);
-    }
-    Ok(())
+    finish_otti_change(&apply_arguments, &client, &change_id, outcome)
 }
 
 /// Builds the shared apply-shaped arguments carrying token, Otti and ssh flags.
