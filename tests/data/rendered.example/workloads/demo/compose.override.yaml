@@ -1,0 +1,12 @@
+# Rendered from config/; do not edit.
+services:
+  demo:
+    labels:
+      io.otti.route.demo.host: demo.example.com
+      io.otti.route.demo.via: svc:edge-01/caddy/caddy,svc:edge-01/homelab-ingress-auth/authelia,svc:control-01/homelab-ingress-routing/traefik
+      io.otti.route.demo.note: browser-mfa route
+      homelab.ingress.managed: 'true'
+      traefik.enable: 'true'
+      traefik.http.routers.demo.rule: Host(`demo.example.com`)
+      traefik.http.routers.demo.entrypoints: ingress
+      traefik.http.services.demo.loadbalancer.server.port: '8081'

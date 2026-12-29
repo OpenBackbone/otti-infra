@@ -136,3 +136,45 @@ pub const MISSING_HOST_ID_MESSAGE: &str = "$.hosts[0]: 'id' is a required proper
 pub const ERROR_MESSAGE_SEPARATOR: &str = ": ";
 /// Name of the Python-rendered example outputs fixture directory.
 pub const RENDERED_EXAMPLE_NAME: &str = "rendered.example";
+/// Name of the fake repository fixture directory.
+pub const REPOSITORY_EXAMPLE_NAME: &str = "repository.example";
+/// Env key used by the unknown-template-reference rejection test.
+pub const TEMPLATE_TEST_ENV_KEY: &str = "TEMPLATE_TEST";
+/// Malformed template reference used by the rejection test.
+pub const UNKNOWN_TEMPLATE_REFERENCE: &str = "{bogus}";
+/// Blueprint fixture whose env key is an unquoted integer.
+pub const NUMERIC_ENV_KEY_BLUEPRINT: &str = "numeric-env-key";
+/// Blueprint fixture whose env uses the flow form with an integer key.
+pub const FLOW_NUMERIC_ENV_KEY_BLUEPRINT: &str = "flow-numeric-env-key";
+/// Blueprint fixture whose env value is the plain boolean word `yes`.
+pub const BOOLEAN_ENV_VALUE_BLUEPRINT: &str = "boolean-env-value";
+/// Blueprint fixture whose env value quotes the word `yes`.
+pub const QUOTED_ENV_VALUE_BLUEPRINT: &str = "quoted-env-value";
+/// Env key of the boolean/quoted blueprint fixtures.
+pub const SAMPLE_ENV_KEY: &str = "SAMPLE_KEY";
+/// Blueprint fixture whose env value carries an explicit boolean tag.
+pub const TAGGED_BOOLEAN_ENV_VALUE_BLUEPRINT: &str = "tagged-boolean-env-value";
+/// Blueprint fixture whose env value carries an explicit integer tag.
+pub const TAGGED_INTEGER_ENV_VALUE_BLUEPRINT: &str = "tagged-integer-env-value";
+/// Blueprint fixture whose env value carries an explicit string tag.
+pub const TAGGED_STRING_ENV_VALUE_BLUEPRINT: &str = "tagged-string-env-value";
+/// Blueprint fixture whose env key carries an explicit integer tag.
+pub const TAGGED_INTEGER_ENV_KEY_BLUEPRINT: &str = "tagged-integer-env-key";
+/// Env key of the tagged boolean blueprint fixture.
+pub const FLAG_ENV_KEY: &str = "FLAG";
+/// Blueprint fixture whose env value carries an explicit binary tag.
+pub const BINARY_ENV_VALUE_BLUEPRINT: &str = "binary-env-value";
+/// Blueprint fixture whose env key carries an explicit binary tag.
+pub const BINARY_ENV_KEY_BLUEPRINT: &str = "binary-env-key";
+/// Blueprint fixture whose binary env value is missing its padding.
+pub const MALFORMED_BINARY_ENV_VALUE_BLUEPRINT: &str = "malformed-binary-env-value";
+/// Blueprint fixture whose binary env key pads before its data.
+pub const MISPLACED_PADDING_ENV_KEY_BLUEPRINT: &str = "misplaced-padding-env-key";
+/// Blueprint fixture whose binary env key pads inside its data.
+pub const INNER_PADDING_ENV_KEY_BLUEPRINT: &str = "inner-padding-env-key";
+/// Blueprint fixture whose binary env key decodes to quote bytes.
+pub const QUOTE_BYTES_ENV_KEY_BLUEPRINT: &str = "quote-bytes-env-key";
+/// Blueprint fixture whose binary env key pads before more data.
+pub const PENDING_PAD_ENV_KEY_BLUEPRINT: &str = "pending-pad-env-key";
+/// Blueprint fixture whose binary env key pads before two data characters.
+pub const PENDING_PAD_MORE_ENV_KEY_BLUEPRINT: &str = "pending-pad-more-env-key";

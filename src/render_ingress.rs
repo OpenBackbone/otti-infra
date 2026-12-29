@@ -1147,7 +1147,7 @@ fn get_string_array(value: &Value, key: &str) -> Vec<String> {
 }
 
 /// Builds one JSON object from ordered key/value pairs.
-fn build_object(entries: Vec<(&str, Value)>) -> Value {
+pub(crate) fn build_object(entries: Vec<(&str, Value)>) -> Value {
     let mut object = Map::new();
     for (key, value) in entries {
         object.insert(key.to_string(), value);
