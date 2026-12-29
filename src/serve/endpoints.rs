@@ -10,7 +10,8 @@ use super::{
 use crate::apply::get_target_label;
 use crate::diff::unified_file_diff;
 use crate::http::HttpResponse;
-use crate::render_emitters::{RenderedOutputs, render_all};
+use crate::render::output::RenderedOutputs;
+use crate::render_emitters::render_all;
 use crate::topology::TargetSelection;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

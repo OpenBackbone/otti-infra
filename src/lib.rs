@@ -25,7 +25,8 @@ pub mod otti_client;
 /// Local process spawning and timeout-aware pipe I/O.
 pub mod process;
 /// Core render emitters: SSH, deploy, routes, probes and Otti agents.
-pub mod render_emitters;
+pub use render::emitters as render_emitters;
+mod render;
 /// Ingress render emitters: Caddy, Traefik, Authelia and Compose overrides.
 pub mod render_ingress;
 /// Workload render emitters: env files, Compose overrides and observability.

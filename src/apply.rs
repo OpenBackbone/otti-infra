@@ -14,7 +14,9 @@ use crate::diff::{old_files_for_diff, unified_file_diff};
 use crate::error::{ApplyError, OttiError, TransportError};
 use crate::otti_client::{OttiClient, convert_json_value_to_text, is_json_value_truthy};
 use crate::process::{ProcessCommand, ProcessRunner, SystemProcessRunner};
-use crate::render_emitters::{RenderedOutputs, get_role_host_id, render_all};
+use crate::render::output::RenderedOutputs;
+use crate::render::value::get_role_host_id;
+use crate::render_emitters::render_all;
 use crate::ssh_transport::{
     RemoteResult, RemoteTransport, SshTransport, build_remote_preamble, convert_json_scalar_text,
     expand_home_path, get_env_redact_values, get_target_directory, quote_shell_value,

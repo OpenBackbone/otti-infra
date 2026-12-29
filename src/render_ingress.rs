@@ -3,13 +3,18 @@
 //! Ported from otti-platform `platform/render/render_ingress.py`
 //! (Apache-2.0): same artifacts, same bytes, same errors.
 
-use crate::config::{Config, get_route_documents};
+use crate::config::Config;
 use crate::constant as keys;
 use crate::error::{ConfigError, OutputError, RenderError, fail};
-use crate::render_emitters::{
-    RenderedOutputs, address_value, build_route_by_name, format_json_document, get_field_value,
-    get_role_host, get_role_host_id, get_string_field, route_target_url, route_upstream,
-    yaml_document_text,
+use crate::render::format::{format_json_document, join_lines, yaml_document_text};
+use crate::render::output::RenderedOutputs;
+use crate::render::routes::{
+    address_value, build_route_by_name, get_routes_documents, get_routes_value, route_target_url,
+    route_upstream,
+};
+use crate::render::value::{
+    build_object, get_bool_field, get_field_value, get_role_host, get_role_host_id,
+    get_string_array, get_string_field,
 };
 use crate::text::build_templated_text;
 use serde_json::{Map, Value};
@@ -384,7 +389,7 @@ pub fn render_traefik_env(config: &Config) -> Result<String, ConfigError> {
             &get_string_field(&routes, keys::TRAEFIK_LABEL_KEY),
         )],
     ));
-    Ok(join_yaml_lines(&lines))
+    Ok(join_lines(&lines))
 }
 
 /// Builds Authelia subject criteria matching any one of the groups.
@@ -1103,48 +1108,4 @@ fn append_compose_ingress_outputs(
         add_ingress_output(outputs, &relative_path, &text)?;
     }
     Ok(())
-}
-
-/// Returns the routes document of a config, null when absent.
-fn get_routes_value(config: &Config) -> Value {
-    config.routes.clone().unwrap_or(Value::Null)
-}
-
-/// Returns the route documents of a config.
-fn get_routes_documents(config: &Config) -> Vec<Value> {
-    get_route_documents(&get_routes_value(config)).to_vec()
-}
-
-/// Returns one field as a boolean, false when absent or not boolean.
-fn get_bool_field(value: &Value, key: &str) -> bool {
-    value.get(key).and_then(Value::as_bool).unwrap_or(false)
-}
-
-/// Returns one field as a list of strings, empty when absent or not a list.
-fn get_string_array(value: &Value, key: &str) -> Vec<String> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// Builds one JSON object from ordered key/value pairs.
-pub(crate) fn build_object(entries: Vec<(&str, Value)>) -> Value {
-    let mut object = Map::new();
-    for (key, value) in entries {
-        object.insert(key.to_string(), value);
-    }
-    Value::Object(object)
-}
-
-/// Joins lines with the rendered line ending and terminates the last line.
-fn join_yaml_lines(lines: &[String]) -> String {
-    format!("{}{}", lines.join(keys::LINE_ENDING), keys::LINE_ENDING)
 }
