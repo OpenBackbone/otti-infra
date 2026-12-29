@@ -5,10 +5,7 @@ use crate::error::TransportError;
 use crate::text::build_templated_text;
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitStatus, Stdio};
-
-#[cfg(not(unix))]
-use std::process::ChildStdin;
+use std::process::{ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -156,33 +153,28 @@ where
 }
 
 /// Spawns a thread writing child stdin, polling on unix when non-blocking succeeds.
-#[cfg(unix)]
-fn spawn_stdin_writer(
-    stdin: std::process::ChildStdin,
-    bytes: Vec<u8>,
-    cancel_io: &Arc<AtomicBool>,
-) -> std::thread::JoinHandle<()> {
-    let cancelled = Arc::clone(cancel_io);
-    let sender = Sender::from(stdin);
-    let polled = sender.set_nonblocking(true).is_ok();
-    std::thread::spawn(move || {
-        if polled {
-            write_process_input_polled(sender, &bytes, &cancelled);
-        } else {
-            write_process_input_blocking(sender, &bytes, &cancelled);
-        }
-    })
-}
-
-/// Spawns a thread writing child stdin with blocking writes on non-unix targets.
-#[cfg(not(unix))]
 fn spawn_stdin_writer(
     stdin: ChildStdin,
     bytes: Vec<u8>,
     cancel_io: &Arc<AtomicBool>,
 ) -> std::thread::JoinHandle<()> {
     let cancelled = Arc::clone(cancel_io);
-    std::thread::spawn(move || write_process_input(stdin, &bytes, &cancelled))
+    #[cfg(unix)]
+    {
+        let sender = Sender::from(stdin);
+        let polled = sender.set_nonblocking(true).is_ok();
+        std::thread::spawn(move || {
+            if polled {
+                write_process_input_polled(sender, &bytes, &cancelled);
+            } else {
+                write_process_input_blocking(sender, &bytes, &cancelled);
+            }
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        std::thread::spawn(move || write_process_input(stdin, &bytes, &cancelled))
+    }
 }
 
 /// Spawns a thread reading one child pipe to EOF with blocking reads on non-unix targets.
