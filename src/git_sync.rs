@@ -113,8 +113,9 @@ impl GitSync {
         destination: &Path,
     ) -> Result<String, GitSyncError> {
         let sha = self.resolve_reference(reference)?;
-        self.prepare_checkout_destination(destination)?;
-        self.create_parent_directory(destination)?;
+        let destination = get_absolute_path(destination);
+        self.prepare_checkout_destination(&destination)?;
+        self.create_parent_directory(&destination)?;
         let target = destination.display().to_string();
         self.run_git_checked(
             self.build_repository_arguments(vec![
@@ -167,11 +168,15 @@ impl GitSync {
             keys::GIT_FORCE_FLAG.to_string(),
             destination.display().to_string(),
         ]);
-        match metadata.file_type().is_dir() {
+        let removal = match metadata.file_type().is_dir() {
             true => std::fs::remove_dir_all(destination),
             false => std::fs::remove_file(destination),
+        };
+        match removal {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(build_prepare_error(destination, &get_strerror_text(&error))),
         }
-        .map_err(|error| build_prepare_error(destination, &get_strerror_text(&error)))?;
         self.run_git_best_effort(vec![
             keys::GIT_WORKTREE_ARG.to_string(),
             keys::GIT_PRUNE_ARG.to_string(),
@@ -256,6 +261,18 @@ impl GitSync {
             timeout_seconds: Some(timeout_seconds),
         };
         self.runner.run_command(&command).map_err(|error| error.0)
+    }
+}
+
+/// Returns the absolute form of one path, unchanged when it cannot be made absolute.
+///
+/// Checkout destinations must be absolute so filesystem operations
+/// (relative to the process directory) and `git -C` operations
+/// (relative to the repository directory) cannot diverge.
+fn get_absolute_path(path: &Path) -> PathBuf {
+    match std::path::absolute(path) {
+        Ok(absolute) => absolute,
+        Err(_error) => path.to_path_buf(),
     }
 }
 

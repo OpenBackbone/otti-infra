@@ -416,13 +416,16 @@ fn syncs_and_checks_out_real_repositories() {
         test_keys::GIT_SYNC_TEST_SECOND_CONTENT
     );
 
-    let first_destination = checkout_root
-        .path()
-        .join(test_keys::GIT_SYNC_TEST_SECOND_CONTENT);
-    sync.checkout_reference(&first, &first_destination)
-        .expect("first commit checks out");
+    let stale = second_destination.join(test_keys::GIT_SYNC_TEST_STALE_NAME);
+    std::fs::write(&stale, b"stale").expect("stale file writes");
+    sync.checkout_reference(&first, &second_destination)
+        .expect("first commit checks out into the same destination");
+    assert!(
+        !stale.exists(),
+        "planted stale file removed by repeat checkout"
+    );
     assert_eq!(
-        std::fs::read_to_string(first_destination.join(test_keys::GIT_SYNC_TEST_FILE_NAME))
+        std::fs::read_to_string(second_destination.join(test_keys::GIT_SYNC_TEST_FILE_NAME))
             .expect("checked out file reads"),
         test_keys::GIT_SYNC_TEST_FIRST_CONTENT
     );
