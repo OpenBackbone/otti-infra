@@ -184,3 +184,25 @@ pub const OUT_ARGUMENT: &str = "--out";
 pub const VALIDATE_ARGUMENT: &str = "--validate";
 /// File name of the generated Python diff fixture cases.
 pub const DIFF_CASES_NAME: &str = "diff_cases.json";
+/// Name of the synthetic bundle fixture directory.
+pub const BUNDLE_EXAMPLE_NAME: &str = "bundle.example";
+/// Name of the directory holding Python-generated bundle tar cases.
+pub const BUNDLE_TAR_CASES_NAME: &str = "bundle_tar_cases";
+/// File extension of the Python-generated bundle tar cases.
+pub const BUNDLE_TAR_EXTENSION: &str = ".tar";
+/// Env text rendered for the manual-mode demo workload.
+pub const DEMO_MANUAL_ENV_TEXT: &str = "DEMO_KEY=demo-value\nDEMO_MESSAGE=hello\nIMAGE=registry.example.test/lab/demo:sha-000000000001\n";
+/// Name of the directory holding bundle service-document JSON cases.
+pub const BUNDLE_SERVICE_CASES_NAME: &str = "bundle_service_cases";
+/// File extension of one bundle service-document JSON case.
+pub const BUNDLE_SERVICE_CASE_EXTENSION: &str = ".json";
+/// Variant whose demo workload is manual mode.
+pub const MANUAL_DEMO_VARIANT: &str = "manual-demo";
+/// Variant adding the typed-manifest workload.
+pub const TYPED_MANIFEST_WORKLOAD_VARIANT: &str = "typed-manifest-workload";
+/// Project name of the typed-manifest bundle fixture workload.
+pub const TYPED_MANIFEST_PROJECT: &str = "typed-manifest";
+/// File extension of the plain-text tar case payloads.
+pub const TEXT_FILE_EXTENSION: &str = ".txt";
+/// File extension of one bundle tar case entry-name file.
+pub const TAR_CASE_NAME_EXTENSION: &str = ".name";

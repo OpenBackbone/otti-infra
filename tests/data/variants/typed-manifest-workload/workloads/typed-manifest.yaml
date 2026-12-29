@@ -1,0 +1,8 @@
+format: 1
+image: typed-manifest:sha-000000000001
+host: control-01
+build_on: worker-01
+mode: manual
+reason: bundle test fixture
+env:
+  TYPED_MESSAGE: hello

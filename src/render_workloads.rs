@@ -483,7 +483,7 @@ fn blueprint_directory(config: &Config, repository_root: &Path, project: &str) -
 
 /// One service-manifest value, parsed with PyYAML 1.1 scalar resolution.
 #[derive(Debug, Clone, PartialEq)]
-enum ManifestValue {
+pub enum ManifestValue {
     /// YAML null.
     Null,
     /// YAML boolean.
@@ -1064,7 +1064,10 @@ fn manifest_to_json(value: &ManifestValue) -> Value {
 }
 
 /// Returns one entry of a manifest mapping by its string key.
-fn get_manifest_map_value<'a>(value: &'a ManifestValue, key: &str) -> Option<&'a ManifestValue> {
+pub(crate) fn get_manifest_map_value<'a>(
+    value: &'a ManifestValue,
+    key: &str,
+) -> Option<&'a ManifestValue> {
     match value {
         ManifestValue::Map(entries) => entries
             .iter()
@@ -1288,6 +1291,18 @@ pub fn blueprint_service(
         Some((directory, document)) => Ok(Some((directory, manifest_to_json(&document)))),
         None => Ok(None),
     }
+}
+
+/// Loads a workload's blueprint directory and typed `service.yaml` values.
+///
+/// The typed counterpart of [`blueprint_service`]: timestamp and binary
+/// scalars keep their YAML kinds instead of collapsing to JSON strings.
+pub(crate) fn blueprint_service_manifest(
+    config: &Config,
+    repository_root: &Path,
+    project: &str,
+) -> Result<Option<(PathBuf, ManifestValue)>, ConfigError> {
+    load_manifest_tree(config, repository_root, project)
 }
 
 /// Returns and validates optional `service.yaml` env templates.
