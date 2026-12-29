@@ -1317,7 +1317,8 @@ fn parse_remote_tar(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>, String> {
                     continue;
                 }
                 if let Some(processed) = process_remote_file_name(&member.name) {
-                    let content = extract_tar_member(data, &member);
+                    let remaining_budget = keys::TAR_EXTRACTION_LIMIT_BYTES - extracted_total;
+                    let content = extract_tar_member(data, &member, remaining_budget);
                     match extracted_total.checked_add(content.len()) {
                         Some(total) if total <= keys::TAR_EXTRACTION_LIMIT_BYTES => {
                             extracted_total = total;
@@ -1825,7 +1826,7 @@ fn find_pax_header<'a>(headers: &'a [(String, String)], keyword: &[u8]) -> Optio
 }
 
 /// Extracts one member's logical file bytes from the archive.
-fn extract_tar_member(data: &[u8], member: &TarMember) -> Vec<u8> {
+fn extract_tar_member(data: &[u8], member: &TarMember, remaining_budget: usize) -> Vec<u8> {
     if let Some(segments) = &member.sparse_segments {
         // The declared logical size is untrusted: an absurd value must fail
         // closed (empty extraction) instead of aborting on allocation.
@@ -1833,6 +1834,11 @@ fn extract_tar_member(data: &[u8], member: &TarMember) -> Vec<u8> {
             return Vec::new();
         };
         if logical_size == 0 || logical_size > keys::TAR_EXTRACTION_LIMIT_BYTES {
+            return Vec::new();
+        }
+        // The aggregate budget is checked before allocation, so over-budget
+        // members never allocate their declared logical size.
+        if member.size > remaining_budget as i128 {
             return Vec::new();
         }
         let mut output: Vec<u8> = Vec::new();
@@ -1869,6 +1875,9 @@ fn extract_tar_member(data: &[u8], member: &TarMember) -> Vec<u8> {
         true => data.len() - start,
         false => member.size as usize,
     };
+    if count > remaining_budget {
+        return Vec::new();
+    }
     data[start..start + count].to_vec()
 }
 
