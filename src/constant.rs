@@ -2234,3 +2234,60 @@ pub const TEARDOWN_REFUSE_KIND_MESSAGE: &str =
 pub const BUNDLE_NAME_PLACEHOLDER: &str = "{bundle_name}";
 /// Placeholder of the workloads directory name in templated scripts.
 pub const WORKLOADS_NAME_PLACEHOLDER: &str = "{workloads_name}";
+
+/// JSON field name of one op log entry sequence number.
+pub const OP_LOG_SEQUENCE_KEY: &str = "sequence";
+/// JSON field name of one op log entry hash.
+pub const OP_LOG_HASH_KEY: &str = "hash";
+/// JSON field name of one op log entry previous-hash link.
+pub const OP_LOG_PREVIOUS_HASH_KEY: &str = "previous_hash";
+/// JSON field name of one op log record timestamp.
+pub const OP_LOG_TIMESTAMP_KEY: &str = "timestamp";
+/// JSON field name of one op log record operation.
+pub const OP_LOG_OPERATION_KEY: &str = "operation";
+/// JSON field name of one op log record plan id.
+pub const OP_LOG_PLAN_ID_KEY: &str = "plan_id";
+/// JSON field name of one op log record git reference.
+pub const OP_LOG_REFERENCE_KEY: &str = "reference";
+/// JSON field name of one op log record result.
+pub const OP_LOG_RESULT_KEY: &str = "result";
+/// Previous hash of the first op log entry.
+pub const OP_LOG_FIRST_PREVIOUS_HASH: &str = "";
+/// Placeholder of the expected value in templated op log messages.
+pub const EXPECTED_PLACEHOLDER: &str = "{expected}";
+/// Placeholder of the actual value in templated op log messages.
+pub const ACTUAL_PLACEHOLDER: &str = "{actual}";
+/// Placeholder of the sequence in templated op log messages.
+pub const SEQUENCE_PLACEHOLDER: &str = "{sequence}";
+/// Placeholder of the field name in templated op log messages.
+pub const FIELD_PLACEHOLDER: &str = "{field}";
+/// Error template when the op log cannot be read.
+pub const OP_LOG_READ_MESSAGE: &str = "{path}: cannot read op log: {error}";
+/// Error template when the op log cannot be written.
+pub const OP_LOG_WRITE_MESSAGE: &str = "{path}: cannot write op log: {error}";
+/// Error template when one op log line cannot be parsed.
+pub const OP_LOG_INVALID_LINE_MESSAGE: &str =
+    "{path}: invalid op log entry at line {line}: {error}";
+/// Error when an op log entry is not a JSON object.
+pub const OP_LOG_NOT_OBJECT_MESSAGE: &str = "op log entry must be a JSON object";
+/// Error template when an op log entry field is missing or mistyped.
+pub const OP_LOG_INVALID_FIELD_MESSAGE: &str =
+    "op log entry field `{field}` is missing or has the wrong type";
+/// Error template when op log sequence numbers are not consecutive from 1.
+pub const OP_LOG_SEQUENCE_MISMATCH_MESSAGE: &str =
+    "{path}: op log sequence mismatch: expected {expected}, found {actual}";
+/// Error template when an op log entry previous-hash link is broken.
+pub const OP_LOG_PREVIOUS_HASH_MISMATCH_MESSAGE: &str =
+    "{path}: op log previous hash mismatch at sequence {sequence}";
+/// Error template when an op log entry hash does not match its content.
+pub const OP_LOG_HASH_MISMATCH_MESSAGE: &str =
+    "{path}: op log hash mismatch at sequence {sequence}";
+/// Error template when an op log entry cannot be serialized.
+pub const OP_LOG_SERIALIZE_MESSAGE: &str = "cannot serialize op log entry: {error}";
+/// Error template when a content artifact cannot be written.
+pub const OP_LOG_CONTENT_WRITE_MESSAGE: &str = "{path}: cannot write content artifact: {error}";
+/// Error template when a content artifact cannot be read back.
+pub const OP_LOG_CONTENT_READ_MESSAGE: &str = "{path}: cannot read content artifact: {error}";
+/// Error template when stored content does not match its address.
+pub const OP_LOG_CONTENT_CONFLICT_MESSAGE: &str =
+    "{path}: stored content does not match its content address";

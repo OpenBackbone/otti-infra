@@ -168,7 +168,7 @@ fn read_token_file(path: &Path) -> Result<Option<String>, ApplyError> {
 }
 
 /// Returns the OS error text of one io error, without the Rust suffix.
-fn get_strerror_text(error: &std::io::Error) -> String {
+pub(crate) fn get_strerror_text(error: &std::io::Error) -> String {
     let text = error.to_string();
     match text.rfind(keys::IO_OS_ERROR_TEXT_PREFIX) {
         Some(position) => text[..position].to_string(),

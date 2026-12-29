@@ -292,3 +292,22 @@ pub const TEARDOWN_FIND_STUB_NAME: &str = "find";
 pub const TEARDOWN_FAILING_FIND_STUB_NAME: &str = "find-failing";
 /// Failing sudo stub fixture name for inspection-failure regression tests.
 pub const TEARDOWN_FAILING_SUDO_STUB_NAME: &str = "sudo-failing";
+
+/// Timestamp every op log test record carries.
+pub const OP_LOG_TEST_TIMESTAMP: &str = "2026-12-29T03:04:05Z";
+/// Actor op log test records are appended by.
+pub const OP_LOG_TEST_ACTOR: &str = "tester";
+/// Reference op log test records run against.
+pub const OP_LOG_TEST_REFERENCE: &str = "main";
+/// Plan id of the planned op log test record.
+pub const OP_LOG_TEST_PLAN_ID: &str = "plan-1";
+/// Result of the applied op log test record.
+pub const OP_LOG_TEST_RESULT: &str = "succeeded";
+/// Content the content-address store test keeps as its first artifact.
+pub const OP_LOG_TEST_CONTENT: &[u8] = b"plan-bytes";
+/// SHA-256 hex address of `OP_LOG_TEST_CONTENT`.
+pub const OP_LOG_TEST_CONTENT_ADDRESS: &str =
+    "2178cd82f3c3d2435b2514fbfb55ccff011970c7b070c0f45d505a3304e37c8b";
+/// Hash of the first entry appended from `OP_LOG_TEST_TIMESTAMP` records.
+pub const OP_LOG_TEST_FIRST_HASH: &str =
+    "dde40c0145ef1aaf55a2ac8b3c3ae1c91c2720baf79db95709cd7ae844b4b967";
