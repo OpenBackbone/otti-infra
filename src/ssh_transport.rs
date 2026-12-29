@@ -7,6 +7,7 @@ use crate::topology::Target;
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
+use std::path::PathBuf;
 
 /// Decoded output of one remote command.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,14 +31,26 @@ pub struct ProcessOutput {
     pub stderr: Vec<u8>,
 }
 
-/// Runs one local process (the `ssh` invocation) for a transport.
+/// One local process to run, with optional stdin, working directory and timeout.
+///
+/// Deliberately has no `Debug` implementation: stdin may carry file contents
+/// that must not leak into logs through a formatted command.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProcessCommand {
+    /// Program and arguments to run.
+    pub argv: Vec<String>,
+    /// Bytes fed to the process standard input, when any.
+    pub stdin_bytes: Option<Vec<u8>>,
+    /// Working directory for the process, when it needs a specific one.
+    pub working_directory: Option<PathBuf>,
+    /// Timeout in seconds after which the process is abandoned, when any.
+    pub timeout_seconds: Option<u64>,
+}
+
+/// Runs one local process (the `ssh` invocation, or a git revision lookup).
 pub trait ProcessRunner {
-    /// Runs one argv with optional stdin bytes and captures its output.
-    fn run_command(
-        &self,
-        command: &[String],
-        stdin_bytes: Option<&[u8]>,
-    ) -> Result<ProcessOutput, TransportError>;
+    /// Runs one command and captures its output.
+    fn run_command(&self, command: &ProcessCommand) -> Result<ProcessOutput, TransportError>;
 }
 
 /// Remote operations the apply orchestration drives on one host.

@@ -2,11 +2,13 @@
 //!
 //! Ported from otti-platform `platform/apply/otti_client.py` (Apache-2.0).
 
+use crate::constant as keys;
 use crate::error::OttiError;
 use serde_json::Value;
+use std::fmt;
 
 /// One JSON HTTP request to the Otti server.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct HttpRequest {
     /// HTTP method.
     pub method: String,
@@ -18,6 +20,19 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
     /// Timeout in seconds.
     pub timeout_seconds: u64,
+}
+
+impl fmt::Debug for HttpRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &self.url)
+            .field("token", &keys::REDACTED_TOKEN_TEXT)
+            .field("body", &self.body)
+            .field("timeout_seconds", &self.timeout_seconds)
+            .finish()
+    }
 }
 
 /// One raw HTTP response from the Otti server.
@@ -42,6 +57,17 @@ pub struct OttiClient {
     token: String,
     timeout_seconds: u64,
     requester: Box<dyn HttpRequester>,
+}
+
+impl fmt::Debug for OttiClient {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("OttiClient")
+            .field("server_url", &self.server_url)
+            .field("token", &keys::REDACTED_TOKEN_TEXT)
+            .field("timeout_seconds", &self.timeout_seconds)
+            .finish_non_exhaustive()
+    }
 }
 
 impl OttiClient {

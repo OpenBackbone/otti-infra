@@ -90,7 +90,7 @@ pub fn select_compose_file(bundle: &Bundle) -> Result<String, BundleError> {
 }
 
 /// Returns the configured or conventional pre/post hook path, if any.
-pub fn hook_path(bundle: &Bundle, phase: &str) -> Result<Option<String>, BundleError> {
+pub fn get_hook_path(bundle: &Bundle, phase: &str) -> Result<Option<String>, BundleError> {
     let _ = (bundle, phase);
     todo!()
 }

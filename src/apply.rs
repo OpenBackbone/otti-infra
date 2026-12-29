@@ -10,7 +10,7 @@ use crate::constant as keys;
 use crate::error::{ApplyError, OttiError, TransportError};
 use crate::otti_client::OttiClient;
 use crate::render_emitters::RenderedOutputs;
-use crate::ssh_transport::RemoteTransport;
+use crate::ssh_transport::{ProcessRunner, RemoteTransport};
 use crate::topology::Target;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -140,8 +140,11 @@ pub fn resolve_actor(arguments: &ApplyArguments) -> String {
 }
 
 /// Returns the short current git revision, or `None` when unavailable.
-pub fn get_git_short_sha(repository_root: &Path) -> Option<String> {
-    let _ = repository_root;
+///
+/// Runs git through the given process runner in `repository_root` with a
+/// five-second timeout; runner failures and non-zero exits yield `None`.
+pub fn get_git_short_sha(runner: &dyn ProcessRunner, repository_root: &Path) -> Option<String> {
+    let _ = (runner, repository_root);
     todo!()
 }
 
