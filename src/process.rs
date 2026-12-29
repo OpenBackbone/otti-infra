@@ -287,6 +287,62 @@ enum PipeStep {
     Done,
 }
 
+/// Maps one non-zero-byte I/O error into the next transfer step.
+fn classify_io_error(error: &std::io::Error) -> PipeStep {
+    match error.kind() {
+        std::io::ErrorKind::WouldBlock => PipeStep::WouldBlock,
+        std::io::ErrorKind::Interrupted => PipeStep::Continue,
+        _ => PipeStep::Done,
+    }
+}
+
+/// Drives one polled non-blocking pipe transfer until done or cancelled.
+#[cfg(unix)]
+fn drive_polled_io(
+    fd: std::os::unix::io::RawFd,
+    interest: mio::Interest,
+    cancelled: &AtomicBool,
+    mut step: impl FnMut() -> PipeStep,
+) -> bool {
+    let Some(mut poll) = register_pipe_poll(fd, interest) else {
+        return false;
+    };
+    let mut events = mio::Events::with_capacity(1);
+    loop {
+        match poll_pipe_ready(&mut poll, &mut events, cancelled) {
+            PipePollState::Ready => {}
+            PipePollState::Retry => continue,
+            PipePollState::Stop => return true,
+        }
+        loop {
+            if cancelled.load(Ordering::Relaxed) {
+                return true;
+            }
+            match step() {
+                PipeStep::Continue => continue,
+                PipeStep::WouldBlock => break,
+                PipeStep::Done => return true,
+            }
+        }
+    }
+}
+
+/// Drives one blocking pipe transfer with sleep on `WouldBlock` until done or cancelled.
+fn drive_blocking_io(cancelled: &AtomicBool, mut step: impl FnMut() -> PipeStep) {
+    loop {
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        match step() {
+            PipeStep::Continue => continue,
+            PipeStep::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
+            }
+            PipeStep::Done => return,
+        }
+    }
+}
+
 /// Writes up to one chunk from `bytes[*offset..]` and reports whether to retry, wait, or stop.
 fn write_one_chunk<W: Write>(input: &mut W, bytes: &[u8], offset: &mut usize) -> PipeStep {
     let end = (*offset + keys::PROCESS_IO_CHUNK_BYTES).min(bytes.len());
@@ -300,9 +356,7 @@ fn write_one_chunk<W: Write>(input: &mut W, bytes: &[u8], offset: &mut usize) ->
                 PipeStep::Continue
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => PipeStep::WouldBlock,
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => PipeStep::Continue,
-        Err(_) => PipeStep::Done,
+        Err(error) => classify_io_error(&error),
     }
 }
 
@@ -314,9 +368,7 @@ fn read_one_chunk<R: Read>(pipe: &mut R, chunk: &mut [u8], buffer: &mut Vec<u8>)
             buffer.extend_from_slice(&chunk[..count]);
             PipeStep::Continue
         }
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => PipeStep::WouldBlock,
-        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => PipeStep::Continue,
-        Err(_) => PipeStep::Done,
+        Err(error) => classify_io_error(&error),
     }
 }
 
@@ -327,46 +379,28 @@ fn read_one_chunk<R: Read>(pipe: &mut R, chunk: &mut [u8], buffer: &mut Vec<u8>)
 /// between writes, releasing the input and pipe promptly on timeout.
 #[cfg(unix)]
 fn write_process_input_polled(mut input: Sender, bytes: &[u8], cancelled: &AtomicBool) {
-    let Some(mut poll) = register_pipe_poll(input.as_raw_fd(), mio::Interest::WRITABLE) else {
-        write_process_input_blocking(input, bytes, cancelled);
+    if bytes.is_empty() {
         return;
-    };
-    let mut events = mio::Events::with_capacity(1);
+    }
+    let fd = input.as_raw_fd();
     let mut offset = 0;
-    while offset < bytes.len() {
-        match poll_pipe_ready(&mut poll, &mut events, cancelled) {
-            PipePollState::Ready => {}
-            PipePollState::Retry => continue,
-            PipePollState::Stop => return,
-        }
-        loop {
-            if cancelled.load(Ordering::Relaxed) {
-                return;
-            }
-            match write_one_chunk(&mut input, bytes, &mut offset) {
-                PipeStep::Continue => continue,
-                PipeStep::WouldBlock => break,
-                PipeStep::Done => return,
-            }
-        }
+    let polled = drive_polled_io(fd, mio::Interest::WRITABLE, cancelled, || {
+        write_one_chunk(&mut input, bytes, &mut offset)
+    });
+    if !polled {
+        write_process_input_blocking(input, &bytes[offset..], cancelled);
     }
 }
 
 /// Writes process input in chunks, stopping when IO is cancelled.
 fn write_process_input_blocking<W: Write>(mut input: W, bytes: &[u8], cancelled: &AtomicBool) {
-    let mut offset = 0;
-    while offset < bytes.len() {
-        if cancelled.load(Ordering::Relaxed) {
-            return;
-        }
-        match write_one_chunk(&mut input, bytes, &mut offset) {
-            PipeStep::Continue => continue,
-            PipeStep::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
-            }
-            PipeStep::Done => return,
-        }
+    if bytes.is_empty() {
+        return;
     }
+    let mut offset = 0;
+    drive_blocking_io(cancelled, || {
+        write_one_chunk(&mut input, bytes, &mut offset)
+    });
 }
 
 /// Writes process input on non-unix platforms.
@@ -382,48 +416,32 @@ fn write_process_input(stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBool) 
 /// between reads, dropping the accumulated buffer on timeout.
 #[cfg(unix)]
 fn read_pipe_polled(mut pipe: Receiver, cancelled: &AtomicBool) -> Vec<u8> {
-    let Some(mut poll) = register_pipe_poll(pipe.as_raw_fd(), mio::Interest::READABLE) else {
-        return read_pipe_blocking(pipe, cancelled);
-    };
-    let mut events = mio::Events::with_capacity(1);
+    let fd = pipe.as_raw_fd();
     let mut buffer = Vec::new();
     let mut chunk = [0u8; keys::PROCESS_IO_CHUNK_BYTES];
-    loop {
-        match poll_pipe_ready(&mut poll, &mut events, cancelled) {
-            PipePollState::Ready => {}
-            PipePollState::Retry => continue,
-            PipePollState::Stop if cancelled.load(Ordering::Relaxed) => return Vec::new(),
-            PipePollState::Stop => return buffer,
-        }
-        loop {
-            if cancelled.load(Ordering::Relaxed) {
-                return Vec::new();
-            }
-            match read_one_chunk(&mut pipe, &mut chunk, &mut buffer) {
-                PipeStep::Continue => continue,
-                PipeStep::WouldBlock => break,
-                PipeStep::Done => return buffer,
-            }
-        }
+    let polled = drive_polled_io(fd, mio::Interest::READABLE, cancelled, || {
+        read_one_chunk(&mut pipe, &mut chunk, &mut buffer)
+    });
+    if !polled {
+        return read_pipe_blocking(pipe, cancelled);
     }
+    if cancelled.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    buffer
 }
 
 /// Reads one pipe to its end with blocking reads, stopping between chunks.
 fn read_pipe_blocking<R: Read>(mut pipe: R, cancelled: &AtomicBool) -> Vec<u8> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; keys::PROCESS_IO_CHUNK_BYTES];
-    loop {
-        if cancelled.load(Ordering::Relaxed) {
-            return Vec::new();
-        }
-        match read_one_chunk(&mut pipe, &mut chunk, &mut buffer) {
-            PipeStep::Continue => continue,
-            PipeStep::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS));
-            }
-            PipeStep::Done => return buffer,
-        }
+    drive_blocking_io(cancelled, || {
+        read_one_chunk(&mut pipe, &mut chunk, &mut buffer)
+    });
+    if cancelled.load(Ordering::Relaxed) {
+        return Vec::new();
     }
+    buffer
 }
 
 /// Reads one pipe to its end on non-unix platforms.

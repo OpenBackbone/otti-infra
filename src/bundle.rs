@@ -528,9 +528,21 @@ fn build_ingress_bundle(
     add_source_directory(&mut bundle, &source)?;
     match component.as_str() {
         keys::VIA_TRAEFIK => add_traefik_rendered_files(&mut bundle, outputs)?,
-        keys::INGRESS_CADDY_COMPONENT => add_caddy_rendered_files(&mut bundle, outputs)?,
+        keys::INGRESS_CADDY_COMPONENT => add_ingress_rendered_pair(
+            &mut bundle,
+            outputs,
+            keys::OUTPUT_INGRESS_CADDYFILE,
+            keys::CADDYFILE_FILENAME,
+            keys::CADDY_COMPOSE_OVERRIDE_KEY,
+        )?,
         // Membership above leaves only the Authelia component.
-        _ => add_authelia_rendered_files(&mut bundle, outputs)?,
+        _ => add_ingress_rendered_pair(
+            &mut bundle,
+            outputs,
+            keys::OUTPUT_AUTHELIA_CONFIG,
+            keys::AUTHELIA_BUNDLE_CONFIG_FILENAME,
+            keys::AUTHELIA_COMPOSE_OVERRIDE_KEY,
+        )?,
     }
     Ok(bundle)
 }
@@ -584,34 +596,6 @@ fn add_traefik_rendered_files(
         )?;
     }
     Ok(())
-}
-
-/// Adds the rendered files of one Caddy ingress bundle.
-fn add_caddy_rendered_files(
-    bundle: &mut Bundle,
-    outputs: &RenderedOutputs,
-) -> Result<(), BundleError> {
-    add_ingress_rendered_pair(
-        bundle,
-        outputs,
-        keys::OUTPUT_INGRESS_CADDYFILE,
-        keys::CADDYFILE_FILENAME,
-        keys::CADDY_COMPOSE_OVERRIDE_KEY,
-    )
-}
-
-/// Adds the rendered files of one Authelia ingress bundle.
-fn add_authelia_rendered_files(
-    bundle: &mut Bundle,
-    outputs: &RenderedOutputs,
-) -> Result<(), BundleError> {
-    add_ingress_rendered_pair(
-        bundle,
-        outputs,
-        keys::OUTPUT_AUTHELIA_CONFIG,
-        keys::AUTHELIA_BUNDLE_CONFIG_FILENAME,
-        keys::AUTHELIA_COMPOSE_OVERRIDE_KEY,
-    )
 }
 
 /// Adds every regular file under one blueprint or ingress directory.
