@@ -1,8 +1,9 @@
 //! HTTP service mode: declared-topology API and async apply dispatch.
 //!
 //! One binary serves both modes. The HTTP core is a pure request handler
-//! over owned state, so tests drive it without sockets; `run_server` is the
-//! thin `TcpListener` loop around it. Bearer tokens gate every route:
+//! over owned state, so tests drive it without sockets; `run_server` and
+//! the stoppable `start_serve_server` run the thin `TcpListener` loop
+//! around it. Bearer tokens gate every route:
 //! read scope for topology/validate/diff/status, write scope for apply,
 //! teardown and drift sweeps.
 
@@ -26,7 +27,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::{Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -190,20 +191,117 @@ pub fn handle_request(state: &ServeState, request: &ServeHttpRequest) -> HttpRes
 /// its connection closed. A configured drift watch starts once the
 /// listener is bound.
 pub fn run_server(state: ServeState) -> Result<(), ServeError> {
-    let listener = TcpListener::bind(&state.arguments.bind_address).map_err(|error| {
-        ServeError::new(build_templated_text(
-            keys::SERVE_BIND_MESSAGE,
-            &[
-                (keys::ADDRESS_PLACEHOLDER, &state.arguments.bind_address),
-                (keys::ERROR_PLACEHOLDER, &get_strerror_text(&error)),
-            ],
-        ))
-    })?;
-    let watch_stop = Arc::new((Mutex::new(false), Condvar::new()));
-    let watch_handle = start_drift_watch(&state, Arc::clone(&watch_stop));
+    let listener = bind_serve_listener(&state.arguments.bind_address)?;
+    run_serve_loop(
+        state,
+        listener,
+        Arc::new((Mutex::new(false), Condvar::new())),
+    )
+}
+
+/// Binds the serve listener and spawns its loop on a background thread.
+///
+/// Binding happens before this returns, so the bound address is known
+/// (and the port connectable) without reserving and rebinding a port.
+/// The returned handle stops the loop and joins its thread.
+pub fn start_serve_server(state: ServeState) -> Result<ServeServer, ServeError> {
+    let listener = bind_serve_listener(&state.arguments.bind_address)?;
+    let address = listener
+        .local_addr()
+        .map_err(|error| build_bind_error(&state.arguments.bind_address, &error))?;
+    let stop = Arc::new((Mutex::new(false), Condvar::new()));
+    let thread_stop = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || run_serve_loop(state, listener, thread_stop));
+    Ok(ServeServer {
+        address,
+        stop,
+        handle: Some(handle),
+    })
+}
+
+/// Running serve server whose listener loop runs on a background thread.
+pub struct ServeServer {
+    /// Address the listener is bound to, with the assigned port.
+    address: SocketAddr,
+    /// Signal asking the listener loop and the drift watch to stop.
+    stop: Arc<(Mutex<bool>, Condvar)>,
+    /// Thread running the listener loop, taken when it is joined.
+    handle: Option<std::thread::JoinHandle<Result<(), ServeError>>>,
+}
+
+impl ServeServer {
+    /// Returns the address the serve listener is bound to.
+    pub fn get_address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Asks the listener loop to stop, wakes its accept call, and joins
+    /// its thread, returning the loop outcome.
+    pub fn stop(mut self) -> Result<(), ServeError> {
+        self.shutdown_serve_server()
+    }
+
+    /// Signals stop, wakes the blocked accept with one empty connection,
+    /// and joins the listener thread when it is still running.
+    fn shutdown_serve_server(&mut self) -> Result<(), ServeError> {
+        request_stop(&self.stop);
+        let _woken = TcpStream::connect(self.address);
+        match self.handle.take() {
+            Some(handle) => match handle.join() {
+                Ok(result) => result,
+                Err(_panic) => Err(ServeError::new(keys::SERVE_THREAD_FAILED_MESSAGE)),
+            },
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for ServeServer {
+    /// Joins the listener thread so a dropped server never leaks it.
+    fn drop(&mut self) {
+        if self.handle.is_some() {
+            let _joined = self.shutdown_serve_server();
+        }
+    }
+}
+
+/// Binds one serve listener at the given address.
+fn bind_serve_listener(bind_address: &str) -> Result<TcpListener, ServeError> {
+    TcpListener::bind(bind_address).map_err(|error| build_bind_error(bind_address, &error))
+}
+
+/// Builds the error reported when the serve listener cannot bind.
+fn build_bind_error(bind_address: &str, error: &std::io::Error) -> ServeError {
+    ServeError::new(build_templated_text(
+        keys::SERVE_BIND_MESSAGE,
+        &[
+            (keys::ADDRESS_PLACEHOLDER, bind_address),
+            (keys::ERROR_PLACEHOLDER, &get_strerror_text(error)),
+        ],
+    ))
+}
+
+/// Runs the HTTP listener loop over one bound listener until it fails
+/// or the stop signal is raised.
+///
+/// The stop signal is checked after every accept, so the empty wakeup
+/// connection a stop sends is dropped unanswered instead of handled.
+fn run_serve_loop(
+    state: ServeState,
+    listener: TcpListener,
+    stop: Arc<(Mutex<bool>, Condvar)>,
+) -> Result<(), ServeError> {
+    let mut watch_handle = start_drift_watch(&state, Arc::clone(&stop));
     loop {
         match listener.accept() {
-            Ok((stream, _address)) => handle_connection(stream, &state),
+            Ok((stream, _address)) => match is_stop_requested(&stop) {
+                true => {
+                    drop(stream);
+                    finish_drift_watch(&stop, watch_handle.take());
+                    return Ok(());
+                }
+                false => handle_connection(stream, &state),
+            },
             Err(error) => match is_retryable_accept_error(&error) {
                 true => {}
                 false => {
@@ -211,14 +309,22 @@ pub fn run_server(state: ServeState) -> Result<(), ServeError> {
                         keys::SERVE_ACCEPT_MESSAGE,
                         &[(keys::ERROR_PLACEHOLDER, &get_strerror_text(&error))],
                     ));
-                    stop_drift_watch(&watch_stop);
-                    if let Some(handle) = watch_handle {
-                        let _joined = handle.join();
-                    }
+                    finish_drift_watch(&stop, watch_handle.take());
                     return Err(failure);
                 }
             },
         }
+    }
+}
+
+/// Asks the drift watch to stop and joins its thread when it runs.
+fn finish_drift_watch(
+    stop: &Arc<(Mutex<bool>, Condvar)>,
+    watch_handle: Option<std::thread::JoinHandle<()>>,
+) {
+    request_stop(stop);
+    if let Some(handle) = watch_handle {
+        let _joined = handle.join();
     }
 }
 
@@ -279,7 +385,7 @@ fn start_drift_watch(
 fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
     let mut etag: Option<String> = None;
     loop {
-        if is_drift_watch_stopped(&stop) {
+        if is_stop_requested(&stop) {
             return;
         }
         match check_graph_watch(
@@ -289,7 +395,7 @@ fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
             etag.as_deref(),
         ) {
             Ok(result) => {
-                if is_drift_watch_stopped(&stop) {
+                if is_stop_requested(&stop) {
                     return;
                 }
                 let processed = match result.changed {
@@ -306,14 +412,14 @@ fn poll_drift_watch(watch: DriftWatchState, stop: Arc<(Mutex<bool>, Condvar)>) {
     }
 }
 
-/// Returns whether the drift watch was asked to stop.
-fn is_drift_watch_stopped(stop: &Arc<(Mutex<bool>, Condvar)>) -> bool {
-    *stop.0.lock().expect("drift watch stop lock")
+/// Returns whether a stop was requested on the shared stop signal.
+fn is_stop_requested(stop: &Arc<(Mutex<bool>, Condvar)>) -> bool {
+    *stop.0.lock().expect("stop signal lock")
 }
 
-/// Asks the drift watch thread to stop and wakes its interval wait.
-fn stop_drift_watch(stop: &Arc<(Mutex<bool>, Condvar)>) {
-    *stop.0.lock().expect("drift watch stop lock") = true;
+/// Asks background loops sharing the signal to stop and wakes their waits.
+fn request_stop(stop: &Arc<(Mutex<bool>, Condvar)>) {
+    *stop.0.lock().expect("stop signal lock") = true;
     stop.1.notify_all();
 }
 
