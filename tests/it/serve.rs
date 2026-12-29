@@ -6,9 +6,12 @@ use otti_infra::config::load_config;
 use otti_infra::constant as keys;
 use otti_infra::error::WorkflowError;
 use otti_infra::git_sync::GitSync;
-use otti_infra::op_log::OpLog;
+use otti_infra::op_log::{OpLog, OpLogRecord};
 use otti_infra::otti_client::HttpResponse;
-use otti_infra::serve::{ServeArguments, ServeHttpRequest, ServeState, handle_request, run_server};
+use otti_infra::serve::{
+    ServeArguments, ServeHttpRequest, ServeState, collect_applied_labels, handle_request,
+    run_server,
+};
 use otti_infra::ssh_transport::SystemProcessRunner;
 use otti_infra::teardown::DataDisposition;
 use otti_infra::workflow::{WorkflowDispatcher, WorkflowInputs, WorkflowRun, WorkflowRunStatus};
@@ -20,7 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Builds one serve state over the example config in one directory.
-fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
+fn build_test_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
     ServeState {
         arguments: ServeArguments {
             bind_address: test_keys::SERVE_TEST_BIND_ADDRESS.to_string(),
@@ -58,7 +61,7 @@ fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
 /// Builds a serve state over a copied example config in a fresh tempdir.
 fn build_example_state() -> (tempfile::TempDir, ServeState) {
     let (directory, config_directory) = common::build_example_config(None);
-    let state = build_serve_state(directory.path(), &config_directory);
+    let state = build_test_serve_state(directory.path(), &config_directory);
     (directory, state)
 }
 
@@ -969,7 +972,7 @@ fn build_diff_origin(edit_second_commit: fn(&Path)) -> (tempfile::TempDir, Strin
 /// Builds one serve state whose git sync clones the given origin repository.
 fn build_diff_state(origin: &Path, state_root: &Path) -> (ServeState, tempfile::TempDir) {
     let config_directory = common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME);
-    let mut state = build_serve_state(state_root, &config_directory);
+    let mut state = build_test_serve_state(state_root, &config_directory);
     let clone_root = tempfile::tempdir().expect("tempdir");
     state.git_sync = GitSync::new(
         Box::new(SystemProcessRunner),
@@ -2022,5 +2025,106 @@ fn drift_unmatched_public_id_cannot_satisfy_a_declared_label() {
     assert_eq!(
         read_string_array(&body, keys::SERVE_ORPHANED_KEY),
         vec![labels[0].clone()]
+    );
+}
+
+/// Builds one op-log record carrying target and removal labels.
+fn build_labeled_record(
+    operation: &str,
+    result: &str,
+    target_labels: &[&str],
+    removals: &[&str],
+) -> OpLogRecord {
+    let mut detail = Map::new();
+    detail.insert(
+        keys::TARGETS_KEY.to_string(),
+        Value::Array(
+            target_labels
+                .iter()
+                .map(|label| Value::String(label.to_string()))
+                .collect(),
+        ),
+    );
+    detail.insert(
+        keys::SERVE_REMOVALS_KEY.to_string(),
+        Value::Array(
+            removals
+                .iter()
+                .map(|label| Value::String(label.to_string()))
+                .collect(),
+        ),
+    );
+    OpLogRecord {
+        timestamp: test_keys::OP_LOG_TEST_TIMESTAMP.to_string(),
+        actor: keys::OTTI_DEFAULT_ACTOR.to_string(),
+        operation: operation.to_string(),
+        plan_id: None,
+        reference: Some(test_keys::OP_LOG_TEST_REFERENCE.to_string()),
+        result: result.to_string(),
+        detail: Value::Object(detail),
+    }
+}
+
+#[test]
+fn collect_applied_labels_replays_only_succeeded_apply_records() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let log = OpLog::new(directory.path().join(keys::OP_LOG_FILENAME));
+    let alpha = test_keys::DRIFT_TEST_LABEL_ALPHA;
+    let beta = test_keys::DRIFT_TEST_LABEL_BETA;
+    assert!(
+        collect_applied_labels(&log)
+            .expect("empty log collects")
+            .is_empty()
+    );
+
+    log.append(&build_labeled_record(
+        keys::APPLY_COMMAND,
+        keys::SERVE_RESULT_ACCEPTED,
+        &[alpha, beta],
+        &[],
+    ))
+    .expect("accepted appends");
+    assert!(
+        collect_applied_labels(&log)
+            .expect("accepted collects")
+            .is_empty()
+    );
+
+    log.append(&build_labeled_record(
+        keys::APPLY_COMMAND,
+        keys::SERVE_RESULT_SUCCEEDED,
+        &[alpha, beta],
+        &[],
+    ))
+    .expect("succeeded appends");
+    log.append(&build_labeled_record(
+        keys::APPLY_COMMAND,
+        keys::SERVE_RESULT_FAILED,
+        &[],
+        &[beta],
+    ))
+    .expect("failed appends");
+    log.append(&build_labeled_record(
+        keys::SERVE_DRIFT_OPERATION,
+        keys::SERVE_DRIFT_RESULT_DETECTED,
+        &[],
+        &[alpha],
+    ))
+    .expect("drift appends");
+    assert_eq!(
+        collect_applied_labels(&log).expect("labels collect"),
+        BTreeSet::from([alpha.to_string(), beta.to_string()])
+    );
+
+    log.append(&build_labeled_record(
+        keys::APPLY_COMMAND,
+        keys::SERVE_RESULT_SUCCEEDED,
+        &[],
+        &[alpha],
+    ))
+    .expect("removal appends");
+    assert_eq!(
+        collect_applied_labels(&log).expect("labels collect after removal"),
+        BTreeSet::from([beta.to_string()])
     );
 }

@@ -2740,3 +2740,57 @@ pub const SERVE_DRIFT_OPERATION: &str = "drift";
 pub const SERVE_DRIFT_RESULT_DETECTED: &str = "detected";
 /// Seconds between background graph watch polls.
 pub const SERVE_DRIFT_WATCH_INTERVAL_SECONDS: u64 = 45;
+/// File name of the op log inside the serve state directory.
+pub const OP_LOG_FILENAME: &str = "ops.jsonl";
+/// Subcommand running the declared-infra HTTP service.
+pub const SERVE_COMMAND: &str = "serve";
+/// Default bind address of the serve listener (loopback only).
+pub const SERVE_DEFAULT_BIND_ADDRESS: &str = "127.0.0.1:8080";
+/// Default reference the serve endpoints attribute operations to.
+pub const SERVE_DEFAULT_REFERENCE: &str = "main";
+/// Flag naming the serve listener bind address.
+pub const SERVE_BIND_ADDRESS_FLAG: &str = "bind-address";
+/// Flag naming the serve state directory.
+pub const SERVE_STATE_DIRECTORY_FLAG: &str = "state-directory";
+/// Flag naming the local checkout directory of the instance repository.
+pub const SERVE_REPOSITORY_DIRECTORY_FLAG: &str = "repository-directory";
+/// Flag naming the remote url of the instance repository.
+pub const SERVE_REMOTE_URL_FLAG: &str = "remote-url";
+/// Flag naming the reference the serve endpoints attribute operations to.
+pub const SERVE_REFERENCE_FLAG: &str = "reference";
+/// Flag carrying the read-scope service bearer token.
+pub const SERVE_READ_TOKEN_FLAG: &str = "read-token";
+/// Flag carrying the write-scope service bearer token.
+pub const SERVE_WRITE_TOKEN_FLAG: &str = "write-token";
+/// Flag naming the deploy workflow dispatched for applies.
+pub const SERVE_WORKFLOW_FLAG: &str = "workflow";
+/// Flag naming the git host API base url of the workflow dispatcher.
+pub const SERVE_WORKFLOW_BASE_URL_FLAG: &str = "workflow-base-url";
+/// Flag naming the `owner/repository` of the workflow dispatcher.
+pub const SERVE_WORKFLOW_REPOSITORY_FLAG: &str = "workflow-repository";
+/// Flag carrying the workflow dispatcher token.
+pub const SERVE_WORKFLOW_TOKEN_FLAG: &str = "workflow-token";
+/// Flag enabling drift auto-reconcile sweeps.
+pub const SERVE_AUTO_RECONCILE_FLAG: &str = "auto-reconcile";
+/// Flag naming the seconds between background run polls.
+pub const SERVE_POLL_INTERVAL_FLAG: &str = "poll-interval-seconds";
+/// Flag naming the seconds between background drift watch polls.
+pub const SERVE_DRIFT_WATCH_INTERVAL_FLAG: &str = "drift-watch-interval-seconds";
+/// Environment variable carrying the read-scope service bearer token.
+pub const SERVE_READ_TOKEN_ENV: &str = "OTTI_INFRA_READ_TOKEN";
+/// Environment variable carrying the write-scope service bearer token.
+pub const SERVE_WRITE_TOKEN_ENV: &str = "OTTI_INFRA_WRITE_TOKEN";
+/// Environment variable carrying the workflow dispatcher token.
+pub const SERVE_WORKFLOW_TOKEN_ENV: &str = "OTTI_INFRA_WORKFLOW_TOKEN";
+/// Environment variable carrying the Otti read token.
+pub const OTTI_READ_TOKEN_ENV: &str = "OTTI_READ_TOKEN";
+/// Error when the serve write token is not supplied by flag or environment.
+pub const SERVE_WRITE_TOKEN_REQUIRED_MESSAGE: &str =
+    "serve write token is required: pass --write-token or set OTTI_INFRA_WRITE_TOKEN";
+/// Error when a configured workflow lacks its dispatcher settings.
+pub const SERVE_WORKFLOW_CONFIGURATION_MESSAGE: &str =
+    "serve workflow requires --workflow-base-url, --workflow-repository and a workflow token";
+/// Flag carrying the Otti read token.
+pub const SERVE_OTTI_READ_TOKEN_FLAG: &str = "otti-read-token";
+/// Flag carrying the Otti write token.
+pub const SERVE_OTTI_WRITE_TOKEN_FLAG: &str = "otti-write-token";

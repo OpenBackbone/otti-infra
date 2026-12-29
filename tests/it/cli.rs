@@ -632,3 +632,58 @@ fn teardown_rejects_unknown_data_disposition() {
     assert!(!success);
     assert!(stderr.contains("bogus"), "{stderr}");
 }
+
+/// Builds a `serve` flag spelling from its constant name.
+fn build_serve_flag(name: &str) -> String {
+    format!("--{}", name)
+}
+
+/// Runs `serve` over one directory with extra flag arguments.
+fn run_serve_cli(directory_text: &str, extra_arguments: &[String]) -> (bool, String, String) {
+    let mut arguments = vec![
+        otti_infra::constant::SERVE_COMMAND.to_string(),
+        build_serve_flag(otti_infra::constant::SERVE_STATE_DIRECTORY_FLAG),
+        directory_text.to_string(),
+        build_serve_flag(otti_infra::constant::SERVE_REPOSITORY_DIRECTORY_FLAG),
+        directory_text.to_string(),
+        build_serve_flag(otti_infra::constant::SERVE_REMOTE_URL_FLAG),
+        directory_text.to_string(),
+    ];
+    arguments.extend(extra_arguments.iter().cloned());
+    let references: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    run_cli(&references, None)
+}
+
+/// Rejects `serve` without a write token before any repository work.
+#[test]
+fn serve_requires_a_write_token() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let directory_text = directory.path().to_string_lossy().into_owned();
+    let (success, stdout, stderr) = run_serve_cli(&directory_text, &[]);
+    assert!(!success);
+    assert!(stdout.is_empty());
+    assert!(
+        stderr.contains(otti_infra::constant::SERVE_WRITE_TOKEN_REQUIRED_MESSAGE),
+        "{stderr}"
+    );
+}
+
+/// Rejects a configured `serve` workflow missing its dispatcher settings.
+#[test]
+fn serve_workflow_requires_dispatcher_settings() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let directory_text = directory.path().to_string_lossy().into_owned();
+    let extra_arguments = vec![
+        build_serve_flag(otti_infra::constant::SERVE_WORKFLOW_FLAG),
+        directory_text.clone(),
+        build_serve_flag(otti_infra::constant::SERVE_WRITE_TOKEN_FLAG),
+        common::constant::SERVE_TEST_WRITE_TOKEN.to_string(),
+    ];
+    let (success, stdout, stderr) = run_serve_cli(&directory_text, &extra_arguments);
+    assert!(!success);
+    assert!(stdout.is_empty());
+    assert!(
+        stderr.contains(otti_infra::constant::SERVE_WORKFLOW_CONFIGURATION_MESSAGE),
+        "{stderr}"
+    );
+}
