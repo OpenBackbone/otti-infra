@@ -113,7 +113,7 @@ impl GitSync {
         destination: &Path,
     ) -> Result<String, GitSyncError> {
         let sha = self.resolve_reference(reference)?;
-        let destination = get_absolute_path(destination);
+        let destination = get_absolute_path(destination)?;
         self.prepare_checkout_destination(&destination)?;
         self.create_parent_directory(&destination)?;
         let target = destination.display().to_string();
@@ -264,16 +264,14 @@ impl GitSync {
     }
 }
 
-/// Returns the absolute form of one path, unchanged when it cannot be made absolute.
+/// Returns the absolute form of one path.
 ///
 /// Checkout destinations must be absolute so filesystem operations
 /// (relative to the process directory) and `git -C` operations
-/// (relative to the repository directory) cannot diverge.
-fn get_absolute_path(path: &Path) -> PathBuf {
-    match std::path::absolute(path) {
-        Ok(absolute) => absolute,
-        Err(_error) => path.to_path_buf(),
-    }
+/// (relative to the repository directory) cannot diverge; a path
+/// that cannot be made absolute fails before anything is removed.
+fn get_absolute_path(path: &Path) -> Result<PathBuf, GitSyncError> {
+    std::path::absolute(path).map_err(|error| build_prepare_error(path, &get_strerror_text(&error)))
 }
 
 /// Returns the failure detail of one git output.
