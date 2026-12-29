@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::constant as keys;
 use crate::error::{BundleError, EnvError};
 use crate::otti_client::is_json_value_truthy;
-use crate::render_emitters::RenderedOutputs;
+use crate::render::output::RenderedOutputs;
 use crate::render_workloads::{blueprint_service, render_workload_env};
 use crate::text::{
     build_python_string_repr, build_templated_text, is_python_whitespace, strip_python_whitespace,

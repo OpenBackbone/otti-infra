@@ -7,16 +7,18 @@ use crate::config::{Config, YamlValue, get_route_documents, image_is_registry_qu
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
 use crate::otti_client::convert_json_value_to_text;
-use crate::render_emitters::{
-    RenderedOutputs, build_route_label_key, get_string_field, route_via_chain,
+use crate::render::output::RenderedOutputs;
+use crate::render::routes::{build_route_labels, get_routes_documents};
+use crate::render::value::{
+    build_object, get_object_clone_field, get_present_field, get_string_field,
 };
-use crate::render_ingress::{build_compose_override, build_object};
+use crate::render_ingress::build_compose_override;
 use crate::text::build_templated_text;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-pub use crate::render_emitters::yaml_document_text;
+pub use crate::render::format::yaml_document_text;
 
 /// Returns a required host address, failing with the Python message.
 pub fn require_address(
@@ -68,11 +70,6 @@ fn route_matches_key(route: &Value, key: &str) -> bool {
         return get_string_field(workload, keys::PROJECT_KEY) == key;
     }
     false
-}
-
-/// Returns a non-null field of one document, when present.
-fn get_present_field<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
-    value.get(key).filter(|field| !field.is_null())
 }
 
 /// Returns the route document named by a workload env reference key.
@@ -639,15 +636,6 @@ pub fn resolve_workload_image(config: &Config, workload: &Value) -> Result<Strin
     }
 }
 
-/// Returns one mapping field cloned, empty when absent or not a mapping.
-fn get_mapping_clone(value: &Value, key: &str) -> Map<String, Value> {
-    value
-        .get(key)
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// Returns the env keys one blueprint Compose file requires.
 fn get_required_env_keys(
     config: &Config,
@@ -785,7 +773,7 @@ pub fn render_workload_env(
         }
     };
     let blueprint_env = blueprint_env_values(config, repository_root, project)?;
-    let workload_env = get_mapping_clone(&workload, keys::ENV_KEY);
+    let workload_env = get_object_clone_field(&workload, keys::ENV_KEY);
     let mut values = collect_workload_env_values(
         config,
         project,
@@ -880,14 +868,6 @@ pub fn add_label_group(
     }
 }
 
-/// Returns every configured route document, empty when routes are absent.
-fn get_configured_routes(config: &Config) -> Vec<Value> {
-    match &config.routes {
-        Some(routes) => get_route_documents(routes).to_vec(),
-        None => Vec::new(),
-    }
-}
-
 /// Appends one route's Otti labels to its target service override.
 fn append_route_override_labels(
     config: &Config,
@@ -904,19 +884,7 @@ fn append_route_override_labels(
         return Ok(());
     }
     let alias = route_label_alias(route)?;
-    let mut labels = Map::new();
-    labels.insert(
-        build_route_label_key(&alias, keys::HOST_KEY),
-        Value::String(get_string_field(route, keys::HOSTNAME_KEY)),
-    );
-    labels.insert(
-        build_route_label_key(&alias, keys::VIA_KEY),
-        Value::String(route_via_chain(config, route)),
-    );
-    labels.insert(
-        build_route_label_key(&alias, keys::NOTE_KEY),
-        Value::String(route_note(route)),
-    );
+    let labels = build_route_labels(config, route, &alias, route_note(route));
     add_label_group(services, &target.1, &labels);
     if let Some(compose) = get_present_field(route, keys::COMPOSE_KEY)
         && get_string_field(compose, keys::PROJECT_KEY) == project
@@ -1104,7 +1072,7 @@ pub fn build_workload_override_dict(
     let mut services = Map::new();
     let mut service_ports = BTreeMap::new();
     let mut compose_route_project = false;
-    for route in get_configured_routes(config) {
+    for route in get_routes_documents(config) {
         append_route_override_labels(
             config,
             &route,
