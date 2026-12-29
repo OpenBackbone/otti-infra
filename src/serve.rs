@@ -1004,20 +1004,24 @@ fn build_disposition_value(data_disposition: Option<DataDisposition>) -> Value {
 
 /// Returns the workload project names of one plan's removal labels.
 ///
-/// Removal labels are `kind:name` spellings; dispatched runs teardown
-/// by project name, so the kind prefix is dropped here.
+/// Removal labels are `kind:name` spellings and dispatched runs
+/// teardown by project name, so the kind prefix is dropped here —
+/// but only for workload labels: an ingress label dropped to its
+/// bare name could teardown an unrelated workload of that name
+/// (with `purge`, its data directory), and ingress removals have no
+/// teardown path (the teardown command refuses ingress targets).
 fn build_removal_project_names(removals: &[String]) -> Vec<String> {
     removals
         .iter()
-        .map(|label| get_removal_project_name(label))
+        .filter_map(|label| get_removal_project_name(label))
         .collect()
 }
 
-/// Returns the project name one removal label names.
-fn get_removal_project_name(label: &str) -> String {
+/// Returns the project name one workload removal label names.
+fn get_removal_project_name(label: &str) -> Option<String> {
     match label.split_once(keys::JSON_COMPACT_COLON_SEPARATOR) {
-        Some((_kind, name)) => name.to_string(),
-        None => label.to_string(),
+        Some((kind, name)) if kind == keys::TARGET_KIND_WORKLOAD => Some(name.to_string()),
+        _ => None,
     }
 }
 
