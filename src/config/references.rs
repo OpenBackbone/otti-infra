@@ -1,6 +1,6 @@
 //! Cross-document host, label, role and native service reference validation.
 
-use super::fields::{get_object, get_object_field, get_optional_array_field};
+use super::fields::{get_object, get_optional_array_field, get_required_object_field};
 use super::probes::{get_route_documents, get_routes_by_name, host_has_address};
 use super::{BTreeMap, ConfigError, Map, Value, fail, keys};
 use std::collections::HashSet;
@@ -169,7 +169,7 @@ pub(super) fn validate_host_references(
     hosts_by_id: &BTreeMap<String, Value>,
 ) -> Result<(), ConfigError> {
     let instance_object = get_object(instance, keys::INSTANCE_DOCUMENT_LABEL)?;
-    let roles = get_object_field(
+    let roles = get_required_object_field(
         instance_object,
         keys::ROLES_KEY,
         keys::INSTANCE_DOCUMENT_LABEL,
@@ -203,7 +203,7 @@ fn validate_ingress_role_addresses(
     instance_object: &Map<String, Value>,
     hosts_by_id: &BTreeMap<String, Value>,
 ) -> Result<(), ConfigError> {
-    let roles = get_object_field(
+    let roles = get_required_object_field(
         instance_object,
         keys::ROLES_KEY,
         keys::INSTANCE_DOCUMENT_LABEL,

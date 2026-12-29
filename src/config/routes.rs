@@ -2,8 +2,8 @@
 
 use super::fields::{
     get_array_field, get_field, get_object, get_optional_array_field, get_optional_bool_field,
-    get_optional_string_field, get_string_field, insert_optional_bool_field, load_checked_document,
-    require_unique,
+    get_optional_string_field, get_required_string_field, insert_optional_bool_field,
+    load_checked_document, require_unique,
 };
 use super::probes::{get_route_project, get_routes_by_name, host_has_address};
 use super::workloads::get_hostname_label_pattern;
@@ -31,7 +31,7 @@ fn validate_route_hostname(
     raw_object: &Map<String, Value>,
     prefix: &str,
 ) -> Result<String, ConfigError> {
-    let hostname = get_string_field(raw_object, keys::HOSTNAME_KEY, prefix)?;
+    let hostname = get_required_string_field(raw_object, keys::HOSTNAME_KEY, prefix)?;
     let (label, suffix) = hostname.split_once('.').unwrap_or((hostname.as_str(), ""));
     if !hostname.contains('.') || suffix != state.zone || !state.hostname_pattern.is_match(label) {
         return Err(fail(format!(
@@ -131,8 +131,8 @@ fn validate_route_access(
         prefix,
         hostname,
     } = *entry;
-    let via = get_string_field(raw_object, keys::VIA_KEY, prefix)?;
-    let access = get_string_field(raw_object, keys::ACCESS_KEY, prefix)?;
+    let via = get_required_string_field(raw_object, keys::VIA_KEY, prefix)?;
+    let access = get_required_string_field(raw_object, keys::ACCESS_KEY, prefix)?;
     let bypass_paths: Vec<Value> =
         get_optional_array_field(raw_object, keys::MFA_BYPASS_PATHS_KEY).to_vec();
     if access == keys::ACCESS_BROWSER_MFA && !state.portal {
@@ -224,7 +224,7 @@ fn parse_route_target(
         return Ok(Value::Null);
     };
     let target_object = get_object(target_raw, prefix)?;
-    let target_host = get_string_field(target_object, keys::HOST_KEY, prefix)?;
+    let target_host = get_required_string_field(target_object, keys::HOST_KEY, prefix)?;
     let Some(target_host_value) = state.hosts_by_id.get(&target_host) else {
         return Err(fail(format!(
             "{prefix}.target.host: route `{hostname}` target \
@@ -271,7 +271,7 @@ fn parse_route_compose(
         return Ok(Value::Null);
     };
     let compose_object = get_object(compose_raw, prefix)?;
-    let project = get_string_field(compose_object, keys::PROJECT_KEY, prefix)?;
+    let project = get_required_string_field(compose_object, keys::PROJECT_KEY, prefix)?;
     let Some(workload) = state.workloads.get(&project) else {
         return Err(fail(format!(
             "{prefix}.compose.project: route `{hostname}` compose \
@@ -293,7 +293,7 @@ fn parse_route_compose(
              host `{workload_host_id}` has no mesh address"
         )));
     }
-    let service = get_string_field(compose_object, keys::SERVICE_KEY, prefix)?;
+    let service = get_required_string_field(compose_object, keys::SERVICE_KEY, prefix)?;
     if !state
         .seen_compose_services
         .insert((project.clone(), service.clone()))
@@ -328,7 +328,7 @@ fn parse_route_workload(
              a fixed target and no compose block"
         )));
     }
-    let workload_project = get_string_field(workload_object, keys::PROJECT_KEY, prefix)?;
+    let workload_project = get_required_string_field(workload_object, keys::PROJECT_KEY, prefix)?;
     if !state.workloads.contains_key(&workload_project) {
         return Err(fail(format!(
             "{prefix}.workload.project: route `{hostname}` workload \
@@ -657,7 +657,7 @@ fn parse_protected_route(
         .filter(|value| !value.is_null())
         .cloned();
     validate_protected_target_host(raw_object, &target, hosts_by_id, &prefix)?;
-    let entry_route = get_string_field(raw_object, keys::ROUTE_KEY, &prefix)?;
+    let entry_route = get_required_string_field(raw_object, keys::ROUTE_KEY, &prefix)?;
     let entry_hostname = get_optional_string_field(raw_object, keys::HOSTNAME_KEY);
     let entry_via = get_optional_string_field(raw_object, keys::VIA_KEY);
     let entry_access = get_optional_string_field(raw_object, keys::ACCESS_KEY);
@@ -723,14 +723,14 @@ fn parse_oidc_client(
         keys::OIDC_CLIENTS_JSON_PATH
     );
     let mut client = get_object(raw, &prefix)?.clone();
-    let client_id = get_string_field(&client, keys::ID_KEY, &prefix)?;
+    let client_id = get_required_string_field(&client, keys::ID_KEY, &prefix)?;
     require_unique(
         seen_client_ids,
         &client_id,
         &format!("{prefix}.id"),
         "OIDC client id",
     )?;
-    let route_name = get_string_field(&client, keys::ROUTE_KEY, &prefix)?;
+    let route_name = get_required_string_field(&client, keys::ROUTE_KEY, &prefix)?;
     if !route_by_name.contains_key(&route_name) {
         return Err(fail(format!(
             "{prefix}.route: OIDC client `{client_id}` references \
@@ -878,7 +878,7 @@ pub(super) fn parse_routes(
     validate_instance_for_routes(instance_object, &path)?;
     let document = load_checked_document(&path, keys::SCHEMA_ROUTES)?;
     let document_object = get_object(&document, keys::ROUTES_DOCUMENT_LABEL)?;
-    let zone = get_string_field(
+    let zone = get_required_string_field(
         instance_object,
         keys::ZONE_KEY,
         keys::INSTANCE_DOCUMENT_LABEL,

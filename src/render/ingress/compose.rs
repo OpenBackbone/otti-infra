@@ -6,6 +6,8 @@ use crate::render::value::{build_object, get_field_value, get_string_field};
 use crate::text::build_templated_text;
 use serde_json::{Map, Value};
 
+use super::traefik::build_traefik_host_rule;
+
 /// Lists the Compose projects that get a Traefik label override.
 pub fn compose_projects(config: &Config) -> Vec<String> {
     let mut projects: Vec<String> = Vec::new();
@@ -37,7 +39,10 @@ pub fn build_compose_override(config: &Config, project: &str) -> Result<Value, C
     for route in get_routes_documents(config) {
         append_compose_override_service(&mut services, &route, project, &label_key);
     }
-    Ok(build_object(vec![("services", Value::Object(services))]))
+    Ok(build_object(vec![(
+        keys::SERVICES_KEY,
+        Value::Object(services),
+    )]))
 }
 
 /// Appends one service's Traefik labels to a Compose override, when it matches.
@@ -69,31 +74,31 @@ fn build_compose_override_service_value(route: &Value, compose: &Value, label_ke
     let router = host.split('.').next().unwrap_or(&host).to_string();
     let port = get_field_value(compose, keys::PORT_KEY);
     build_object(vec![(
-        "labels",
+        keys::LABELS_KEY,
         build_object(vec![
-            (label_key, Value::String("true".to_string())),
-            ("traefik.enable", Value::String("true".to_string())),
+            (label_key, Value::String(keys::JSON_TRUE_VALUE.to_string())),
+            (
+                keys::TRAEFIK_ENABLE_LABEL,
+                Value::String(keys::JSON_TRUE_VALUE.to_string()),
+            ),
             (
                 &build_templated_text(
                     keys::TRAEFIK_ROUTER_RULE_LABEL_FORMAT,
-                    &[("{router}", &router)],
+                    &[(keys::ROUTER_PLACEHOLDER, &router)],
                 ),
-                Value::String(build_templated_text(
-                    keys::TRAEFIK_HOST_RULE_FORMAT,
-                    &[("{host}", &host)],
-                )),
+                Value::String(build_traefik_host_rule(&host)),
             ),
             (
                 &build_templated_text(
                     keys::TRAEFIK_ROUTER_ENTRYPOINTS_LABEL_FORMAT,
-                    &[("{router}", &router)],
+                    &[(keys::ROUTER_PLACEHOLDER, &router)],
                 ),
-                Value::String("ingress".to_string()),
+                Value::String(keys::TRAEFIK_INGRESS_ENTRYPOINT.to_string()),
             ),
             (
                 &build_templated_text(
                     keys::TRAEFIK_SERVICE_PORT_LABEL_FORMAT,
-                    &[("{router}", &router)],
+                    &[(keys::ROUTER_PLACEHOLDER, &router)],
                 ),
                 Value::String(port.to_string()),
             ),

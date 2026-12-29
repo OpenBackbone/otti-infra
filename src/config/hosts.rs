@@ -1,9 +1,9 @@
 //! Instance and host parsing, IPv4 network helpers and native service endpoints.
 
 use super::fields::{
-    get_array_field, get_field, get_object, get_object_field, get_object_mut,
-    get_optional_array_field, get_optional_string_field, get_string_field, load_checked_document,
-    require_unique,
+    get_array_field, get_field, get_object, get_object_mut, get_optional_array_field,
+    get_optional_string_field, get_required_object_field, get_required_string_field,
+    load_checked_document, require_unique,
 };
 use super::references::get_native_services;
 use super::{BTreeMap, ConfigError, Map, Value, fail, keys};
@@ -146,7 +146,8 @@ pub(super) fn get_instance_networks(instance: &Value) -> BTreeMap<String, (u32, 
 /// Normalizes one validated host inventory block.
 fn parse_inventory(raw: &Value, context: &str) -> Result<Value, ConfigError> {
     let raw_object = get_object(raw, context)?;
-    let mut transport = get_object_field(raw_object, keys::TRANSPORT_KEY, context)?.clone();
+    let mut transport =
+        get_required_object_field(raw_object, keys::TRANSPORT_KEY, context)?.clone();
     if let Some(address) = transport.get(keys::ADDRESS_KEY).and_then(Value::as_str) {
         let canonical = IpAddr::from_str(address)
             .map(|parsed| parsed.to_string())
@@ -156,7 +157,7 @@ fn parse_inventory(raw: &Value, context: &str) -> Result<Value, ConfigError> {
     let mut normalized = Map::new();
     normalized.insert(
         keys::METADATA_KEY.to_string(),
-        get_object_field(raw_object, keys::METADATA_KEY, context)?
+        get_required_object_field(raw_object, keys::METADATA_KEY, context)?
             .clone()
             .into(),
     );
@@ -225,7 +226,7 @@ fn parse_native_service(service: &Value, context: &str) -> Result<Value, ConfigE
     );
     service_object.insert(
         keys::METADATA_KEY.to_string(),
-        get_object_field(&service_object.clone(), keys::METADATA_KEY, context)
+        get_required_object_field(&service_object.clone(), keys::METADATA_KEY, context)
             .map(|metadata| Value::Object(metadata.clone()))
             .unwrap_or_else(|_| Value::Object(Map::new())),
     );
@@ -581,7 +582,7 @@ fn get_host_identity(
     seen_ids: &mut HashSet<String>,
     seen_aliases: &mut HashSet<String>,
 ) -> Result<(String, Option<String>), ConfigError> {
-    let host_id = get_string_field(raw_object, keys::ID_KEY, context)?;
+    let host_id = get_required_string_field(raw_object, keys::ID_KEY, context)?;
     require_unique(seen_ids, &host_id, &format!("{context}.id"), "host id")?;
     let alias = get_optional_string_field(raw_object, keys::ALIAS_KEY);
     if let Some(alias_text) = &alias {

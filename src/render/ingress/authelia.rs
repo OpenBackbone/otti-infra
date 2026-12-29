@@ -24,8 +24,22 @@ pub fn group_subjects(groups: &[String]) -> Vec<Vec<String>> {
 pub fn oidc_authorization_policy_name(client: &Value) -> String {
     build_templated_text(
         keys::OIDC_POLICY_NAME_FORMAT,
-        &[("{client_id}", &get_string_field(client, keys::ID_KEY))],
+        &[(
+            keys::CLIENT_ID_PLACEHOLDER,
+            &get_string_field(client, keys::ID_KEY),
+        )],
     )
+}
+
+/// Builds one Authelia policy section with a default deny and its rules.
+fn build_deny_policy(rules: Value) -> Value {
+    build_object(vec![
+        (
+            keys::AUTHELIA_DEFAULT_POLICY_KEY,
+            Value::String(keys::POLICY_DENY.to_string()),
+        ),
+        (keys::AUTHELIA_RULES_KEY, rules),
+    ])
 }
 
 /// Builds deny-by-default OIDC policies restricted to each client's groups.
@@ -33,21 +47,16 @@ pub fn build_oidc_authorization_policies(clients: &[Value]) -> Value {
     let mut policies = Map::new();
     for client in clients {
         let groups = get_client_allow_groups(client);
+        let rules = Value::Array(vec![build_object(vec![
+            (
+                keys::AUTHELIA_POLICY_KEY,
+                Value::String(keys::POLICY_TWO_FACTOR.to_string()),
+            ),
+            (keys::AUTHELIA_SUBJECT_KEY, build_subjects_value(&groups)),
+        ])]);
         policies.insert(
             oidc_authorization_policy_name(client),
-            build_object(vec![
-                (
-                    "default_policy",
-                    Value::String(keys::POLICY_DENY.to_string()),
-                ),
-                (
-                    "rules",
-                    Value::Array(vec![build_object(vec![
-                        ("policy", Value::String(keys::POLICY_TWO_FACTOR.to_string())),
-                        ("subject", build_subjects_value(&groups)),
-                    ])]),
-                ),
-            ]),
+            build_deny_policy(rules),
         );
     }
     Value::Object(policies)
@@ -88,7 +97,7 @@ pub fn build_oidc_client(
     let route = route_by_name.get(route_name.as_str()).ok_or_else(|| {
         fail(build_templated_text(
             keys::MISSING_ROUTE_MESSAGE,
-            &[("{}", &route_name)],
+            &[(keys::MESSAGE_PLACEHOLDER, &route_name)],
         ))
     })?;
     let host = get_string_field(route, keys::HOSTNAME_KEY);
@@ -107,20 +116,20 @@ fn build_oidc_client_head(
 ) -> Map<String, Value> {
     let mut entry = Map::new();
     entry.insert(
-        "client_id".to_string(),
+        keys::OIDC_CLIENT_ID_KEY.to_string(),
         Value::String(client_id.to_string()),
     );
     entry.insert(
-        "client_name".to_string(),
+        keys::OIDC_CLIENT_NAME_KEY.to_string(),
         Value::String(get_string_field(client, keys::NAME_KEY)),
     );
     entry.insert(
-        "client_secret".to_string(),
+        keys::OIDC_CLIENT_SECRET_KEY.to_string(),
         get_field_value(client, keys::SECRET_HASH_KEY),
     );
-    entry.insert("public".to_string(), Value::Bool(false));
+    entry.insert(keys::PUBLIC_KEY.to_string(), Value::Bool(false));
     entry.insert(
-        "authorization_policy".to_string(),
+        keys::OIDC_AUTHORIZATION_POLICY_KEY.to_string(),
         Value::String(oidc_authorization_policy_name(client)),
     );
     entry.insert(
@@ -129,8 +138,8 @@ fn build_oidc_client_head(
     );
     if require_pkce {
         entry.insert(
-            "pkce_challenge_method".to_string(),
-            Value::String("S256".to_string()),
+            keys::OIDC_PKCE_CHALLENGE_METHOD_KEY.to_string(),
+            Value::String(keys::OIDC_PKCE_CHALLENGE_METHOD.to_string()),
         );
     }
     entry
@@ -146,14 +155,17 @@ fn append_oidc_client_tail(
     let redirect_path = get_string_field(client, keys::REDIRECT_PATH_KEY);
     let tail = [
         (
-            "redirect_uris",
+            keys::OIDC_REDIRECT_URIS_KEY,
             Value::Array(vec![Value::String(build_templated_text(
                 keys::OIDC_REDIRECT_URI_FORMAT,
-                &[("{host}", host), ("{redirect_path}", &redirect_path)],
+                &[
+                    (keys::HOST_PLACEHOLDER, host),
+                    (keys::REDIRECT_PATH_PLACEHOLDER, &redirect_path),
+                ],
             ))]),
         ),
         (
-            "scopes",
+            keys::OIDC_SCOPES_KEY,
             Value::Array(
                 keys::OIDC_SCOPES
                     .iter()
@@ -162,26 +174,33 @@ fn append_oidc_client_tail(
             ),
         ),
         (
-            "response_types",
-            Value::Array(vec![Value::String("code".to_string())]),
+            keys::OIDC_RESPONSE_TYPES_KEY,
+            Value::Array(vec![Value::String(
+                keys::OIDC_RESPONSE_TYPE_CODE.to_string(),
+            )]),
         ),
         (
-            "grant_types",
-            Value::Array(vec![Value::String("authorization_code".to_string())]),
+            keys::OIDC_GRANT_TYPES_KEY,
+            Value::Array(vec![Value::String(
+                keys::OIDC_GRANT_TYPE_AUTHORIZATION_CODE.to_string(),
+            )]),
         ),
         (
-            "access_token_signed_response_alg",
-            Value::String("none".to_string()),
+            keys::OIDC_ACCESS_TOKEN_SIGNED_RESPONSE_ALG_KEY,
+            Value::String(keys::OIDC_SIGNING_ALGORITHM_NONE.to_string()),
         ),
         (
-            "userinfo_signed_response_alg",
-            Value::String("none".to_string()),
+            keys::OIDC_USERINFO_SIGNED_RESPONSE_ALG_KEY,
+            Value::String(keys::OIDC_SIGNING_ALGORITHM_NONE.to_string()),
         ),
         (
-            "token_endpoint_auth_method",
-            Value::String("client_secret_basic".to_string()),
+            keys::OIDC_TOKEN_ENDPOINT_AUTH_METHOD_KEY,
+            Value::String(keys::OIDC_CLIENT_SECRET_BASIC.to_string()),
         ),
-        ("claims_policy", Value::String(client_id.to_string())),
+        (
+            keys::OIDC_CLAIMS_POLICY_KEY,
+            Value::String(client_id.to_string()),
+        ),
     ];
     for (key, value) in tail {
         entry.insert(key.to_string(), value);
@@ -200,46 +219,55 @@ fn build_authelia_head(config: &Config) -> Map<String, Value> {
     let routes = get_routes_value(config);
     let zone = get_string_field(&config.instance, keys::ZONE_KEY);
     let mut document = Map::new();
-    document.insert("server".to_string(), build_authelia_server());
+    document.insert(keys::SERVER_KEY.to_string(), build_authelia_server());
     document.insert(
-        "log".to_string(),
-        build_object(vec![("level", Value::String("info".to_string()))]),
+        keys::AUTHELIA_LOG_KEY.to_string(),
+        build_object(vec![(
+            keys::AUTHELIA_LEVEL_KEY,
+            Value::String(keys::AUTHELIA_LOG_LEVEL_INFO.to_string()),
+        )]),
     );
     document.insert(
-        "authentication_backend".to_string(),
+        keys::AUTHELIA_AUTHENTICATION_BACKEND_KEY.to_string(),
         build_authelia_auth_backend(),
     );
     document.insert(
-        "access_control".to_string(),
-        build_object(vec![
-            (
-                "default_policy",
-                Value::String(keys::POLICY_DENY.to_string()),
-            ),
-            ("rules", build_authelia_rules(config)),
-        ]),
+        keys::AUTHELIA_ACCESS_CONTROL_KEY.to_string(),
+        build_deny_policy(build_authelia_rules(config)),
     );
     document.insert(
-        "session".to_string(),
+        keys::AUTHELIA_SESSION_KEY.to_string(),
         build_authelia_session(&routes, &zone),
     );
     document.insert(
-        "storage".to_string(),
+        keys::AUTHELIA_STORAGE_KEY.to_string(),
         build_object(vec![(
-            "local",
+            keys::AUTHELIA_STORAGE_LOCAL_KEY,
             build_object(vec![(
-                "path",
-                Value::String("/config/state/db.sqlite3".to_string()),
+                keys::PATH_KEY,
+                Value::String(keys::AUTHELIA_STATE_DATABASE_PATH.to_string()),
             )]),
         )]),
     );
-    document.insert("notifier".to_string(), build_authelia_notifier(config));
     document.insert(
-        "regulation".to_string(),
+        keys::AUTHELIA_NOTIFIER_KEY.to_string(),
+        build_authelia_notifier(config),
+    );
+    document.insert(
+        keys::AUTHELIA_REGULATION_KEY.to_string(),
         build_object(vec![
-            ("max_retries", Value::from(5)),
-            ("find_time", Value::String("2m".to_string())),
-            ("ban_time", Value::String("10m".to_string())),
+            (
+                keys::AUTHELIA_MAX_RETRIES_KEY,
+                Value::from(keys::AUTHELIA_MAX_RETRIES),
+            ),
+            (
+                keys::AUTHELIA_FIND_TIME_KEY,
+                Value::String(keys::AUTHELIA_FIND_TIME.to_string()),
+            ),
+            (
+                keys::AUTHELIA_BAN_TIME_KEY,
+                Value::String(keys::AUTHELIA_BAN_TIME.to_string()),
+            ),
         ]),
     );
     document
@@ -248,20 +276,26 @@ fn build_authelia_head(config: &Config) -> Map<String, Value> {
 /// Builds the Authelia server section.
 fn build_authelia_server() -> Value {
     build_object(vec![
-        ("address", Value::String("tcp://0.0.0.0:9091/".to_string())),
         (
-            "endpoints",
+            keys::ADDRESS_KEY,
+            Value::String(keys::AUTHELIA_LISTEN_ADDRESS.to_string()),
+        ),
+        (
+            keys::AUTHELIA_ENDPOINTS_KEY,
             build_object(vec![(
-                "authz",
+                keys::AUTHELIA_AUTHZ_KEY,
                 build_object(vec![(
-                    "forward-auth",
+                    keys::AUTHELIA_FORWARD_AUTH_KEY,
                     build_object(vec![
-                        ("implementation", Value::String("ForwardAuth".to_string())),
                         (
-                            "authn_strategies",
+                            keys::AUTHELIA_IMPLEMENTATION_KEY,
+                            Value::String(keys::AUTHELIA_FORWARD_AUTH_IMPLEMENTATION.to_string()),
+                        ),
+                        (
+                            keys::AUTHELIA_AUTHN_STRATEGIES_KEY,
                             Value::Array(vec![build_object(vec![(
-                                "name",
-                                Value::String("CookieSession".to_string()),
+                                keys::NAME_KEY,
+                                Value::String(keys::AUTHELIA_COOKIE_SESSION_STRATEGY.to_string()),
                             )])]),
                         ),
                     ]),
@@ -275,14 +309,17 @@ fn build_authelia_server() -> Value {
 fn build_authelia_auth_backend() -> Value {
     build_object(vec![
         (
-            "password_reset",
-            build_object(vec![("disable", Value::Bool(true))]),
+            keys::AUTHELIA_PASSWORD_RESET_KEY,
+            build_object(vec![(keys::AUTHELIA_DISABLE_KEY, Value::Bool(true))]),
         ),
         (
-            "file",
+            keys::AUTHELIA_FILE_KEY,
             build_object(vec![
-                ("path", Value::String("/config/users.yml".to_string())),
-                ("watch", Value::Bool(true)),
+                (
+                    keys::PATH_KEY,
+                    Value::String(keys::AUTHELIA_USERS_PATH.to_string()),
+                ),
+                (keys::AUTHELIA_WATCH_KEY, Value::Bool(true)),
             ]),
         ),
     ])
@@ -292,31 +329,43 @@ fn build_authelia_auth_backend() -> Value {
 fn build_authelia_session(routes: &Value, zone: &str) -> Value {
     build_object(vec![
         (
-            "name",
+            keys::NAME_KEY,
             Value::String(get_string_field(routes, keys::SESSION_COOKIE_KEY)),
         ),
         (
-            "redis",
+            keys::AUTHELIA_REDIS_KEY,
             build_object(vec![(
-                "host",
-                Value::String("/run/redis/session.sock".to_string()),
+                keys::HOST_KEY,
+                Value::String(keys::AUTHELIA_REDIS_SESSION_SOCKET.to_string()),
             )]),
         ),
         (
-            "cookies",
+            keys::AUTHELIA_COOKIES_KEY,
             Value::Array(vec![build_object(vec![
-                ("domain", Value::String(zone.to_string())),
+                (keys::AUTHELIA_DOMAIN_KEY, Value::String(zone.to_string())),
                 (
-                    "authelia_url",
+                    keys::AUTHELIA_URL_KEY,
                     Value::String(build_templated_text(
                         keys::AUTHELIA_URL_FORMAT,
-                        &[("{zone}", zone)],
+                        &[(keys::ZONE_PLACEHOLDER, zone)],
                     )),
                 ),
-                ("same_site", Value::String("lax".to_string())),
-                ("expiration", Value::String("24h".to_string())),
-                ("inactivity", Value::String("4h".to_string())),
-                ("remember_me", Value::String("30d".to_string())),
+                (
+                    keys::AUTHELIA_SAME_SITE_KEY,
+                    Value::String(keys::AUTHELIA_SAME_SITE.to_string()),
+                ),
+                (
+                    keys::AUTHELIA_EXPIRATION_KEY,
+                    Value::String(keys::AUTHELIA_EXPIRATION.to_string()),
+                ),
+                (
+                    keys::AUTHELIA_INACTIVITY_KEY,
+                    Value::String(keys::AUTHELIA_INACTIVITY.to_string()),
+                ),
+                (
+                    keys::AUTHELIA_REMEMBER_ME_KEY,
+                    Value::String(keys::AUTHELIA_REMEMBER_ME.to_string()),
+                ),
             ])]),
         ),
     ])
@@ -328,7 +377,7 @@ fn build_authelia_notifier(config: &Config) -> Value {
     let is_configured = smtp.as_object().is_some_and(|object| !object.is_empty());
     match is_configured {
         true => build_object(vec![(
-            "smtp",
+            keys::AUTHELIA_SMTP_KEY,
             build_object(vec![
                 (keys::ADDRESS_KEY, get_field_value(&smtp, keys::ADDRESS_KEY)),
                 (
@@ -343,10 +392,10 @@ fn build_authelia_notifier(config: &Config) -> Value {
             ]),
         )]),
         false => build_object(vec![(
-            "filesystem",
+            keys::AUTHELIA_FILESYSTEM_KEY,
             build_object(vec![(
-                "filename",
-                Value::String("/config/state/notifications.log".to_string()),
+                keys::AUTHELIA_FILENAME_KEY,
+                Value::String(keys::AUTHELIA_NOTIFICATIONS_PATH.to_string()),
             )]),
         )]),
     }
@@ -355,13 +404,19 @@ fn build_authelia_notifier(config: &Config) -> Value {
 /// Appends the two-factor and deny rules of one domain and subject.
 fn append_access_rule_pair(rules: &mut Vec<Value>, domain: &str, subject: Value) {
     rules.push(build_object(vec![
-        ("domain", Value::String(domain.to_string())),
-        ("subject", subject),
-        ("policy", Value::String(keys::POLICY_TWO_FACTOR.to_string())),
+        (keys::AUTHELIA_DOMAIN_KEY, Value::String(domain.to_string())),
+        (keys::AUTHELIA_SUBJECT_KEY, subject),
+        (
+            keys::AUTHELIA_POLICY_KEY,
+            Value::String(keys::POLICY_TWO_FACTOR.to_string()),
+        ),
     ]));
     rules.push(build_object(vec![
-        ("domain", Value::String(domain.to_string())),
-        ("policy", Value::String(keys::POLICY_DENY.to_string())),
+        (keys::AUTHELIA_DOMAIN_KEY, Value::String(domain.to_string())),
+        (
+            keys::AUTHELIA_POLICY_KEY,
+            Value::String(keys::POLICY_DENY.to_string()),
+        ),
     ]));
 }
 
@@ -373,7 +428,7 @@ fn build_authelia_rules(config: &Config) -> Value {
         let owner = get_string_field(&config.instance, keys::OWNER_KEY);
         let subject = Value::String(build_templated_text(
             keys::USER_SUBJECT_FORMAT,
-            &[("{owner}", &owner)],
+            &[(keys::OWNER_PLACEHOLDER, &owner)],
         ));
         append_access_rule_pair(&mut rules, &host, subject);
     }
@@ -383,21 +438,24 @@ fn build_authelia_rules(config: &Config) -> Value {
     let zone = get_string_field(&config.instance, keys::ZONE_KEY);
     rules.push(build_object(vec![
         (
-            "domain",
+            keys::AUTHELIA_DOMAIN_KEY,
             Value::String(build_templated_text(
                 keys::ZONE_WILDCARD_FORMAT,
-                &[("{zone}", &zone)],
+                &[(keys::ZONE_PLACEHOLDER, &zone)],
             )),
         ),
         (
-            "subject",
+            keys::AUTHELIA_SUBJECT_KEY,
             Value::String(format!(
                 "{}{}",
                 keys::GROUP_SUBJECT_PREFIX,
                 keys::ADMIN_GROUP
             )),
         ),
-        ("policy", Value::String(keys::POLICY_TWO_FACTOR.to_string())),
+        (
+            keys::AUTHELIA_POLICY_KEY,
+            Value::String(keys::POLICY_TWO_FACTOR.to_string()),
+        ),
     ]));
     Value::Array(rules)
 }
@@ -428,9 +486,9 @@ fn append_oidc_identity_providers(
     }
     let route_by_name = build_route_by_name(config);
     document.insert(
-        "identity_providers".to_string(),
+        keys::AUTHELIA_IDENTITY_PROVIDERS_KEY.to_string(),
         build_object(vec![(
-            "oidc",
+            keys::AUTHELIA_OIDC_KEY,
             build_oidc_provider_document(&clients, &route_by_name)?,
         )]),
     );
@@ -455,11 +513,14 @@ fn build_oidc_provider_document(
         ),
         (keys::OIDC_JWKS_KEY, build_oidc_jwks()),
         (
-            "authorization_policies",
+            keys::AUTHELIA_AUTHORIZATION_POLICIES_KEY,
             build_oidc_authorization_policies(clients),
         ),
-        ("clients", Value::Array(oidc_clients)),
-        ("claims_policies", build_claims_policies(clients)),
+        (keys::AUTHELIA_CLIENTS_KEY, Value::Array(oidc_clients)),
+        (
+            keys::AUTHELIA_CLAIMS_POLICIES_KEY,
+            build_claims_policies(clients),
+        ),
     ]))
 }
 
@@ -518,8 +579,8 @@ fn build_claims_policies(clients: &[Value]) -> Value {
         policies.insert(
             get_string_field(client, keys::ID_KEY),
             build_object(vec![
-                ("id_token", Value::Array(claims.clone())),
-                ("access_token", Value::Array(claims)),
+                (keys::OIDC_ID_TOKEN_KEY, Value::Array(claims.clone())),
+                (keys::OIDC_ACCESS_TOKEN_KEY, Value::Array(claims)),
             ]),
         );
     }

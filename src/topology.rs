@@ -159,7 +159,7 @@ fn build_ingress_target_map(config: &Config) -> BTreeMap<String, Target> {
                     kind: keys::TARGET_KIND_INGRESS.to_string(),
                     name: component.to_string(),
                     host_id: host_id.to_string(),
-                    host_alias: get_host_alias(host),
+                    host_alias: get_optional_host_alias(host),
                     group: Some(group.to_string()),
                     mode: keys::WORKLOAD_MODE_PIPELINE.to_string(),
                 },
@@ -183,14 +183,14 @@ fn build_workload_target(config: &Config, project: &str) -> Target {
         kind: keys::TARGET_KIND_WORKLOAD.to_string(),
         name: project.to_string(),
         host_id: host_id.clone(),
-        host_alias: get_host_alias(host),
+        host_alias: get_optional_host_alias(host),
         group: None,
         mode,
     }
 }
 
 /// Returns the alias of one host document, when it declares one.
-fn get_host_alias(host: &Value) -> Option<String> {
+fn get_optional_host_alias(host: &Value) -> Option<String> {
     host.as_object()
         .and_then(|object| get_optional_string_field(object, keys::ALIAS_KEY))
 }
@@ -289,6 +289,18 @@ pub(crate) fn normalize_changed_path(value: &str, repository_root: Option<&Path>
         }
     }
     path
+}
+
+/// Returns the repository root that changed paths are relative to.
+///
+/// A bare relative config directory such as `config` has an empty parent,
+/// which names the working directory the paths were given from.
+pub fn get_repository_root(config: &Path) -> Option<PathBuf> {
+    match config.parent() {
+        Some(parent) if parent.as_os_str().is_empty() => std::env::current_dir().ok(),
+        Some(parent) => Some(parent.to_path_buf()),
+        None => None,
+    }
 }
 
 /// Resolves a repository root once for changed-path normalization.

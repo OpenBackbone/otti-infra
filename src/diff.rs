@@ -17,6 +17,17 @@ pub fn decode_text_lines(data: &[u8]) -> Vec<String> {
     split_python_lines(&text)
 }
 
+/// Splits changed-path stdin text on the Python engine's line boundaries.
+///
+/// Python `splitlines` also breaks on a bare carriage return, which Rust
+/// `str::lines` misses; the empty pieces a `\r\n` pair yields are filtered
+/// out during changed-path normalization.
+pub fn split_changed_lines(text: &str) -> Vec<String> {
+    text.split(|character: char| keys::CHANGED_PATH_LINE_BREAKS.contains(&character))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Splits text the way Python `str.splitlines(True)` does.
 fn split_python_lines(text: &str) -> Vec<String> {
     let mut lines = Vec::new();

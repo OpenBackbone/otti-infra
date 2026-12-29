@@ -87,7 +87,7 @@ pub(super) fn get_field<'a>(
 }
 
 /// Returns one required field as an object.
-pub(super) fn get_object_field<'a>(
+pub(super) fn get_required_object_field<'a>(
     object: &'a Map<String, Value>,
     key: &str,
     context: &str,
@@ -96,7 +96,7 @@ pub(super) fn get_object_field<'a>(
 }
 
 /// Returns one required field as text.
-pub(super) fn get_string_field(
+pub(super) fn get_required_string_field(
     object: &Map<String, Value>,
     key: &str,
     context: &str,

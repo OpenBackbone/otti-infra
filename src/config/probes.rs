@@ -2,7 +2,7 @@
 
 use super::fields::{
     get_array_field, get_object, get_optional_array_field, get_optional_string_field,
-    get_string_field, load_checked_document,
+    get_required_string_field, load_checked_document,
 };
 use super::{BTreeMap, ConfigError, Map, Path, Value, fail, keys};
 use std::collections::HashSet;
@@ -319,7 +319,7 @@ fn parse_probe(
 ) -> Result<Value, ConfigError> {
     let prefix = format!("{}: {}[{index}]", path.display(), keys::PROBES_JSON_PATH);
     let mut probe = get_object(raw, &prefix)?.clone();
-    let service = get_string_field(&probe, keys::SERVICE_KEY, &prefix)?;
+    let service = get_required_string_field(&probe, keys::SERVICE_KEY, &prefix)?;
     if let Some(internal) = parse_internal_target_probe(&probe) {
         return Ok(internal);
     }
@@ -334,9 +334,9 @@ fn parse_probe(
             workloads,
         )?,
         None => {
-            let host_id = get_string_field(&probe, keys::HOST_KEY, &prefix)?;
+            let host_id = get_required_string_field(&probe, keys::HOST_KEY, &prefix)?;
             let port = probe.get(keys::PORT_KEY).cloned().unwrap_or(Value::Null);
-            let module = get_string_field(&probe, keys::MODULE_KEY, &prefix)?;
+            let module = get_required_string_field(&probe, keys::MODULE_KEY, &prefix)?;
             (host_id, port, module)
         }
     };

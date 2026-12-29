@@ -1,6 +1,7 @@
 //! Shared text, template, whitespace, repr and OS error helpers.
 
 use crate::constant as keys;
+use std::path::{Component, Path, PathBuf};
 
 /// Applies named replacements to a Python-style format template.
 ///
@@ -113,4 +114,26 @@ fn append_python_escape(repr: &mut String, character: char) {
         value => format!("{}{:08x}", keys::BYTE_ESCAPE_LONG_UNICODE_PREFIX, value),
     };
     repr.push_str(&escaped);
+}
+
+/// Returns the `pathlib.Path` spelling of one CLI path for display.
+///
+/// Rebuilding from components drops `.` segments and trailing separators,
+/// matching what Python prints for the same command-line paths.
+pub fn get_normalized_display_path(path: &Path) -> String {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::RootDir => normalized.push(keys::PATH_SEPARATOR),
+            Component::Prefix(prefix) => normalized.push(prefix.as_os_str()),
+            Component::ParentDir => normalized.push(Component::ParentDir.as_os_str()),
+            Component::Normal(part) => normalized.push(part),
+        }
+    }
+    if normalized.as_os_str().is_empty() {
+        keys::DOT.to_string()
+    } else {
+        normalized.display().to_string()
+    }
 }

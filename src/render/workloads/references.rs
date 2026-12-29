@@ -174,7 +174,9 @@ fn resolve_host_field(host: &Value, field: &str, context: &str) -> Result<String
 }
 
 /// Resolves one `{host...}` template reference.
-fn resolve_host_reference(reference: &TemplateReference<'_>) -> Result<String, ConfigError> {
+fn resolve_template_host_reference(
+    reference: &TemplateReference<'_>,
+) -> Result<String, ConfigError> {
     let host = match reference.config.hosts_by_id.get(reference.name) {
         Some(host) => host,
         None => {
@@ -268,7 +270,7 @@ fn resolve_namespaced_reference(
         context,
     };
     match namespace {
-        keys::HOST_KEY => resolve_host_reference(&reference),
+        keys::HOST_KEY => resolve_template_host_reference(&reference),
         keys::WORKLOAD_KEY => resolve_workload_reference(&reference),
         keys::TEMPLATE_ROLE_NAMESPACE => resolve_role_reference(&reference),
         keys::ROUTE_KEY => resolve_route_reference(&reference),

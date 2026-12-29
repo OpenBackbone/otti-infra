@@ -35,22 +35,30 @@ pub fn traefik_management_route(config: &Config) -> Option<Value> {
         .cloned()
 }
 
+/// Builds the Traefik host rule for one hostname.
+pub(super) fn build_traefik_host_rule(host: &str) -> String {
+    build_templated_text(
+        keys::TRAEFIK_HOST_RULE_FORMAT,
+        &[(keys::HOST_PLACEHOLDER, host)],
+    )
+}
+
 /// Renders the fixed Traefik edge listener configuration.
 pub fn render_traefik_edge(config: &Config) -> Result<String, ConfigError> {
     let edge_ip = edge_mesh_ip(config)?;
     let document = build_object(vec![(
-        "http",
+        keys::TRAEFIK_HTTP_KEY,
         build_object(vec![(
-            "middlewares",
+            keys::TRAEFIK_MIDDLEWARES_KEY,
             build_object(vec![(
-                "public-edge",
+                keys::TRAEFIK_PUBLIC_EDGE_MIDDLEWARE,
                 build_object(vec![(
-                    "ipAllowList",
+                    keys::TRAEFIK_IP_ALLOW_LIST_KEY,
                     build_object(vec![(
-                        "sourceRange",
+                        keys::TRAEFIK_SOURCE_RANGE_KEY,
                         Value::Array(vec![Value::String(build_templated_text(
                             keys::TRAEFIK_EDGE_SOURCE_RANGE_FORMAT,
-                            &[("{edge_ip}", &edge_ip)],
+                            &[(keys::EDGE_IP_PLACEHOLDER, &edge_ip)],
                         ))]),
                     )]),
                 )]),
@@ -66,18 +74,26 @@ pub fn render_traefik_dashboard(config: &Config) -> Result<Option<String>, Confi
         return Ok(None);
     };
     let host = get_string_field(&route, keys::HOSTNAME_KEY);
-    let rule = build_templated_text(keys::TRAEFIK_DASHBOARD_RULE_FORMAT, &[("{host}", &host)]);
+    let rule = build_templated_text(
+        keys::TRAEFIK_DASHBOARD_RULE_FORMAT,
+        &[(keys::HOST_PLACEHOLDER, &host)],
+    );
     let router = build_object(vec![
         (
-            "entryPoints",
-            Value::Array(vec![Value::String("management".to_string())]),
+            keys::TRAEFIK_ENTRY_POINTS_KEY,
+            Value::Array(vec![Value::String(
+                keys::TRAEFIK_MANAGEMENT_ENTRYPOINT.to_string(),
+            )]),
         ),
-        ("rule", Value::String(rule)),
-        ("service", Value::String("api@internal".to_string())),
+        (keys::TRAEFIK_RULE_KEY, Value::String(rule)),
+        (
+            keys::SERVICE_KEY,
+            Value::String(keys::TRAEFIK_DASHBOARD_API_SERVICE.to_string()),
+        ),
     ]);
     let routers = build_object(vec![(keys::TRAEFIK_MANAGEMENT_ROUTER, router)]);
-    let http = build_object(vec![("routers", routers)]);
-    let document = build_object(vec![("http", http)]);
+    let http = build_object(vec![(keys::TRAEFIK_ROUTERS_KEY, routers)]);
+    let document = build_object(vec![(keys::TRAEFIK_HTTP_KEY, http)]);
     Ok(Some(yaml_document_text(&document)?))
 }
 
@@ -90,25 +106,25 @@ pub fn render_traefik_compose_override(config: &Config) -> Result<Option<String>
     let via = build_templated_text(
         keys::TRAEFIK_VIA_FORMAT,
         &[
-            ("{edge_host}", &edge_host),
-            ("{caddy}", keys::CADDY_NODE),
-            ("{authelia}", keys::AUTHELIA_NODE),
+            (keys::EDGE_HOST_PLACEHOLDER, &edge_host),
+            (keys::CADDY_PLACEHOLDER, keys::CADDY_NODE),
+            (keys::AUTHELIA_PLACEHOLDER, keys::AUTHELIA_NODE),
         ],
     );
     let labels = build_object(vec![
         (
-            "io.otti.route.traefik.host",
+            keys::TRAEFIK_ROUTE_HOST_LABEL,
             Value::String(get_string_field(&route, keys::HOSTNAME_KEY)),
         ),
-        ("io.otti.route.traefik.via", Value::String(via)),
+        (keys::TRAEFIK_ROUTE_VIA_LABEL, Value::String(via)),
         (
-            "io.otti.route.traefik.note",
+            keys::TRAEFIK_ROUTE_NOTE_LABEL,
             Value::String(keys::TRAEFIK_ROUTE_NOTE.to_string()),
         ),
     ]);
-    let service = build_object(vec![("labels", labels)]);
-    let services = build_object(vec![("traefik", service)]);
-    let document = build_object(vec![("services", services)]);
+    let service = build_object(vec![(keys::LABELS_KEY, labels)]);
+    let services = build_object(vec![(keys::TRAEFIK_SERVICE_NAME, service)]);
+    let document = build_object(vec![(keys::SERVICES_KEY, services)]);
     Ok(Some(yaml_document_text(&document)?))
 }
 
@@ -129,37 +145,39 @@ pub fn render_traefik_route(config: &Config, route: &Value) -> Result<String, Co
     let host = get_string_field(route, keys::HOSTNAME_KEY);
     let url = route_target_url(config, route)?;
     let document = build_object(vec![(
-        "http",
+        keys::TRAEFIK_HTTP_KEY,
         build_object(vec![
             (
-                "routers",
+                keys::TRAEFIK_ROUTERS_KEY,
                 build_object(vec![(
                     &host,
                     build_object(vec![
                         (
-                            "rule",
-                            Value::String(build_templated_text(
-                                keys::TRAEFIK_HOST_RULE_FORMAT,
-                                &[("{host}", &host)],
-                            )),
+                            keys::TRAEFIK_RULE_KEY,
+                            Value::String(build_traefik_host_rule(&host)),
                         ),
                         (
-                            "entryPoints",
-                            Value::Array(vec![Value::String("ingress".to_string())]),
+                            keys::TRAEFIK_ENTRY_POINTS_KEY,
+                            Value::Array(vec![Value::String(
+                                keys::TRAEFIK_INGRESS_ENTRYPOINT.to_string(),
+                            )]),
                         ),
-                        ("service", Value::String(host.clone())),
+                        (keys::SERVICE_KEY, Value::String(host.clone())),
                     ]),
                 )]),
             ),
             (
-                "services",
+                keys::SERVICES_KEY,
                 build_object(vec![(
                     &host,
                     build_object(vec![(
-                        "loadBalancer",
+                        keys::TRAEFIK_LOAD_BALANCER_KEY,
                         build_object(vec![(
-                            "servers",
-                            Value::Array(vec![build_object(vec![("url", Value::String(url))])]),
+                            keys::TRAEFIK_SERVERS_KEY,
+                            Value::Array(vec![build_object(vec![(
+                                keys::TRAEFIK_URL_KEY,
+                                Value::String(url),
+                            )])]),
                         )]),
                     )]),
                 )]),
@@ -179,24 +197,30 @@ pub fn render_traefik_env(config: &Config) -> Result<String, ConfigError> {
         keys::RENDERED_COMMENT.to_string(),
         build_templated_text(
             keys::INGRESS_BIND_IP_FORMAT,
-            &[("{routing_ip}", &routing_ip)],
+            &[(keys::ROUTING_IP_PLACEHOLDER, &routing_ip)],
         ),
-        build_templated_text(keys::INGRESS_EDGE_IP_FORMAT, &[("{edge_ip}", &edge_ip)]),
+        build_templated_text(
+            keys::INGRESS_EDGE_IP_FORMAT,
+            &[(keys::EDGE_IP_PLACEHOLDER, &edge_ip)],
+        ),
         build_templated_text(
             keys::INGRESS_EDGE_HOST_FORMAT,
-            &[("{edge_host_id}", &edge_host_id)],
+            &[(keys::EDGE_HOST_ID_PLACEHOLDER, &edge_host_id)],
         ),
     ];
     if let Some(management) = traefik_management_route(config) {
         lines.push(build_templated_text(
             keys::TRAEFIK_HOST_ENV_FORMAT,
-            &[("{host}", &get_string_field(&management, keys::HOSTNAME_KEY))],
+            &[(
+                keys::HOST_PLACEHOLDER,
+                &get_string_field(&management, keys::HOSTNAME_KEY),
+            )],
         ));
     }
     lines.push(build_templated_text(
         keys::INGRESS_MANAGED_LABEL_FORMAT,
         &[(
-            "{label}",
+            keys::LABEL_PLACEHOLDER,
             &get_string_field(&routes, keys::TRAEFIK_LABEL_KEY),
         )],
     ));
