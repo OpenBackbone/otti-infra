@@ -454,3 +454,13 @@ pub const WORKFLOW_TEST_QUOTED_WORKFLOW_NAME: &str = "deploy%20workflow.yml";
 pub const WORKFLOW_TEST_QUOTABLE_REPOSITORY: &str = "own er/repo";
 /// Quoted form of the quotable repository in workflow dispatcher tests.
 pub const WORKFLOW_TEST_QUOTED_REPOSITORY: &str = "own%20er/repo";
+/// Run id returned by the fake apply dispatcher in serve tests.
+pub const SERVE_TEST_APPLY_RUN_ID: &str = "run-42";
+/// Stale plan digest presented by the serve apply conflict test.
+pub const SERVE_TEST_APPLY_STALE_PLAN_ID: &str = "stale-plan";
+/// Dispatch failure text of the failing fake apply dispatcher.
+pub const SERVE_TEST_APPLY_DISPATCH_ERROR: &str = "dispatch boom";
+/// Poll attempts while waiting for a background apply outcome in tests.
+pub const SERVE_TEST_APPLY_WAIT_ATTEMPTS: u32 = 180;
+/// Poll delay while waiting for a background apply outcome in tests.
+pub const SERVE_TEST_APPLY_WAIT_DELAY_MILLIS: u64 = 10;

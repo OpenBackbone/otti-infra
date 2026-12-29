@@ -330,7 +330,7 @@ impl OttiClient {
                 ],
             ))
         })?;
-        if response.status == keys::OTTI_CONFLICT_STATUS {
+        if response.status == keys::HTTP_CONFLICT_STATUS {
             let detail = self.build_error_detail(&response.body, Some(response.status));
             return Err(OttiError::new_conflict(build_templated_text(
                 keys::OTTI_CONFLICT_MESSAGE,
