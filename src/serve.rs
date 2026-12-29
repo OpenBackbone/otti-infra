@@ -11,9 +11,9 @@ use crate::config::{Config, load_config};
 use crate::constant as keys;
 use crate::diff::unified_file_diff;
 use crate::drift::fetch_graph_nodes;
-use crate::error::ServeError;
+use crate::error::{OpLogError, ServeError};
 use crate::git_sync::GitSync;
-use crate::op_log::{OpLog, OpLogRecord, build_hex_digest};
+use crate::op_log::{OpLog, OpLogEntry, OpLogRecord, build_hex_digest};
 use crate::otti_client::{HttpResponse, UreqHttpRequester};
 use crate::render_emitters::{RenderedOutputs, build_templated_text, render_all};
 use crate::teardown::DataDisposition;
@@ -151,6 +151,12 @@ pub struct ServeState {
     /// Shared behind a mutex so background polling threads can record
     /// a succeeded run while requests keep borrowing the state.
     pub applied_labels: Arc<Mutex<BTreeSet<String>>>,
+    /// Whether one apply execution owns the apply lifecycle.
+    ///
+    /// The execute handler takes the slot before reading the applied
+    /// snapshot and the poll thread holds it until the terminal record,
+    /// so executions serialize instead of completing out of order.
+    pub apply_in_progress: Arc<Mutex<bool>>,
 }
 
 /// Handles one request against the service state and returns the response.
@@ -331,6 +337,60 @@ struct ApplyRunPoll {
     removals: Vec<String>,
     /// Seconds between polls; zero polls without waiting.
     poll_interval_seconds: u64,
+    /// Execution slot held until the terminal outcome is recorded.
+    _apply_permit: ApplyPermit,
+}
+
+/// Ownership token of the apply execution slot.
+///
+/// Dropping the permit frees the slot for the next execution; the
+/// background poll owns it until the terminal outcome is recorded.
+struct ApplyPermit {
+    /// Shared slot flag released on drop.
+    slot: Arc<Mutex<bool>>,
+}
+
+impl Drop for ApplyPermit {
+    fn drop(&mut self) {
+        let mut taken = self.slot.lock().expect("apply lock");
+        *taken = false;
+    }
+}
+
+/// Takes the apply execution slot, when no execution owns it.
+fn take_apply_permit(state: &ServeState) -> Option<ApplyPermit> {
+    let mut taken = state.apply_in_progress.lock().expect("apply lock");
+    match *taken {
+        true => None,
+        false => {
+            *taken = true;
+            Some(ApplyPermit {
+                slot: Arc::clone(&state.apply_in_progress),
+            })
+        }
+    }
+}
+
+/// Reports one post-dispatch op log append failure on stderr.
+///
+/// The run already exists, so the failure cannot fail the request; it
+/// is surfaced instead of silently dropped.
+fn surface_apply_record_failure(error: &OpLogError) {
+    eprintln!(
+        "{}",
+        build_templated_text(
+            keys::SERVE_APPLY_RECORD_FAILED_MESSAGE,
+            &[(keys::ERROR_PLACEHOLDER, &error.0)],
+        )
+    );
+}
+
+/// Appends one apply record after dispatch, surfacing a failure.
+fn append_apply_record_or_surface(op_log: &OpLog, record: &OpLogRecord) {
+    match op_log.append(record) {
+        Ok(_entry) => {}
+        Err(error) => surface_apply_record_failure(&error),
+    }
 }
 
 /// Builds the response of a plan-bound apply request.
@@ -345,27 +405,79 @@ fn build_apply_response(state: &ServeState, request: &ServeHttpRequest) -> HttpR
         Ok(parsed) => parsed,
         Err(response) => return response,
     };
+    match &parsed.plan_id {
+        None => build_apply_preview_response_for(state, &parsed),
+        Some(_plan_id) => build_apply_execution_response(state, &parsed),
+    }
+}
+
+/// Builds the current plan and its target labels for one parsed request.
+fn build_current_apply_plan(
+    state: &ServeState,
+    parsed: &ApplyRequest,
+) -> Result<(ApplyPlan, Vec<String>), HttpResponse> {
     let applied = get_applied_snapshot(state);
-    let plan = match build_apply_plan(
+    match build_apply_plan(
         &state.config,
         &parsed.selection,
         &applied,
         &state.arguments.reference,
         parsed.data_disposition,
     ) {
-        Ok(plan) => plan,
-        Err(error) => {
-            return build_error_response(keys::HTTP_ERROR_STATUS_MINIMUM, &error.0);
+        Ok(plan) => {
+            let target_labels: Vec<String> = plan.targets.iter().map(get_target_label).collect();
+            Ok((plan, target_labels))
+        }
+        Err(error) => Err(build_error_response(
+            keys::HTTP_ERROR_STATUS_MINIMUM,
+            &error.0,
+        )),
+    }
+}
+
+/// Returns the decision response when removals lack a disposition.
+fn get_apply_decision_response(plan: &ApplyPlan) -> Option<HttpResponse> {
+    match plan.data_disposition.is_none() && !plan.removals.is_empty() {
+        true => Some(build_decision_required_response(plan)),
+        false => None,
+    }
+}
+
+/// Builds the preview response of one parsed apply request.
+fn build_apply_preview_response_for(state: &ServeState, parsed: &ApplyRequest) -> HttpResponse {
+    let (plan, target_labels) = match build_current_apply_plan(state, parsed) {
+        Ok(pair) => pair,
+        Err(response) => return response,
+    };
+    match get_apply_decision_response(&plan) {
+        Some(response) => response,
+        None => build_apply_preview_response(&plan, &target_labels),
+    }
+}
+
+/// Builds the execution response of one parsed apply request.
+///
+/// The execution slot is taken before the applied snapshot is read and
+/// owned by the background poll until its terminal record, so concurrent
+/// executions serialize instead of validating the same snapshot.
+fn build_apply_execution_response(state: &ServeState, parsed: &ApplyRequest) -> HttpResponse {
+    let permit = match take_apply_permit(state) {
+        Some(permit) => permit,
+        None => {
+            return build_error_response(
+                keys::HTTP_CONFLICT_STATUS,
+                keys::SERVE_APPLY_IN_PROGRESS_MESSAGE,
+            );
         }
     };
-    let target_labels: Vec<String> = plan.targets.iter().map(get_target_label).collect();
-    if plan.data_disposition.is_none() && !plan.removals.is_empty() {
-        return build_decision_required_response(&plan);
-    }
-    let presented_plan_id = match &parsed.plan_id {
-        None => return build_apply_preview_response(&plan, &target_labels),
-        Some(plan_id) => plan_id.clone(),
+    let (plan, target_labels) = match build_current_apply_plan(state, parsed) {
+        Ok(pair) => pair,
+        Err(response) => return response,
     };
+    if let Some(response) = get_apply_decision_response(&plan) {
+        return response;
+    }
+    let presented_plan_id = parsed.plan_id.clone().unwrap_or_default();
     if presented_plan_id != plan.plan_id {
         return build_error_response(
             keys::HTTP_CONFLICT_STATUS,
@@ -420,25 +532,31 @@ fn build_apply_response(state: &ServeState, request: &ServeHttpRequest) -> HttpR
     };
     match dispatcher.dispatch(&workflow, &plan.reference, &inputs) {
         Err(error) => {
-            let _ = state.op_log.append(&build_apply_op_log_record(
-                &plan.plan_id,
-                &plan.reference,
-                &target_labels,
-                &plan.removals,
-                keys::SERVE_RESULT_FAILED,
-                None,
-            ));
+            append_apply_record_or_surface(
+                &state.op_log,
+                &build_apply_op_log_record(
+                    &plan.plan_id,
+                    &plan.reference,
+                    &target_labels,
+                    &plan.removals,
+                    keys::SERVE_RESULT_FAILED,
+                    None,
+                ),
+            );
             build_error_response(keys::HTTP_BAD_GATEWAY_STATUS, &error.0)
         }
         Ok(run) => {
-            let _ = state.op_log.append(&build_apply_op_log_record(
-                &plan.plan_id,
-                &plan.reference,
-                &target_labels,
-                &plan.removals,
-                keys::SERVE_RESULT_DISPATCHED,
-                Some(&run.id),
-            ));
+            append_apply_record_or_surface(
+                &state.op_log,
+                &build_apply_op_log_record(
+                    &plan.plan_id,
+                    &plan.reference,
+                    &target_labels,
+                    &plan.removals,
+                    keys::SERVE_RESULT_DISPATCHED,
+                    Some(&run.id),
+                ),
+            );
             let poll = ApplyRunPoll {
                 dispatcher,
                 op_log: Arc::clone(&state.op_log),
@@ -449,6 +567,7 @@ fn build_apply_response(state: &ServeState, request: &ServeHttpRequest) -> HttpR
                 target_labels: target_labels.clone(),
                 removals: plan.removals.clone(),
                 poll_interval_seconds: state.arguments.poll_interval_seconds,
+                _apply_permit: permit,
             };
             std::thread::spawn(move || poll_apply_run(poll));
             build_apply_accepted_response(&plan, &target_labels, &run.id)
@@ -712,19 +831,23 @@ fn build_apply_op_log_record(
 
 /// Polls one dispatched run until it finishes or polling is exhausted.
 ///
-/// A succeeded run records its targets as applied and drops its
-/// removals; every other outcome leaves the applied set untouched.
+/// A succeeded run appends its durable outcome record first and only
+/// then records its targets as applied; every other outcome leaves the
+/// applied set untouched. The execution permit is held until the
+/// terminal record, so executions never complete out of order.
 fn poll_apply_run(poll: ApplyRunPoll) {
     let mut attempt = 0;
     loop {
         match poll.dispatcher.get_run_status(&poll.run) {
             Ok(WorkflowRunStatus::Succeeded) => {
-                record_applied_labels(&poll);
-                append_apply_poll_record(&poll, keys::SERVE_RESULT_SUCCEEDED);
+                match append_apply_poll_record(&poll, keys::SERVE_RESULT_SUCCEEDED) {
+                    Ok(_entry) => record_applied_labels(&poll),
+                    Err(error) => surface_apply_record_failure(&error),
+                }
                 return;
             }
             Ok(WorkflowRunStatus::Failed | WorkflowRunStatus::Cancelled) => {
-                append_apply_poll_record(&poll, keys::SERVE_RESULT_FAILED);
+                append_apply_failed_poll_record(&poll);
                 return;
             }
             Ok(WorkflowRunStatus::Queued | WorkflowRunStatus::Running) => {}
@@ -732,7 +855,7 @@ fn poll_apply_run(poll: ApplyRunPoll) {
         }
         attempt += 1;
         if attempt >= keys::SERVE_POLL_MAXIMUM_ATTEMPTS {
-            append_apply_poll_record(&poll, keys::SERVE_RESULT_FAILED);
+            append_apply_failed_poll_record(&poll);
             return;
         }
         if poll.poll_interval_seconds > 0 {
@@ -741,19 +864,24 @@ fn poll_apply_run(poll: ApplyRunPoll) {
     }
 }
 
-/// Appends one outcome record of a background run poll, best effort.
-///
-/// The run is already dispatched, so a log failure must not mask its
-/// outcome; the applied labels still record a succeeded run.
-fn append_apply_poll_record(poll: &ApplyRunPoll, result: &str) {
-    let _ = poll.op_log.append(&build_apply_op_log_record(
+/// Appends one poll outcome record, returning any append failure.
+fn append_apply_poll_record(poll: &ApplyRunPoll, result: &str) -> Result<OpLogEntry, OpLogError> {
+    poll.op_log.append(&build_apply_op_log_record(
         &poll.plan_id,
         &poll.reference,
         &poll.target_labels,
         &poll.removals,
         result,
         Some(&poll.run.id),
-    ));
+    ))
+}
+
+/// Appends the failed poll record, surfacing an append failure.
+fn append_apply_failed_poll_record(poll: &ApplyRunPoll) {
+    match append_apply_poll_record(poll, keys::SERVE_RESULT_FAILED) {
+        Ok(_entry) => {}
+        Err(error) => surface_apply_record_failure(&error),
+    }
 }
 
 /// Records one succeeded run in the shared applied label set.
@@ -792,12 +920,20 @@ fn format_serve_timestamp(total_seconds: u64) -> String {
         / keys::SERVE_TIMESTAMP_YEAR_DAYS;
     let year = year_of_era + era * keys::SERVE_TIMESTAMP_YEARS_PER_ERA;
     let day_of_year = day_of_era
-        - (keys::SERVE_TIMESTAMP_YEAR_DAYS * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_prime = (5 * day_of_year + 2) / keys::SERVE_TIMESTAMP_MONTH_BLOCK_DAYS;
-    let day = day_of_year - (keys::SERVE_TIMESTAMP_MONTH_BLOCK_DAYS * month_prime + 2) / 5 + 1;
+        - (keys::SERVE_TIMESTAMP_YEAR_DAYS * year_of_era
+            + year_of_era / keys::SERVE_TIMESTAMP_LEAP_CYCLE_YEARS
+            - year_of_era / keys::SERVE_TIMESTAMP_CENTURY_YEARS);
+    let month_prime = (keys::SERVE_TIMESTAMP_MONTH_BLOCK_MONTHS * day_of_year
+        + keys::SERVE_TIMESTAMP_MONTH_BLOCK_OFFSET)
+        / keys::SERVE_TIMESTAMP_MONTH_BLOCK_DAYS;
+    let day = day_of_year
+        - (keys::SERVE_TIMESTAMP_MONTH_BLOCK_DAYS * month_prime
+            + keys::SERVE_TIMESTAMP_MONTH_BLOCK_OFFSET)
+            / keys::SERVE_TIMESTAMP_MONTH_BLOCK_MONTHS
+        + 1;
     let month = match month_prime {
-        10 | 11 => month_prime - 9,
-        _month_prime => month_prime + 3,
+        10 | 11 => month_prime - keys::SERVE_TIMESTAMP_MONTH_PRIME_YEAR_END_OFFSET,
+        _month_prime => month_prime + keys::SERVE_TIMESTAMP_MONTH_PRIME_OFFSET,
     };
     let year = match month {
         1 | 2 => year + 1,
@@ -1511,8 +1647,11 @@ fn get_reason_phrase(status: u16) -> &'static str {
 
 /// Builds the plan of one apply request against the applied labels.
 ///
-/// Removed targets become teardown removals; the caller decides their
-/// explicit data disposition before accepting the plan.
+/// Removed targets become teardown removals: applied labels no declared
+/// target accounts for. The declared set is the full topology, not the
+/// requested selection, so applying a subset never classifies the rest
+/// as removals. The caller decides the removals' explicit data
+/// disposition before accepting the plan.
 pub fn build_apply_plan(
     config: &Config,
     selection: &TargetSelection,
@@ -1521,7 +1660,9 @@ pub fn build_apply_plan(
     data_disposition: Option<DataDisposition>,
 ) -> Result<ApplyPlan, ServeError> {
     let targets = resolve_targets(config, selection).map_err(|error| ServeError(error.0))?;
-    let declared: BTreeSet<String> = targets.iter().map(get_target_label).collect();
+    let declared_targets = resolve_targets(config, &build_declared_selection())
+        .map_err(|error| ServeError(error.0))?;
+    let declared: BTreeSet<String> = declared_targets.iter().map(get_target_label).collect();
     let removals: Vec<String> = applied_labels
         .iter()
         .filter(|label| !declared.contains(*label))

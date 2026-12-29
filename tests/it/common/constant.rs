@@ -424,6 +424,7 @@ pub const WORKFLOW_TEST_REPOSITORY: &str = "owner/repo";
 pub const WORKFLOW_TEST_INVALID_REPOSITORY: &str = "noslash";
 /// Workflow file name in workflow dispatcher tests.
 pub const WORKFLOW_TEST_WORKFLOW_NAME: &str = "deploy.yml";
+pub const WORKFLOW_TEST_EXCLUDED_PROJECT: &str = "legacy";
 /// Run id existing before a dispatch in workflow dispatcher tests.
 pub const WORKFLOW_TEST_EXISTING_RUN_ID: u64 = 41;
 /// Run id created by a dispatch in workflow dispatcher tests.

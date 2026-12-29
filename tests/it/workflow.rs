@@ -119,6 +119,10 @@ fn build_inputs() -> WorkflowInputs {
             projects: vec![test_keys::DEMO_PROJECT.to_string()],
             hosts: vec!["worker-01".to_string()],
             ingress: Some(keys::INGRESS_GROUP_ALL.to_string()),
+            all_workloads: true,
+            exclude_projects: vec![test_keys::WORKFLOW_TEST_EXCLUDED_PROJECT.to_string()],
+            scope: Some(keys::SCOPE_WORKLOADS.to_string()),
+            include_manual: true,
             ..TargetSelection::default()
         },
         dry_run: false,
@@ -234,6 +238,34 @@ fn dispatch_brackets_runs_list_to_find_the_new_run() {
     assert_eq!(
         inputs.get(keys::HOSTS_KEY).and_then(Value::as_str),
         Some("worker-01")
+    );
+    assert_eq!(
+        inputs
+            .get(keys::SERVE_APPLY_EXCLUDE_PROJECTS_KEY)
+            .and_then(Value::as_str),
+        Some(test_keys::WORKFLOW_TEST_EXCLUDED_PROJECT)
+    );
+    assert_eq!(
+        inputs.get(keys::SCOPE_FLAG).and_then(Value::as_str),
+        Some(keys::SCOPE_WORKLOADS)
+    );
+    assert_eq!(
+        inputs
+            .get(keys::SERVE_APPLY_ALL_WORKLOADS_KEY)
+            .and_then(Value::as_str),
+        Some(keys::JSON_TRUE_VALUE)
+    );
+    assert_eq!(
+        inputs
+            .get(keys::SERVE_APPLY_INCLUDE_MANUAL_KEY)
+            .and_then(Value::as_str),
+        Some(keys::JSON_TRUE_VALUE)
+    );
+    assert_eq!(
+        inputs
+            .get(keys::WORKFLOW_INPUT_INGRESS_KEY)
+            .and_then(Value::as_str),
+        Some(keys::INGRESS_GROUP_ALL)
     );
     assert_eq!(recorded[2].method, keys::HTTP_METHOD_GET);
     assert_eq!(

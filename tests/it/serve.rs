@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Builds one serve state over the example config in one directory.
 fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
@@ -50,6 +50,7 @@ fn build_serve_state(directory: &Path, config_directory: &Path) -> ServeState {
         },
         dispatcher: None,
         applied_labels: Arc::new(Mutex::new(BTreeSet::new())),
+        apply_in_progress: Arc::new(Mutex::new(false)),
     }
 }
 
@@ -1128,6 +1129,103 @@ fn build_apply_state(
     (directory, state, recorded)
 }
 
+/// Gate state shared between one gated dispatcher and its test.
+struct GatedApplyGate {
+    /// Whether the poll reached the dispatcher.
+    entered: bool,
+    /// Whether the test released the poll.
+    released: bool,
+}
+
+/// A dispatcher whose poll waits at a gate the test releases.
+struct GatedApplyDispatcher {
+    /// Gate shared with the test.
+    gate: Arc<(Mutex<GatedApplyGate>, Condvar)>,
+    /// Status replayed once the gate is released.
+    status: WorkflowRunStatus,
+}
+
+impl WorkflowDispatcher for GatedApplyDispatcher {
+    fn dispatch(
+        &self,
+        _workflow: &str,
+        _reference: &str,
+        _inputs: &WorkflowInputs,
+    ) -> Result<WorkflowRun, WorkflowError> {
+        Ok(WorkflowRun {
+            id: test_keys::SERVE_TEST_APPLY_RUN_ID.to_string(),
+        })
+    }
+
+    fn get_run_status(&self, _run: &WorkflowRun) -> Result<WorkflowRunStatus, WorkflowError> {
+        let (lock, released_signal) = &*self.gate;
+        let mut gate = lock.lock().expect("gate lock");
+        gate.entered = true;
+        released_signal.notify_all();
+        while !gate.released {
+            gate = released_signal.wait(gate).expect("gate lock");
+        }
+        Ok(self.status)
+    }
+}
+
+/// Builds an apply state whose poll blocks at a releasable gate.
+fn build_gated_apply_state(
+    status: WorkflowRunStatus,
+) -> (
+    tempfile::TempDir,
+    ServeState,
+    Arc<(Mutex<GatedApplyGate>, Condvar)>,
+) {
+    let (directory, mut state) = build_example_state();
+    let gate = Arc::new((
+        Mutex::new(GatedApplyGate {
+            entered: false,
+            released: false,
+        }),
+        Condvar::new(),
+    ));
+    let dispatcher: Arc<dyn WorkflowDispatcher + Send + Sync> = Arc::new(GatedApplyDispatcher {
+        gate: Arc::clone(&gate),
+        status,
+    });
+    state.dispatcher = Some(dispatcher);
+    state.arguments.workflow = Some(test_keys::WORKFLOW_TEST_WORKFLOW_NAME.to_string());
+    (directory, state, gate)
+}
+
+/// Releases one gated poll to its scripted status.
+fn release_gated_apply(gate: &Arc<(Mutex<GatedApplyGate>, Condvar)>) {
+    let (lock, released_signal) = &**gate;
+    let mut state = lock.lock().expect("gate lock");
+    state.released = true;
+    released_signal.notify_all();
+}
+
+/// Waits until the gated poll reached the gate.
+fn wait_for_gated_apply_entered(gate: &Arc<(Mutex<GatedApplyGate>, Condvar)>) {
+    for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
+        if gate.0.lock().expect("gate lock").entered {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
+        ));
+    }
+}
+
+/// Waits until no apply execution owns the apply slot.
+fn wait_for_apply_slot_free(state: &ServeState) {
+    for _attempt in 0..test_keys::SERVE_TEST_APPLY_WAIT_ATTEMPTS {
+        if !*state.apply_in_progress.lock().expect("apply lock") {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            test_keys::SERVE_TEST_APPLY_WAIT_DELAY_MILLIS,
+        ));
+    }
+}
+
 /// Sends one apply POST with a JSON body and returns status and body.
 fn serve_apply(state: &ServeState, body: &Value, token: &str) -> (u16, Value) {
     let response = handle_request(
@@ -1176,6 +1274,25 @@ fn execute_apply_plan(
             Value::String(disposition.to_string()),
         );
     }
+    serve_apply(
+        state,
+        &Value::Object(body),
+        test_keys::SERVE_TEST_WRITE_TOKEN,
+    )
+}
+
+/// Executes one previewed plan carrying the same selection object.
+fn execute_apply_plan_with_selection(
+    state: &ServeState,
+    plan_id: &str,
+    selection: &Value,
+) -> (u16, Value) {
+    let mut body = Map::new();
+    body.insert(keys::SERVE_SELECTION_KEY.to_string(), selection.clone());
+    body.insert(
+        keys::OP_LOG_PLAN_ID_KEY.to_string(),
+        Value::String(plan_id.to_string()),
+    );
     serve_apply(
         state,
         &Value::Object(body),
@@ -1256,9 +1373,18 @@ fn apply_execute_dispatches_and_records_the_outcome() {
         vec![WorkflowRunStatus::Running, WorkflowRunStatus::Succeeded],
         None,
     );
-    let (plan_id, targets) = preview_apply_plan(&state, &json!({}));
+    let selection = json!({
+        keys::SERVE_APPLY_ALL_WORKLOADS_KEY: true,
+        keys::SERVE_APPLY_EXCLUDE_PROJECTS_KEY: [
+            test_keys::WORKFLOW_TEST_EXCLUDED_PROJECT,
+        ],
+        keys::SCOPE_FLAG: keys::SCOPE_WORKLOADS,
+        keys::SERVE_APPLY_INCLUDE_MANUAL_KEY: true,
+    });
+    let (plan_id, targets) =
+        preview_apply_plan(&state, &json!({ keys::SERVE_SELECTION_KEY: selection }));
 
-    let (status, body) = execute_apply_plan(&state, &plan_id, None);
+    let (status, body) = execute_apply_plan_with_selection(&state, &plan_id, &selection);
     assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
     assert_eq!(
         body.get(keys::SERVE_RUN_ID_KEY).and_then(Value::as_str),
@@ -1277,6 +1403,15 @@ fn apply_execute_dispatches_and_records_the_outcome() {
     assert_eq!(recorded[0].2.actor, keys::OTTI_DEFAULT_ACTOR);
     assert!(!recorded[0].2.dry_run);
     assert!(recorded[0].2.selection.all_workloads);
+    assert_eq!(
+        recorded[0].2.selection.exclude_projects,
+        vec![test_keys::WORKFLOW_TEST_EXCLUDED_PROJECT.to_string()]
+    );
+    assert_eq!(
+        recorded[0].2.selection.scope,
+        Some(keys::SCOPE_WORKLOADS.to_string())
+    );
+    assert!(recorded[0].2.selection.include_manual);
     assert_eq!(recorded[0].2.data_disposition, None);
     drop(recorded);
 
@@ -1532,4 +1667,113 @@ fn apply_rejects_malformed_request_bodies() {
         assert!(error.contains(expected), "detail reported: {error}");
     }
     assert!(recorded.lock().expect("recorded lock").is_empty());
+}
+
+#[test]
+fn apply_subset_selection_never_classifies_declared_targets_as_removals() {
+    let (_directory, state, _recorded) = build_apply_state(Vec::new(), None);
+    let targets = read_targets(&serve_get_read(&state, keys::SERVE_TOPOLOGY_PATH));
+    let workloads: Vec<&Value> = targets
+        .iter()
+        .filter(|target| read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_WORKLOAD)
+        .collect();
+    let ingress_targets: Vec<&Value> = targets
+        .iter()
+        .filter(|target| read_target_field(target, keys::KIND_KEY) == keys::TARGET_KIND_INGRESS)
+        .collect();
+    assert!(!workloads.is_empty(), "a declared workload exists");
+    assert!(
+        !ingress_targets.is_empty(),
+        "a declared ingress target exists"
+    );
+    let first = workloads[0];
+    {
+        let mut applied = state.applied_labels.lock().expect("applied labels lock");
+        applied.insert(build_target_label(first));
+        applied.insert(build_target_label(ingress_targets[0]));
+    }
+
+    let body = json!({
+        keys::SERVE_SELECTION_KEY: {
+            keys::WORKFLOW_INPUT_PROJECTS_KEY: [read_target_field(first, keys::NAME_KEY)],
+        },
+    });
+    let (status, response) = serve_apply(&state, &body, test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(status, keys::HTTP_OK_STATUS);
+    assert!(read_string_array(&response, keys::SERVE_REMOVALS_KEY).is_empty());
+    assert_eq!(
+        read_string_array(&response, keys::TARGETS_KEY),
+        vec![build_target_label(first)]
+    );
+}
+
+#[test]
+fn apply_execution_serializes_overlapping_runs() {
+    let (_directory, state, gate) = build_gated_apply_state(WorkflowRunStatus::Succeeded);
+    let (plan_id, targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, _body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
+    wait_for_gated_apply_entered(&gate);
+
+    let (overlap_status, overlap_body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(overlap_status, keys::HTTP_CONFLICT_STATUS);
+    assert_eq!(
+        overlap_body.get(keys::ERROR_KEY).and_then(Value::as_str),
+        Some(keys::SERVE_APPLY_IN_PROGRESS_MESSAGE)
+    );
+
+    let (preview_status, _preview_body) =
+        serve_apply(&state, &json!({}), test_keys::SERVE_TEST_WRITE_TOKEN);
+    assert_eq!(preview_status, keys::HTTP_OK_STATUS);
+
+    release_gated_apply(&gate);
+    let results = wait_for_apply_results(&state);
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[2], keys::SERVE_RESULT_SUCCEEDED);
+    let mut expected_applied = targets.clone();
+    expected_applied.sort();
+    assert_eq!(read_applied_labels(&state), expected_applied);
+
+    let (again_status, _again_body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(again_status, keys::HTTP_ACCEPTED_STATUS);
+    assert_eq!(
+        wait_for_apply_results(&state),
+        vec![
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_SUCCEEDED,
+            keys::SERVE_RESULT_ACCEPTED,
+            keys::SERVE_RESULT_DISPATCHED,
+            keys::SERVE_RESULT_SUCCEEDED,
+        ]
+    );
+}
+
+#[test]
+fn apply_poll_success_without_a_durable_record_keeps_applied_labels() {
+    let (directory, state, gate) = build_gated_apply_state(WorkflowRunStatus::Succeeded);
+    let (plan_id, _targets) = preview_apply_plan(&state, &json!({}));
+
+    let (status, _body) = execute_apply_plan(&state, &plan_id, None);
+    assert_eq!(status, keys::HTTP_ACCEPTED_STATUS);
+    wait_for_gated_apply_entered(&gate);
+
+    let log_path = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME)
+        .join(test_keys::OP_LOG_TEST_LOG_FILENAME);
+    let mut log_file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&log_path)
+        .expect("op log opens");
+    writeln!(log_file, "{}", test_keys::WORKFLOW_TEST_MALFORMED_BODY).expect("corruption writes");
+    drop(log_file);
+
+    release_gated_apply(&gate);
+    wait_for_apply_slot_free(&state);
+    assert!(
+        read_applied_labels(&state).is_empty(),
+        "applied labels require a durable success record"
+    );
 }

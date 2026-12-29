@@ -2682,10 +2682,6 @@ pub const SERVE_TIMESTAMP_QUADRENNIUM_DAYS: u64 = 1460;
 pub const SERVE_TIMESTAMP_YEAR_DAYS: u64 = 365;
 /// Days matched by one 153-day five-month civil calendar block.
 pub const SERVE_TIMESTAMP_MONTH_BLOCK_DAYS: u64 = 153;
-/// Width of a zero padded two-digit timestamp field.
-pub const SERVE_TIMESTAMP_FIELD_WIDTH: usize = 2;
-/// Width of the zero padded year timestamp field.
-pub const SERVE_TIMESTAMP_YEAR_WIDTH: usize = 4;
 /// Separator of the date and time fields of a timestamp.
 pub const SERVE_TIMESTAMP_DATE_TIME_SEPARATOR: &str = "T";
 /// Separator of the fields of a timestamp date.
@@ -2708,3 +2704,20 @@ pub const SERVE_APPLY_INVALID_BODY_SHAPE_DETAIL: &str = "apply request body must
 pub const HTTP_UNPROCESSABLE_ENTITY_STATUS: u16 = 422;
 /// Reason phrase of an unprocessable-entity response.
 pub const SERVE_REASON_UNPROCESSABLE_ENTITY: &str = "Unprocessable Entity";
+/// Error when an apply executes while another apply owns the lifecycle.
+pub const SERVE_APPLY_IN_PROGRESS_MESSAGE: &str = "an apply is already in progress";
+/// Message naming a post-dispatch op log append failure.
+pub const SERVE_APPLY_RECORD_FAILED_MESSAGE: &str =
+    "cannot record apply outcome in op log: {error}";
+/// Months in one five-month block of the civil calendar conversion.
+pub const SERVE_TIMESTAMP_MONTH_BLOCK_MONTHS: u64 = 5;
+/// Offset of the month-block step of the civil calendar conversion.
+pub const SERVE_TIMESTAMP_MONTH_BLOCK_OFFSET: u64 = 2;
+/// Years of one leap cycle in the civil calendar conversion.
+pub const SERVE_TIMESTAMP_LEAP_CYCLE_YEARS: u64 = 4;
+/// Years of one century in the civil calendar conversion.
+pub const SERVE_TIMESTAMP_CENTURY_YEARS: u64 = 100;
+/// Months from a March-based month prime past December to January.
+pub const SERVE_TIMESTAMP_MONTH_PRIME_YEAR_END_OFFSET: u64 = 9;
+/// Months from a March-based month prime to its calendar month.
+pub const SERVE_TIMESTAMP_MONTH_PRIME_OFFSET: u64 = 3;
