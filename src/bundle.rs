@@ -118,27 +118,23 @@ impl Bundle {
 
     /// Returns the required env key names declared by `service.yaml`.
     pub fn get_env_keys(&self) -> Result<Vec<String>, BundleError> {
+        let env_keys_error = || {
+            BundleError::new(build_templated_text(
+                keys::ENV_KEYS_MESSAGE,
+                &[("{target}", &self.target.name)],
+            ))
+        };
         let items = match get_manifest_map_value(&self.service, keys::ENV_KEYS_KEY) {
             None => Vec::new(),
             Some(value) if is_falsy_manifest_value(value) => Vec::new(),
             Some(ManifestValue::Seq(items)) => items.clone(),
-            Some(_) => {
-                return Err(BundleError::new(build_templated_text(
-                    keys::ENV_KEYS_MESSAGE,
-                    &[("{target}", &self.target.name)],
-                )));
-            }
+            Some(_) => return Err(env_keys_error()),
         };
         let mut env_keys = Vec::new();
         for item in items {
             match item {
                 ManifestValue::Str(key) if !key.is_empty() => env_keys.push(key),
-                _ => {
-                    return Err(BundleError::new(build_templated_text(
-                        keys::ENV_KEYS_MESSAGE,
-                        &[("{target}", &self.target.name)],
-                    )));
-                }
+                _ => return Err(env_keys_error()),
             }
         }
         Ok(env_keys)
@@ -191,17 +187,11 @@ pub fn validate_relative_path(relative_path: &str) -> Result<String, BundleError
             &[("{path}", &build_python_string_repr(relative_path))],
         )));
     }
-    if relative_path.starts_with(keys::PATH_SEPARATOR)
+    let has_unsafe_part = relative_path.starts_with(keys::PATH_SEPARATOR)
         || relative_path.contains(keys::SINGLE_BACKSLASH)
-    {
-        return Err(BundleError::new(build_templated_text(
-            keys::BUNDLE_PATH_UNSAFE_MESSAGE,
-            &[("{path}", relative_path)],
-        )));
-    }
-    let has_unsafe_part = relative_path
-        .split(keys::PATH_SEPARATOR)
-        .any(|part| part.is_empty() || part == keys::DOT || part == keys::PARENT_DIRECTORY_SEGMENT);
+        || relative_path.split(keys::PATH_SEPARATOR).any(|part| {
+            part.is_empty() || part == keys::DOT || part == keys::PARENT_DIRECTORY_SEGMENT
+        });
     if has_unsafe_part {
         return Err(BundleError::new(build_templated_text(
             keys::BUNDLE_PATH_UNSAFE_MESSAGE,
@@ -647,26 +637,23 @@ fn add_source_directory(bundle: &mut Bundle, directory: &Path) -> Result<(), Bun
             .symlink_metadata()
             .map(|metadata| metadata.file_type().is_symlink())
             .unwrap_or(false);
-        if is_symlink {
-            return Err(BundleError::new(build_templated_text(
-                keys::SOURCE_SYMLINK_MESSAGE,
+        let source_error = |template: &str| {
+            BundleError::new(build_templated_text(
+                template,
                 &[
                     ("{target}", &bundle.target.name),
                     ("{path}", &path.display().to_string()),
                 ],
-            )));
+            ))
+        };
+        if is_symlink {
+            return Err(source_error(keys::SOURCE_SYMLINK_MESSAGE));
         }
         if path.is_dir() {
             continue;
         }
         if !path.is_file() {
-            return Err(BundleError::new(build_templated_text(
-                keys::SOURCE_NON_FILE_MESSAGE,
-                &[
-                    ("{target}", &bundle.target.name),
-                    ("{path}", &path.display().to_string()),
-                ],
-            )));
+            return Err(source_error(keys::SOURCE_NON_FILE_MESSAGE));
         }
         let relative = path
             .strip_prefix(directory)
@@ -814,17 +801,10 @@ fn is_valid_env_key(key: &str) -> bool {
     characters.all(|character| character.is_ascii_alphanumeric() || character == '_')
 }
 
-/// Returns whether a quoted value beginning with its quote is closed.
-fn is_quoted_value_terminated(value: &str) -> bool {
-    let mut characters = value.chars();
-    let Some(quote) = characters.next() else {
-        return true;
-    };
-    if quote != '\'' && quote != '"' {
-        return true;
-    }
+/// Returns the byte offset of the matching closing quote, honoring `\"` escapes.
+fn find_closing_quote(text: &str, quote: char) -> Option<usize> {
     let mut escaped = false;
-    for character in characters {
+    for (index, character) in text.char_indices().skip(1) {
         if quote == '"' && escaped {
             escaped = false;
             continue;
@@ -834,10 +814,22 @@ fn is_quoted_value_terminated(value: &str) -> bool {
             continue;
         }
         if character == quote {
-            return true;
+            return Some(index);
         }
     }
-    false
+    None
+}
+
+/// Returns whether a quoted value beginning with its quote is closed.
+fn is_quoted_value_terminated(value: &str) -> bool {
+    let mut characters = value.chars();
+    let Some(quote) = characters.next() else {
+        return true;
+    };
+    if quote != '\'' && quote != '"' {
+        return true;
+    }
+    find_closing_quote(value, quote).is_some()
 }
 
 /// Returns an env value with quotes and inline comments stripped.
@@ -847,22 +839,10 @@ pub(crate) fn unquote_env_value(value: &str) -> String {
     if let Some((_, quote)) = quoted_indices.next()
         && (quote == '\'' || quote == '"')
     {
-        let mut escaped = false;
-        for (index, character) in text.char_indices().skip(1) {
-            if quote == '"' && escaped {
-                escaped = false;
-                continue;
-            }
-            if quote == '"' && character == '\\' {
-                escaped = true;
-                continue;
-            }
-            if character == quote {
-                let trailing = trim_start_python_whitespace(&text[index + character.len_utf8()..]);
-                if trailing.is_empty() || trailing.starts_with('#') {
-                    return text[quote.len_utf8()..index].to_string();
-                }
-                break;
+        if let Some(index) = find_closing_quote(text, quote) {
+            let trailing = trim_start_python_whitespace(&text[index + quote.len_utf8()..]);
+            if trailing.is_empty() || trailing.starts_with('#') {
+                return text[quote.len_utf8()..index].to_string();
             }
         }
         return text.to_string();

@@ -89,27 +89,21 @@ impl HttpRequester for UreqHttpRequester {
         let authorization = format!("{}{}", keys::HTTP_BEARER_PREFIX, request.token);
         match request.method.as_str() {
             keys::HTTP_METHOD_POST => {
-                let mut builder = agent
-                    .post(&request.url)
-                    .header(keys::HTTP_AUTHORIZATION_HEADER, &authorization)
-                    .header(keys::HTTP_CONTENT_TYPE_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
-                    .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE);
-                for (name, value) in &request.headers {
-                    builder = builder.header(name, value);
-                }
-                let response = builder.send(request.body.clone());
+                let response = apply_request_headers(
+                    agent.post(&request.url),
+                    &authorization,
+                    &request.headers,
+                )
+                .send(request.body.clone());
                 convert_ureq_response(response)
             }
             keys::HTTP_METHOD_GET => {
-                let mut builder = agent
-                    .get(&request.url)
-                    .header(keys::HTTP_AUTHORIZATION_HEADER, &authorization)
-                    .header(keys::HTTP_CONTENT_TYPE_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
-                    .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE);
-                for (name, value) in &request.headers {
-                    builder = builder.header(name, value);
-                }
-                let response = builder.call();
+                let response = apply_request_headers(
+                    agent.get(&request.url),
+                    &authorization,
+                    &request.headers,
+                )
+                .call();
                 convert_ureq_response(response)
             }
             other => Err(build_templated_text(
@@ -118,6 +112,22 @@ impl HttpRequester for UreqHttpRequester {
             )),
         }
     }
+}
+
+/// Applies authorization, JSON content headers, and caller headers to a request builder.
+fn apply_request_headers<B>(
+    builder: ureq::RequestBuilder<B>,
+    authorization: &str,
+    headers: &[(String, String)],
+) -> ureq::RequestBuilder<B> {
+    let mut builder = builder
+        .header(keys::HTTP_AUTHORIZATION_HEADER, authorization)
+        .header(keys::HTTP_CONTENT_TYPE_HEADER, keys::OTTI_JSON_CONTENT_TYPE)
+        .header(keys::HTTP_ACCEPT_HEADER, keys::OTTI_JSON_CONTENT_TYPE);
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    builder
 }
 
 /// Converts one ureq result into a raw HTTP response.

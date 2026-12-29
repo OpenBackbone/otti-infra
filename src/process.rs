@@ -138,6 +138,23 @@ struct ProcessIoThreads {
 #[cfg(unix)]
 const PROCESS_IO_TOKEN: mio::Token = mio::Token(0);
 
+#[cfg(unix)]
+fn spawn_pipe_reader<P>(pipe: P, cancel_io: &Arc<AtomicBool>) -> std::thread::JoinHandle<Vec<u8>>
+where
+    P: Into<Receiver>,
+{
+    let cancelled = Arc::clone(cancel_io);
+    let receiver = pipe.into();
+    let polled = receiver.set_nonblocking(true).is_ok();
+    std::thread::spawn(move || {
+        if polled {
+            read_pipe_polled(receiver, &cancelled)
+        } else {
+            read_pipe_blocking(receiver, &cancelled)
+        }
+    })
+}
+
 /// Starts the stdin writer and stdout/stderr reader threads for one child.
 ///
 /// On unix the parent pipe ends are converted to mio ends and set
@@ -165,30 +182,14 @@ fn start_process_io_threads(
         }
         _ => None,
     };
-    let stdout_cancelled = Arc::clone(&cancel_io);
-    let stdout_handle = child.stdout.take().map(|stdout| {
-        let receiver = Receiver::from(stdout);
-        let polled = receiver.set_nonblocking(true).is_ok();
-        std::thread::spawn(move || {
-            if polled {
-                read_pipe_polled(receiver, &stdout_cancelled)
-            } else {
-                read_pipe_blocking(receiver, &stdout_cancelled)
-            }
-        })
-    });
-    let stderr_cancelled = Arc::clone(&cancel_io);
-    let stderr_handle = child.stderr.take().map(|stderr| {
-        let receiver = Receiver::from(stderr);
-        let polled = receiver.set_nonblocking(true).is_ok();
-        std::thread::spawn(move || {
-            if polled {
-                read_pipe_polled(receiver, &stderr_cancelled)
-            } else {
-                read_pipe_blocking(receiver, &stderr_cancelled)
-            }
-        })
-    });
+    let stdout_handle = child
+        .stdout
+        .take()
+        .map(|stdout| spawn_pipe_reader(stdout, &cancel_io));
+    let stderr_handle = child
+        .stderr
+        .take()
+        .map(|stderr| spawn_pipe_reader(stderr, &cancel_io));
     ProcessIoThreads {
         stdin_handle,
         stdout_handle,
@@ -232,6 +233,53 @@ fn start_process_io_threads(
     }
 }
 
+/// Registers one pipe file descriptor with a fresh mio poller.
+#[cfg(unix)]
+fn register_pipe_poll(fd: std::os::unix::io::RawFd, interest: mio::Interest) -> Option<mio::Poll> {
+    let poll = mio::Poll::new().ok()?;
+    poll.registry()
+        .register(&mut mio::unix::SourceFd(&fd), PROCESS_IO_TOKEN, interest)
+        .ok()?;
+    Some(poll)
+}
+
+/// Outcome of waiting for one mio pipe readiness event.
+#[cfg(unix)]
+enum PipePollState {
+    Ready,
+    Retry,
+    Stop,
+}
+
+/// Waits up to one poll interval for readiness on `PROCESS_IO_TOKEN`.
+#[cfg(unix)]
+fn poll_pipe_ready(
+    poll: &mut mio::Poll,
+    events: &mut mio::Events,
+    cancelled: &AtomicBool,
+) -> PipePollState {
+    if cancelled.load(Ordering::Relaxed) {
+        return PipePollState::Stop;
+    }
+    match poll.poll(
+        events,
+        Some(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS)),
+    ) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            return PipePollState::Retry;
+        }
+        Err(_) => return PipePollState::Stop,
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return PipePollState::Stop;
+    }
+    if !events.iter().any(|event| event.token() == PROCESS_IO_TOKEN) {
+        return PipePollState::Retry;
+    }
+    PipePollState::Ready
+}
+
 /// Writes process input through a polled non-blocking pipe until done.
 ///
 /// mio readiness is edge-triggered, so each writable event drains writes
@@ -239,42 +287,17 @@ fn start_process_io_threads(
 /// between writes, releasing the input and pipe promptly on timeout.
 #[cfg(unix)]
 fn write_process_input_polled(mut input: Sender, bytes: &[u8], cancelled: &AtomicBool) {
-    let Ok(mut poll) = mio::Poll::new() else {
+    let Some(mut poll) = register_pipe_poll(input.as_raw_fd(), mio::Interest::WRITABLE) else {
         write_process_input_blocking(input, bytes, cancelled);
         return;
     };
-    let fd = input.as_raw_fd();
-    if poll
-        .registry()
-        .register(
-            &mut mio::unix::SourceFd(&fd),
-            PROCESS_IO_TOKEN,
-            mio::Interest::WRITABLE,
-        )
-        .is_err()
-    {
-        write_process_input_blocking(input, bytes, cancelled);
-        return;
-    }
     let mut events = mio::Events::with_capacity(1);
     let mut offset = 0;
     while offset < bytes.len() {
-        if cancelled.load(Ordering::Relaxed) {
-            return;
-        }
-        match poll.poll(
-            &mut events,
-            Some(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS)),
-        ) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return,
-        }
-        if cancelled.load(Ordering::Relaxed) {
-            return;
-        }
-        if !events.iter().any(|event| event.token() == PROCESS_IO_TOKEN) {
-            continue;
+        match poll_pipe_ready(&mut poll, &mut events, cancelled) {
+            PipePollState::Ready => {}
+            PipePollState::Retry => continue,
+            PipePollState::Stop => return,
         }
         loop {
             if cancelled.load(Ordering::Relaxed) {
@@ -330,41 +353,18 @@ fn write_process_input(stdin: ChildStdin, bytes: &[u8], cancelled: &AtomicBool) 
 /// between reads, dropping the accumulated buffer on timeout.
 #[cfg(unix)]
 fn read_pipe_polled(mut pipe: Receiver, cancelled: &AtomicBool) -> Vec<u8> {
-    let Ok(mut poll) = mio::Poll::new() else {
+    let Some(mut poll) = register_pipe_poll(pipe.as_raw_fd(), mio::Interest::READABLE) else {
         return read_pipe_blocking(pipe, cancelled);
     };
-    let fd = pipe.as_raw_fd();
-    if poll
-        .registry()
-        .register(
-            &mut mio::unix::SourceFd(&fd),
-            PROCESS_IO_TOKEN,
-            mio::Interest::READABLE,
-        )
-        .is_err()
-    {
-        return read_pipe_blocking(pipe, cancelled);
-    }
     let mut events = mio::Events::with_capacity(1);
     let mut buffer = Vec::new();
     let mut chunk = [0u8; keys::PROCESS_IO_CHUNK_BYTES];
     loop {
-        if cancelled.load(Ordering::Relaxed) {
-            return Vec::new();
-        }
-        match poll.poll(
-            &mut events,
-            Some(Duration::from_millis(keys::PROCESS_WAIT_POLL_MILLIS)),
-        ) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return buffer,
-        }
-        if cancelled.load(Ordering::Relaxed) {
-            return Vec::new();
-        }
-        if !events.iter().any(|event| event.token() == PROCESS_IO_TOKEN) {
-            continue;
+        match poll_pipe_ready(&mut poll, &mut events, cancelled) {
+            PipePollState::Ready => {}
+            PipePollState::Retry => continue,
+            PipePollState::Stop if cancelled.load(Ordering::Relaxed) => return Vec::new(),
+            PipePollState::Stop => return buffer,
         }
         loop {
             if cancelled.load(Ordering::Relaxed) {
