@@ -507,7 +507,7 @@ fn truncate_characters(text: &str, limit: usize) -> String {
 /// integers (kept as decimal text) and non-finite floats are preserved,
 /// unlike serde_json's `Value`.
 #[derive(Debug, Clone, PartialEq)]
-enum PythonJsonValue {
+pub(crate) enum PythonJsonValue {
     /// JSON null.
     Null,
     /// JSON boolean.
@@ -526,7 +526,7 @@ enum PythonJsonValue {
 
 impl PythonJsonValue {
     /// Returns whether the value is JSON null.
-    fn is_null(&self) -> bool {
+    pub(crate) fn is_null(&self) -> bool {
         matches!(self, PythonJsonValue::Null)
     }
 
@@ -617,7 +617,7 @@ fn convert_to_serde_value(value: &PythonJsonValue) -> Value {
 }
 
 /// Renders one JSON value the way Python `str()` would.
-fn convert_value_to_python_str(value: &PythonJsonValue) -> String {
+pub(crate) fn convert_value_to_python_str(value: &PythonJsonValue) -> String {
     match value {
         PythonJsonValue::Text(text) => text.clone(),
         _ => format_python_repr_value(value),
@@ -1216,7 +1216,7 @@ fn get_lowercase_hex_digit(nibble: u32) -> u8 {
 ///
 /// Lone UTF-16 surrogates in \u escapes are rejected although CPython
 /// accepts them: Rust strings cannot represent them.
-fn parse_python_json_document(text: &str) -> Result<PythonJsonValue, String> {
+pub(crate) fn parse_python_json_document(text: &str) -> Result<PythonJsonValue, String> {
     let characters: Vec<char> = text.chars().collect();
     let mut parser = PythonJsonParser { characters };
     match parser.parse_document() {

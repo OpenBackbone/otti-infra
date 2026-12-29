@@ -1,0 +1,52 @@
+{
+  "calls": [
+    {
+      "type": "stage",
+      "remote_dir": "/opt/homelab",
+      "kind": "ingress",
+      "name": "caddy"
+    },
+    {
+      "type": "read",
+      "path": "/data/caddy/.env"
+    },
+    {
+      "type": "redactions",
+      "values": []
+    },
+    {
+      "type": "redactions",
+      "values": []
+    },
+    {
+      "type": "write",
+      "path": "/opt/homelab/ingress/caddy/.env",
+      "content": "X=1\n",
+      "mode": "0600"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ndir=/opt/homelab/ingress/caddy\netc=/data/caddy/etc\nlock=/data/caddy/etc/.ingress.lock\nif $PRIV test -L \"$etc\"; then\n  echo 'refusing symlink Caddy config directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$dir/Caddyfile\"; then\n  echo 'refusing symlink staged Caddyfile' >&2\n  exit 2\nfi\nif $PRIV test -L \"$etc/Caddyfile\"; then\n  echo 'refusing symlink live Caddyfile' >&2\n  exit 2\nfi\nif [ ! -f \"$dir/Caddyfile\" ]; then\n  echo 'bundle is missing Caddyfile' >&2\n  exit 2\nfi\n$PRIV mkdir -p -- \"$etc\"\nif $PRIV test -L \"$etc\"; then\n  echo 'refusing symlink Caddy config directory' >&2\n  exit 2\nfi\n$PRIV env DOCKER=\"$DOCKER\" PRIV=\"$PRIV\" flock \"$lock\" sh -s -- \"$etc\" \"$dir\" <<'CADDY_LOCK'\nset -eu\netc=$1\ndir=$2\ncd \"$dir\"\numask 022\ncandidate=$(mktemp -- \"$etc/.ingress.XXXXXX\")\ncleanup() {\n  if [ -n \"${candidate:-}\" ]; then $PRIV rm -f -- \"$candidate\"; fi\n}\ntrap cleanup EXIT\n$PRIV cp -- Caddyfile \"$candidate\"\n$PRIV chmod 0644 -- \"$candidate\"\nimage=$($DOCKER inspect caddy --format '{{.Image}}' 2>/dev/null || true)\nif [ -z \"$image\" ] && [ -f .env ]; then\n  image=$(sed -n 's/^CADDY_IMAGE=//p' .env 2>/dev/null | head -n 1 | tr -d '\\r')\n  image=$(printf '%s' \"$image\" | tr -d '\"\\047')\nfi\nif [ -z \"$image\" ]; then\n  image=caddy:latest\nfi\n$DOCKER run --rm --network host --entrypoint caddy -v \"$etc:/etc/caddy:ro\" \"$image\" validate --config \"/etc/caddy/${candidate##*/}\" --adapter caddyfile >&2\nif [ ! -e \"$etc/Caddyfile\" ]; then\n  $PRIV mv -f -- \"$candidate\" \"$etc/Caddyfile\"\n  $PRIV chmod 0644 -- \"$etc/Caddyfile\"\n  candidate=\"\"\nfi\nCADDY_LOCK\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/caddy\n$DOCKER compose -f compose.yaml config --quiet\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/caddy\n$DOCKER compose -f compose.yaml pull --policy missing\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/caddy\n$DOCKER compose -f compose.yaml up -d --wait --wait-timeout 120 --remove-orphans\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ndir=/opt/homelab/ingress/caddy\netc=/data/caddy/etc\nlock=/data/caddy/etc/.ingress.lock\nif $PRIV test -L \"$etc\" || $PRIV test -L \"$dir/Caddyfile\" || $PRIV test -L \"$etc/Caddyfile\"; then\n  echo 'refusing symlink Caddy config path' >&2\n  exit 2\nfi\nif [ ! -f \"$dir/Caddyfile\" ]; then\n  echo 'bundle is missing Caddyfile' >&2\n  exit 2\nfi\n$PRIV env DOCKER=\"$DOCKER\" PRIV=\"$PRIV\" flock \"$lock\" sh -s -- \"$etc\" \"$dir\" <<'CADDY_RELOAD'\nset -eu\netc=$1\ndir=$2\ncd \"$dir\"\nif [ -f \"$etc/Caddyfile\" ] && cmp -s -- \"$etc/Caddyfile\" \"$dir/Caddyfile\"; then\n  exit 0\nfi\numask 022\ncandidate=$(mktemp -- \"$etc/.ingress.XXXXXX\")\ncleanup() {\n  if [ -n \"${candidate:-}\" ]; then $PRIV rm -f -- \"$candidate\"; fi\n}\ntrap cleanup EXIT\n$PRIV cp -- \"$dir/Caddyfile\" \"$candidate\"\n$PRIV chmod 0644 -- \"$candidate\"\nimage=$($DOCKER inspect caddy --format '{{.Image}}' 2>/dev/null || true)\nif [ -z \"$image\" ] && [ -f .env ]; then\n  image=$(sed -n 's/^CADDY_IMAGE=//p' .env 2>/dev/null | head -n 1 | tr -d '\\r')\n  image=$(printf '%s' \"$image\" | tr -d '\"\\047')\nfi\nif [ -z \"$image\" ]; then\n  image=caddy:latest\nfi\n$DOCKER run --rm --network host --entrypoint caddy -v \"$etc:/etc/caddy:ro\" \"$image\" validate --config \"/etc/caddy/${candidate##*/}\" --adapter caddyfile >&2\n$DOCKER exec caddy caddy reload --config \"/etc/caddy/${candidate##*/}\" --adapter caddyfile\n$PRIV mv -f -- \"$candidate\" \"$etc/Caddyfile\"\n$PRIV chmod 0644 -- \"$etc/Caddyfile\"\ncandidate=\"\"\nCADDY_RELOAD\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/caddy\n$DOCKER compose -f compose.yaml ps --format json\n"
+    }
+  ]
+}

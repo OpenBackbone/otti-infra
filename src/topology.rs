@@ -4,6 +4,7 @@
 //! and friends, Apache-2.0): same selections, same errors, same ordering,
 //! including changed-file mapping (`changed_file_targets`).
 
+use crate::bundle::strip_python_whitespace;
 use crate::config::{Config, get_optional_string_field, get_route_documents, get_route_project};
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
@@ -266,15 +267,19 @@ fn compare_targets(left: &Target, right: &Target) -> std::cmp::Ordering {
 /// Normalizes one changed repository path to a relative POSIX path.
 ///
 /// `repository_root` is the resolved root, canonicalized once by the caller.
-fn normalize_changed_path(value: &str, repository_root: Option<&Path>) -> String {
-    let mut path = value
-        .trim()
-        .replace(keys::WINDOWS_PATH_SEPARATOR, keys::PATH_SEPARATOR);
+pub(crate) fn normalize_changed_path(value: &str, repository_root: Option<&Path>) -> String {
+    let mut path =
+        strip_python_whitespace(value).replace(keys::WINDOWS_PATH_SEPARATOR, keys::PATH_SEPARATOR);
     while let Some(stripped) = path.strip_prefix(keys::CURRENT_DIRECTORY_PREFIX) {
         path = stripped.to_string();
     }
     if let Some(root) = repository_root {
-        let prefix = format!("{}{}", root.display(), keys::PATH_SEPARATOR);
+        let root_text = root.display().to_string();
+        let prefix = format!(
+            "{}{}",
+            root_text.trim_end_matches(keys::PATH_SEPARATOR),
+            keys::PATH_SEPARATOR
+        );
         if let Some(stripped) = path.strip_prefix(&prefix) {
             path = stripped.to_string();
         }

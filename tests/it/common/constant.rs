@@ -241,3 +241,19 @@ pub const HOST_NO_CONFIG_FIXTURE_FILE: &str = "host-no-config.json";
 pub const HOST_MISSING_ADDRESS_FIXTURE_FILE: &str = "host-missing-address.json";
 /// Host document name of the host without a deploy user.
 pub const HOST_NO_USER_FIXTURE_FILE: &str = "host-no-user.json";
+/// Name of the directory holding apply orchestration oracle cases.
+pub const APPLY_CASES_NAME: &str = "apply_cases";
+/// File extension of one apply orchestration oracle case.
+pub const APPLY_CASE_EXTENSION: &str = ".json";
+/// `docker compose ps` JSON reported by the fake apply transport.
+pub const APPLY_PS_OUTPUT: &str = "[{\"Name\":\"demo\",\"State\":\"running\"}]";
+/// Host id of the fake apply transport targets.
+pub const APPLY_HOST_ID: &str = "h1";
+/// `--list-targets` argument of the apply command.
+pub const LIST_TARGETS_ARGUMENT: &str = "--list-targets";
+/// `--no-otti` argument of the apply command.
+pub const NO_OTTI_ARGUMENT: &str = "--no-otti";
+/// `--diff` argument of the apply command.
+pub const DIFF_ARGUMENT: &str = "--diff";
+/// `--dry-run` argument of the apply command.
+pub const DRY_RUN_ARGUMENT: &str = "--dry-run";

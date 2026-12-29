@@ -4,16 +4,14 @@ use otti_infra::bundle::{
     Bundle, build_bundle, get_hook_path, merge_env, parse_env, select_compose_file,
     validate_env_keys, validate_relative_path,
 };
-use otti_infra::config::{Config, load_config};
+use otti_infra::config::load_config;
 use otti_infra::constant::{
     BUNDLE_EXECUTABLE_MODE, BUNDLE_FILE_MODE, OUTPUT_WORKLOAD_ENV_FILENAME, OUTPUT_WORKLOAD_PREFIX,
     PATH_SEPARATOR, TARGET_KIND_INGRESS, TARGET_KIND_WORKLOAD, WORKLOAD_MODE_PIPELINE,
 };
-use otti_infra::render_emitters::RenderedOutputs;
 use otti_infra::render_workloads::ManifestValue;
 use otti_infra::topology::Target;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 
 use crate::common;
 use crate::common::constant as test_keys;
@@ -21,10 +19,15 @@ use crate::common::constant as test_keys;
 /// Builds the demo workload bundle and matches the Python oracle inventory.
 #[test]
 fn builds_demo_workload_bundle_matching_python() {
-    let config = load_bundle_config();
-    let outputs = read_rendered_outputs();
-    let bundle = build_bundle(&config, &get_bundle_root(), &build_demo_target(), &outputs)
-        .expect("demo bundle builds");
+    let config = common::load_bundle_config();
+    let outputs = common::read_rendered_outputs();
+    let bundle = build_bundle(
+        &config,
+        &common::get_bundle_root(),
+        &common::build_demo_target(),
+        &outputs,
+    )
+    .expect("demo bundle builds");
     assert_eq!(
         bundle.get_managed_paths(),
         [
@@ -72,8 +75,8 @@ fn builds_demo_workload_bundle_matching_python() {
 /// Builds the Traefik ingress bundle and matches the Python oracle inventory.
 #[test]
 fn builds_traefik_ingress_bundle_matching_python() {
-    let config = load_bundle_config();
-    let outputs = read_rendered_outputs();
+    let config = common::load_bundle_config();
+    let outputs = common::read_rendered_outputs();
     let target = Target {
         kind: TARGET_KIND_INGRESS.to_string(),
         name: "traefik".to_string(),
@@ -82,7 +85,7 @@ fn builds_traefik_ingress_bundle_matching_python() {
         group: Some("routing".to_string()),
         mode: WORKLOAD_MODE_PIPELINE.to_string(),
     };
-    let bundle = build_bundle(&config, &get_bundle_root(), &target, &outputs)
+    let bundle = build_bundle(&config, &common::get_bundle_root(), &target, &outputs)
         .expect("traefik bundle builds");
     assert_eq!(
         bundle.get_managed_paths(),
@@ -109,11 +112,16 @@ fn renders_manual_workload_env_from_blueprint() {
     let (_directory, config_directory) =
         common::build_example_config(Some(test_keys::MANUAL_DEMO_VARIANT));
     let mut config = load_config(&config_directory).expect("manual config loads");
-    config.blueprint_directories = vec![get_bundle_blueprints()];
-    let mut outputs = read_rendered_outputs();
+    config.blueprint_directories = vec![common::get_bundle_blueprints()];
+    let mut outputs = common::read_rendered_outputs();
     outputs.remove(&build_demo_env_key());
-    let bundle = build_bundle(&config, &get_bundle_root(), &build_demo_target(), &outputs)
-        .expect("manual demo bundle builds");
+    let bundle = build_bundle(
+        &config,
+        &common::get_bundle_root(),
+        &common::build_demo_target(),
+        &outputs,
+    )
+    .expect("manual demo bundle builds");
     assert_eq!(
         bundle.get_env_rendered_text().expect("env text reads"),
         Some(test_keys::DEMO_MANUAL_ENV_TEXT.to_string())
@@ -444,12 +452,12 @@ fn returns_host_env_paths_by_kind() {
 /// Rejects unknown targets and missing rendered env with Python messages.
 #[test]
 fn rejects_unknown_targets_and_missing_env() {
-    let config = load_bundle_config();
-    let outputs = read_rendered_outputs();
-    let mut unknown = build_demo_target();
+    let config = common::load_bundle_config();
+    let outputs = common::read_rendered_outputs();
+    let mut unknown = common::build_demo_target();
     unknown.name = "nope".to_string();
     assert_eq!(
-        build_bundle(&config, &get_bundle_root(), &unknown, &outputs)
+        build_bundle(&config, &common::get_bundle_root(), &unknown, &outputs)
             .expect_err("unknown workload fails")
             .to_string(),
         "unknown workload `nope`"
@@ -459,27 +467,32 @@ fn rejects_unknown_targets_and_missing_env() {
     assert_eq!(
         build_bundle(
             &config,
-            &get_bundle_root(),
-            &build_demo_target(),
+            &common::get_bundle_root(),
+            &common::build_demo_target(),
             &without_env
         )
         .expect_err("missing env fails")
         .to_string(),
         "renderer did not emit `workloads/demo/.env` for workload `demo`"
     );
-    let mut bad_component = build_demo_target();
+    let mut bad_component = common::build_demo_target();
     bad_component.kind = TARGET_KIND_INGRESS.to_string();
     bad_component.name = "nginx".to_string();
     assert_eq!(
-        build_bundle(&config, &get_bundle_root(), &bad_component, &outputs)
-            .expect_err("unknown component fails")
-            .to_string(),
+        build_bundle(
+            &config,
+            &common::get_bundle_root(),
+            &bad_component,
+            &outputs
+        )
+        .expect_err("unknown component fails")
+        .to_string(),
         "unknown ingress component `nginx`"
     );
-    let mut bad_kind = build_demo_target();
+    let mut bad_kind = common::build_demo_target();
     bad_kind.kind = "vm".to_string();
     assert_eq!(
-        build_bundle(&config, &get_bundle_root(), &bad_kind, &outputs)
+        build_bundle(&config, &common::get_bundle_root(), &bad_kind, &outputs)
             .expect_err("unknown kind fails")
             .to_string(),
         "unknown target kind `vm`"
@@ -492,7 +505,10 @@ fn rejects_symlink_in_source_directory() {
     let directory = tempfile::tempdir().expect("tempdir");
     let blueprints = directory.path().join("platform").join("blueprints");
     let demo_directory = blueprints.join("demo");
-    common::copy_directory(&get_bundle_blueprints().join("demo"), &demo_directory);
+    common::copy_directory(
+        &common::get_bundle_blueprints().join("demo"),
+        &demo_directory,
+    );
     let link = demo_directory.join("hooks").join("link.sh");
     std::os::unix::fs::symlink("pre-deploy.sh", &link).expect("symlink creates");
     let mut config = load_config(&common::constant::fixture_directory(
@@ -500,11 +516,16 @@ fn rejects_symlink_in_source_directory() {
     ))
     .expect("example config loads");
     config.blueprint_directories = vec![blueprints];
-    let outputs = read_rendered_outputs();
+    let outputs = common::read_rendered_outputs();
     assert_eq!(
-        build_bundle(&config, directory.path(), &build_demo_target(), &outputs)
-            .expect_err("symlink fails")
-            .to_string(),
+        build_bundle(
+            &config,
+            directory.path(),
+            &common::build_demo_target(),
+            &outputs
+        )
+        .expect_err("symlink fails")
+        .to_string(),
         format!(
             "target `demo` source contains a symlink `{}`",
             link.display()
@@ -532,7 +553,7 @@ fn rejects_typed_service_manifest_values() {
     let (_directory, config_directory) =
         common::build_example_config(Some(test_keys::TYPED_MANIFEST_WORKLOAD_VARIANT));
     let mut config = load_config(&config_directory).expect("typed-manifest config loads");
-    config.blueprint_directories = vec![get_bundle_blueprints()];
+    config.blueprint_directories = vec![common::get_bundle_blueprints()];
     let target = Target {
         kind: TARGET_KIND_WORKLOAD.to_string(),
         name: test_keys::TYPED_MANIFEST_PROJECT.to_string(),
@@ -541,8 +562,8 @@ fn rejects_typed_service_manifest_values() {
         group: None,
         mode: WORKLOAD_MODE_PIPELINE.to_string(),
     };
-    let outputs = read_rendered_outputs();
-    let bundle = build_bundle(&config, &get_bundle_root(), &target, &outputs)
+    let outputs = common::read_rendered_outputs();
+    let bundle = build_bundle(&config, &common::get_bundle_root(), &target, &outputs)
         .expect("typed-manifest bundle builds");
     assert_eq!(
         bundle
@@ -565,21 +586,9 @@ fn rejects_typed_service_manifest_values() {
     );
 }
 
-/// Returns the demo workload target used by the bundle tests.
-fn build_demo_target() -> Target {
-    Target {
-        kind: TARGET_KIND_WORKLOAD.to_string(),
-        name: "demo".to_string(),
-        host_id: "worker-01".to_string(),
-        host_alias: None,
-        group: None,
-        mode: WORKLOAD_MODE_PIPELINE.to_string(),
-    }
-}
-
 /// Returns an empty bundle for the demo target.
 fn build_test_bundle() -> Bundle {
-    Bundle::new(build_demo_target())
+    Bundle::new(common::build_demo_target())
 }
 
 /// Returns the rendered-output key of the demo workload env file.
@@ -588,53 +597,6 @@ fn build_demo_env_key() -> String {
         "{}{}{}{}",
         OUTPUT_WORKLOAD_PREFIX, "demo", PATH_SEPARATOR, OUTPUT_WORKLOAD_ENV_FILENAME
     )
-}
-
-/// Loads the example config pointed at the bundle fixture blueprints.
-fn load_bundle_config() -> Config {
-    let mut config = load_config(&common::constant::fixture_directory(
-        common::constant::EXAMPLE_CONFIG_NAME,
-    ))
-    .expect("example config loads");
-    config.blueprint_directories = vec![get_bundle_blueprints()];
-    config
-}
-
-/// Returns the bundle fixture repository root.
-fn get_bundle_root() -> PathBuf {
-    common::constant::fixture_directory(test_keys::BUNDLE_EXAMPLE_NAME)
-}
-
-/// Returns the bundle fixture blueprint overlay directory.
-fn get_bundle_blueprints() -> PathBuf {
-    get_bundle_root().join("platform").join("blueprints")
-}
-
-/// Reads every rendered example output into a rendered-outputs map.
-fn read_rendered_outputs() -> RenderedOutputs {
-    let root = common::constant::fixture_directory("rendered.example");
-    let mut outputs = RenderedOutputs::new();
-    collect_rendered_outputs(&root, &root, &mut outputs);
-    outputs
-}
-
-/// Recursively collects rendered outputs under one directory.
-fn collect_rendered_outputs(root: &Path, directory: &Path, outputs: &mut RenderedOutputs) {
-    for entry in std::fs::read_dir(directory).expect("rendered dir reads") {
-        let entry = entry.expect("rendered dir entry");
-        let path = entry.path();
-        if path.is_dir() {
-            collect_rendered_outputs(root, &path, outputs);
-        } else {
-            let relative = path
-                .strip_prefix(root)
-                .expect("rendered file under its root")
-                .display()
-                .to_string();
-            let text = std::fs::read_to_string(&path).expect("rendered file reads");
-            outputs.insert(relative, text);
-        }
-    }
 }
 
 /// Reads one rendered example output by its relative key.

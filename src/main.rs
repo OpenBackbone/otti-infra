@@ -13,6 +13,38 @@ struct Arguments {
     command: Command,
 }
 
+/// Target selection flags shared by `list-targets` and `apply`.
+#[derive(Debug, clap::Args)]
+struct SelectionArguments {
+    /// Workload project names to deploy (repeatable).
+    #[arg(long = otti_infra::constant::PROJECT_FLAG, num_args = 1.., value_name = otti_infra::constant::NAME_VALUE_NAME)]
+    projects: Vec<String>,
+    /// Host id or alias limiting the targets (repeatable).
+    #[arg(long = otti_infra::constant::HOST_FLAG, num_args = 1.., value_name = otti_infra::constant::HOST_VALUE_NAME)]
+    hosts: Vec<String>,
+    /// Ingress group to deploy (`routing`, `edge` or `all`).
+    #[arg(long = otti_infra::constant::INGRESS_FLAG, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::INGRESS_GROUP_VALUES), value_name = otti_infra::constant::GROUP_VALUE_NAME)]
+    ingress: Option<String>,
+    /// Select every pipeline workload.
+    #[arg(long = otti_infra::constant::ALL_WORKLOADS_FLAG)]
+    all_workloads: bool,
+    /// Exclude workload projects from the selection (repeatable).
+    #[arg(long = otti_infra::constant::EXCLUDE_PROJECT_FLAG, num_args = 1.., value_name = otti_infra::constant::NAME_VALUE_NAME)]
+    exclude_projects: Vec<String>,
+    /// Limit to one scope (`workloads` or `ingress`).
+    #[arg(long = otti_infra::constant::SCOPE_FLAG, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::SCOPE_VALUES))]
+    scope: Option<String>,
+    /// Allow an explicitly named `manual` workload.
+    #[arg(long = otti_infra::constant::INCLUDE_MANUAL_FLAG)]
+    include_manual: bool,
+    /// Map changed repository paths to deploy targets (repeatable).
+    #[arg(long = otti_infra::constant::CHANGED_FILE_FLAG, num_args = 1.., value_name = otti_infra::constant::PATH_VALUE_NAME)]
+    changed_files: Vec<String>,
+    /// Read changed repository paths, one per line, from stdin.
+    #[arg(long = otti_infra::constant::CHANGED_FILES_FROM_STDIN_FLAG)]
+    changed_files_from_stdin: bool,
+}
+
 /// The supported engine commands.
 #[derive(Debug, Subcommand)]
 enum Command {
@@ -42,33 +74,64 @@ enum Command {
         /// Instance config directory (`instance.yaml`, `hosts.yaml`, ...).
         #[arg(long = otti_infra::constant::CONFIG_FLAG)]
         config: PathBuf,
-        /// Workload project names to deploy (repeatable).
-        #[arg(long = otti_infra::constant::PROJECT_FLAG, num_args = 1.., value_name = otti_infra::constant::NAME_VALUE_NAME)]
-        projects: Vec<String>,
-        /// Host id or alias limiting the targets (repeatable).
-        #[arg(long = otti_infra::constant::HOST_FLAG, num_args = 1.., value_name = otti_infra::constant::HOST_VALUE_NAME)]
-        hosts: Vec<String>,
-        /// Ingress group to deploy (`routing`, `edge` or `all`).
-        #[arg(long = otti_infra::constant::INGRESS_FLAG, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::INGRESS_GROUP_VALUES), value_name = otti_infra::constant::GROUP_VALUE_NAME)]
-        ingress: Option<String>,
-        /// Select every pipeline workload.
-        #[arg(long = otti_infra::constant::ALL_WORKLOADS_FLAG)]
-        all_workloads: bool,
-        /// Exclude workload projects from the selection (repeatable).
-        #[arg(long = otti_infra::constant::EXCLUDE_PROJECT_FLAG, num_args = 1.., value_name = otti_infra::constant::NAME_VALUE_NAME)]
-        exclude_projects: Vec<String>,
-        /// Limit to one scope (`workloads` or `ingress`).
-        #[arg(long = otti_infra::constant::SCOPE_FLAG, value_parser = clap::builder::PossibleValuesParser::new(otti_infra::constant::SCOPE_VALUES))]
-        scope: Option<String>,
-        /// Allow an explicitly named `manual` workload.
-        #[arg(long = otti_infra::constant::INCLUDE_MANUAL_FLAG)]
-        include_manual: bool,
-        /// Map changed repository paths to deploy targets (repeatable).
-        #[arg(long = otti_infra::constant::CHANGED_FILE_FLAG, num_args = 1.., value_name = otti_infra::constant::PATH_VALUE_NAME)]
-        changed_files: Vec<String>,
-        /// Read changed repository paths, one per line, from stdin.
-        #[arg(long = otti_infra::constant::CHANGED_FILES_FROM_STDIN_FLAG)]
-        changed_files_from_stdin: bool,
+        /// Target selection flags.
+        #[command(flatten)]
+        selection: SelectionArguments,
+    },
+    /// Deploy targets to their hosts, or print diffs with `--diff`.
+    #[command(name = otti_infra::constant::APPLY_COMMAND)]
+    Apply {
+        /// Instance config directory (`instance.yaml`, `hosts.yaml`, ...).
+        #[arg(long = otti_infra::constant::CONFIG_FLAG)]
+        config: PathBuf,
+        /// Target selection flags.
+        #[command(flatten)]
+        selection: SelectionArguments,
+        /// Remote bundle root directory.
+        #[arg(long = otti_infra::constant::REMOTE_DIR_FLAG, default_value = otti_infra::constant::DEFAULT_REMOTE_DIR)]
+        remote_dir: String,
+        /// Print unified diffs against the remote bundle without applying.
+        #[arg(long = otti_infra::constant::DIFF_FLAG, conflicts_with = "dry_run")]
+        diff: bool,
+        /// Alias for `--diff`: show remote changes without applying.
+        #[arg(long = otti_infra::constant::DRY_RUN_FLAG)]
+        dry_run: bool,
+        /// Run docker compose pull before up instead of the missing policy.
+        #[arg(long = otti_infra::constant::PULL_FLAG, conflicts_with = "no_pull")]
+        pull: bool,
+        /// Skip docker compose pull.
+        #[arg(long = otti_infra::constant::NO_PULL_FLAG)]
+        no_pull: bool,
+        /// Force recreate containers on docker compose up.
+        #[arg(long = otti_infra::constant::RECREATE_FLAG)]
+        recreate: bool,
+        /// Otti server base URL override.
+        #[arg(long = otti_infra::constant::OTTI_SERVER_FLAG)]
+        otti_server: Option<String>,
+        /// File containing the Otti write token.
+        #[arg(long = otti_infra::constant::OTTI_TOKEN_FILE_FLAG)]
+        otti_token_file: Option<PathBuf>,
+        /// Otti change actor name override.
+        #[arg(long = otti_infra::constant::OTTI_ACTOR_FLAG)]
+        otti_actor: Option<String>,
+        /// Skip opening and closing an Otti change.
+        #[arg(long = otti_infra::constant::NO_OTTI_FLAG)]
+        no_otti: bool,
+        /// Close an open Otti change when apply fails.
+        #[arg(long = otti_infra::constant::CLOSE_ON_ERROR_FLAG)]
+        close_on_error: bool,
+        /// SSH private key path overriding the host config.
+        #[arg(long = otti_infra::constant::SSH_KEY_FLAG)]
+        ssh_key: Option<String>,
+        /// Extra ssh `-o` options (repeatable).
+        #[arg(long = otti_infra::constant::SSH_OPTION_CLI_FLAG, num_args = 1.., value_name = otti_infra::constant::OPT_VALUE_NAME)]
+        ssh_options: Vec<String>,
+        /// Force sudo docker for non-root remote deploys.
+        #[arg(long = otti_infra::constant::SUDO_FLAG)]
+        sudo: bool,
+        /// Print resolved targets as JSON without touching hosts.
+        #[arg(long = otti_infra::constant::LIST_TARGETS_COMMAND)]
+        list_targets: bool,
     },
 }
 
@@ -97,79 +160,100 @@ fn run(arguments: Arguments) -> Result<(), String> {
             out,
             validate,
         } => run_render(&config, out, validate),
-        Command::ListTargets {
+        Command::ListTargets { config, selection } => run_list_targets(&config, selection),
+        Command::Apply {
             config,
-            projects,
-            hosts,
-            ingress,
-            all_workloads,
-            exclude_projects,
-            scope,
-            include_manual,
-            changed_files,
-            changed_files_from_stdin,
-        } => run_list_targets(ListTargetsArguments {
-            config: &config,
-            projects,
-            hosts,
-            ingress,
-            all_workloads,
-            exclude_projects,
-            scope,
-            include_manual,
-            changed_files,
-            changed_files_from_stdin,
-        }),
+            selection,
+            remote_dir,
+            diff,
+            dry_run,
+            pull,
+            no_pull,
+            recreate,
+            otti_server,
+            otti_token_file,
+            otti_actor,
+            no_otti,
+            close_on_error,
+            ssh_key,
+            ssh_options,
+            sudo,
+            list_targets,
+        } => {
+            let SelectionArguments {
+                projects,
+                hosts,
+                ingress,
+                all_workloads,
+                exclude_projects,
+                scope,
+                include_manual,
+                changed_files_from_stdin,
+                changed_files,
+            } = selection;
+            run_apply_command(otti_infra::apply::ApplyArguments {
+                config,
+                projects,
+                hosts,
+                ingress,
+                all_workloads,
+                exclude_projects,
+                scope,
+                remote_dir,
+                diff,
+                dry_run,
+                pull,
+                no_pull,
+                recreate,
+                otti_server,
+                otti_token_file,
+                otti_actor,
+                no_otti,
+                close_on_error,
+                ssh_key,
+                ssh_options,
+                sudo,
+                include_manual,
+                changed_files_from_stdin,
+                changed_files,
+                list_targets,
+            })
+        }
     }
-}
-/// Arguments of the `list-targets` command after parsing.
-struct ListTargetsArguments<'a> {
-    /// Instance config directory.
-    config: &'a Path,
-    /// Workload project names to deploy.
-    projects: Vec<String>,
-    /// Host id or alias limiting the targets.
-    hosts: Vec<String>,
-    /// Ingress group to deploy.
-    ingress: Option<String>,
-    /// Select every pipeline workload.
-    all_workloads: bool,
-    /// Exclude workload projects from the selection.
-    exclude_projects: Vec<String>,
-    /// Limit to one scope.
-    scope: Option<String>,
-    /// Allow an explicitly named `manual` workload.
-    include_manual: bool,
-    /// Map changed repository paths to deploy targets.
-    changed_files: Vec<String>,
-    /// Read changed repository paths from stdin.
-    changed_files_from_stdin: bool,
 }
 
-/// Executes the `list-targets` command and prints its JSON result.
-fn run_list_targets(arguments: ListTargetsArguments<'_>) -> Result<(), String> {
-    let loaded = otti_infra::config::load_config(arguments.config).map_err(|error| error.0)?;
-    let mut changed_files = arguments.changed_files;
-    if arguments.changed_files_from_stdin {
-        let mut text = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
-            .map_err(|error| error.to_string())?;
-        changed_files.extend(split_changed_lines(&text));
-    }
-    let repository_root = get_repository_root(arguments.config);
-    let selection = otti_infra::topology::TargetSelection {
-        projects: arguments.projects,
-        hosts: arguments.hosts,
-        ingress: arguments.ingress,
-        all_workloads: arguments.all_workloads,
-        exclude_projects: arguments.exclude_projects,
-        scope: arguments.scope,
-        include_manual: arguments.include_manual,
-        changed_files,
-        repository_root,
+/// Loads one config and resolves its targets for one selection.
+fn load_and_resolve_targets(
+    config: &Path,
+    selection: SelectionArguments,
+) -> Result<
+    (
+        otti_infra::config::Config,
+        Vec<otti_infra::topology::Target>,
+        Option<PathBuf>,
+    ),
+    String,
+> {
+    let loaded = otti_infra::config::load_config(config).map_err(|error| error.0)?;
+    let repository_root = get_repository_root(config);
+    let target_selection = otti_infra::topology::TargetSelection {
+        projects: selection.projects,
+        hosts: selection.hosts,
+        ingress: selection.ingress,
+        all_workloads: selection.all_workloads,
+        exclude_projects: selection.exclude_projects,
+        scope: selection.scope,
+        include_manual: selection.include_manual,
+        changed_files: selection.changed_files,
+        repository_root: repository_root.clone(),
     };
-    let targets =
-        otti_infra::topology::resolve_targets(&loaded, &selection).map_err(|error| error.0)?;
+    let targets = otti_infra::topology::resolve_targets(&loaded, &target_selection)
+        .map_err(|error| error.0)?;
+    Ok((loaded, targets, repository_root))
+}
+
+/// Prints resolved targets as pretty JSON, like the Python `--list-targets`.
+fn print_target_documents(targets: &[otti_infra::topology::Target]) -> Result<(), String> {
     let documents: Vec<serde_json::Value> = targets
         .iter()
         .map(|target| target.convert_to_json())
@@ -179,6 +263,81 @@ fn run_list_targets(arguments: ListTargetsArguments<'_>) -> Result<(), String> {
         serde_json::to_string_pretty(&documents).map_err(|error| error.to_string())?
     );
     Ok(())
+}
+
+/// Executes the `list-targets` command and prints its JSON result.
+fn run_list_targets(config: &Path, mut selection: SelectionArguments) -> Result<(), String> {
+    if selection.changed_files_from_stdin {
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
+            .map_err(|error| error.to_string())?;
+        selection.changed_files.extend(split_changed_lines(&text));
+    }
+    let (_loaded, targets, _repository_root) = load_and_resolve_targets(config, selection)?;
+    print_target_documents(&targets)
+}
+
+/// Executes the `apply` command: resolve targets, then diff or apply them.
+fn run_apply_command(arguments: otti_infra::apply::ApplyArguments) -> Result<(), String> {
+    let stdin_text = match arguments.changed_files_from_stdin {
+        true => {
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
+                .map_err(|error| error.to_string())?;
+            Some(text)
+        }
+        false => None,
+    };
+    let collect_root = get_repository_root(&arguments.config);
+    let changed_files = otti_infra::apply::collect_changed_paths(
+        &arguments,
+        stdin_text.as_deref(),
+        collect_root.as_deref(),
+    );
+    let selection = SelectionArguments {
+        projects: arguments.projects.clone(),
+        hosts: arguments.hosts.clone(),
+        ingress: arguments.ingress.clone(),
+        all_workloads: arguments.all_workloads,
+        exclude_projects: arguments.exclude_projects.clone(),
+        scope: arguments.scope.clone(),
+        include_manual: arguments.include_manual,
+        changed_files,
+        changed_files_from_stdin: arguments.changed_files_from_stdin,
+    };
+    let (loaded, targets, repository_root) =
+        load_and_resolve_targets(&arguments.config, selection)?;
+    if arguments.list_targets {
+        return print_target_documents(&targets);
+    }
+    if targets.is_empty() {
+        println!("{}", otti_infra::constant::OK_NO_TARGETS_MESSAGE);
+        return Ok(());
+    }
+    let root = repository_root.unwrap_or_default();
+    let mut transport_factory: Box<otti_infra::apply::TransportFactory<'_>> =
+        Box::new(|host: &serde_json::Value| otti_infra::apply::create_transport(host, &arguments));
+    if arguments.diff || arguments.dry_run {
+        return otti_infra::apply::run_diff(
+            &arguments,
+            &loaded,
+            &targets,
+            &root,
+            &mut transport_factory,
+            None,
+        )
+        .map_err(|error| error.0);
+    }
+    otti_infra::apply::run_apply(
+        &arguments,
+        &loaded,
+        &targets,
+        &root,
+        &mut transport_factory,
+        None,
+        None,
+    )
+    .map_err(|error| error.0)
 }
 
 /// Prints the validate-only success line of the Python engine.
