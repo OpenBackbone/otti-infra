@@ -1,0 +1,19 @@
+# Rendered from config/; do not edit.
+format: 1
+server_url: http://192.0.2.10:8787
+name: control-01
+kind: vm
+state_dir: /var/lib/otti-agent
+metadata:
+  designation: host
+  access_scope: private
+  grafana: control
+  lan: 192.0.2.10
+  mesh: 198.51.100.10
+labels:
+  io.otti.depends_on.worker.target: host:worker-01
+  io.otti.depends_on.worker.note: builds workloads on worker-01
+  io.otti.depends_on.sensor.target: host:sensor-01
+  io.otti.depends_on.sensor.note: tracks sensor presence
+collectors:
+- type: docker

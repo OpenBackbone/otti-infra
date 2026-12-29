@@ -1,0 +1,3 @@
+# Rendered from config/; do not edit.
+ctrl	deploy@192.0.2.10
+worker	deploy@198.51.100.20

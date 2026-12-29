@@ -1,0 +1,34 @@
+# Rendered from config/; do not edit.
+- targets:
+  - 192.0.2.20:9000
+  labels:
+    kind: local
+    module: tcp_connect
+    service: local-tcp
+- targets:
+  - http://198.51.100.10:8080/
+  labels:
+    kind: local
+    module: http_2xx
+    service: local-http
+- targets:
+  - https://app.example.com/health/
+  labels:
+    kind: external
+    module: http_mfa
+    route: app.example.com
+    service: app-probe
+- targets:
+  - https://demo.example.com/
+  labels:
+    kind: external
+    module: http_mfa
+    route: demo.example.com
+    service: demo
+- targets:
+  - https://direct.example.com/
+  labels:
+    kind: external
+    module: http_2xx
+    route: direct.example.com
+    service: direct
