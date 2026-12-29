@@ -198,8 +198,10 @@ impl GitSync {
         Ok(true)
     }
 
-    /// Removes every checkout directory whose name is not kept.
+    /// Removes stale commit-named checkout directories not in the keep list.
     ///
+    /// Only directories named as full git commit ids are candidates, so
+    /// unrelated files and directories under the checkout root survive.
     /// Stale worktree registrations are pruned once after the removals so
     /// the repository metadata does not retain deleted checkouts.
     pub fn prune_checkouts(
@@ -226,7 +228,7 @@ impl GitSync {
             let keep_entry = name
                 .to_str()
                 .is_some_and(|text| keep_names.iter().any(|keep| keep == text));
-            if keep_entry {
+            if keep_entry || !is_commit_checkout_entry(&entry)? {
                 continue;
             }
             removed_any = self.remove_checkout_destination(&entry.path())? || removed_any;
@@ -360,6 +362,32 @@ impl GitSync {
         };
         self.runner.run_command(&command).map_err(|error| error.0)
     }
+}
+
+/// Returns whether one checkout root entry is a commit-named directory.
+fn is_commit_checkout_entry(entry: &std::fs::DirEntry) -> Result<bool, GitSyncError> {
+    let name = entry.file_name();
+    let Some(name_text) = name.to_str() else {
+        return Ok(false);
+    };
+    if !is_commit_id_name(name_text) {
+        return Ok(false);
+    }
+    match entry.file_type() {
+        Ok(file_type) => Ok(file_type.is_dir()),
+        Err(error) => Err(build_prepare_error(
+            &entry.path(),
+            &get_strerror_text(&error),
+        )),
+    }
+}
+
+/// Returns whether one name is a full lowercase git commit id.
+fn is_commit_id_name(name: &str) -> bool {
+    name.len() == keys::GIT_COMMIT_ID_LENGTH
+        && name
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Returns the absolute form of one path.

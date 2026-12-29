@@ -645,22 +645,11 @@ pub fn build_serve_state(
         arguments.repository_directory.clone(),
         arguments.remote_url.clone(),
     );
-    git_sync
-        .ensure_repository()
-        .map_err(|error| ServeError::new(error.0))?;
-    let sha = git_sync
-        .resolve_reference(&arguments.reference)
-        .map_err(|error| ServeError::new(error.0))?;
     let checkouts = arguments
         .state_directory
         .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME);
-    let checkout = checkouts.join(&sha);
-    ensure_checkout_at(&git_sync, &checkout, &sha).map_err(|error| ServeError::new(error.0))?;
-    let config_directory = get_checkout_config_directory(&checkout).map_err(ServeError::new)?;
-    let config = load_config(&config_directory).map_err(|error| ServeError::new(error.0))?;
-    git_sync
-        .prune_checkouts(&checkouts, std::slice::from_ref(&sha))
-        .map_err(|error| ServeError::new(error.0))?;
+    let sha = sync_served_reference(&git_sync, &arguments)?;
+    let config = load_served_commit_config(&git_sync, &checkouts, &sha)?;
     let op_log = Arc::new(OpLog::new(
         arguments.state_directory.join(keys::OP_LOG_FILENAME),
     ));
@@ -670,14 +659,51 @@ pub fn build_serve_state(
         arguments,
         op_log,
         git_sync: Mutex::new(git_sync),
-        served_config: Mutex::new(Some(ServedConfig {
-            sha,
-            config: Arc::new(config),
-        })),
+        served_config: Mutex::new(Some(ServedConfig { sha, config })),
         dispatcher,
         applied_labels: Arc::new(Mutex::new(applied_labels)),
         apply_in_progress: Arc::new(Mutex::new(false)),
     })
+}
+
+/// Synchronizes the instance repository and resolves the served reference.
+fn sync_served_reference(
+    git_sync: &GitSync,
+    arguments: &ServeArguments,
+) -> Result<String, ServeError> {
+    git_sync
+        .ensure_repository()
+        .map_err(|error| ServeError::new(error.0))?;
+    git_sync
+        .resolve_reference(&arguments.reference)
+        .map_err(|error| ServeError::new(error.0))
+}
+
+/// Prepares one commit checkout and loads its declared config.
+fn prepare_checkout_config(
+    git_sync: &GitSync,
+    checkouts_directory: &Path,
+    sha: &str,
+) -> Result<(PathBuf, Arc<Config>), ServeError> {
+    let checkout = checkouts_directory.join(sha);
+    ensure_checkout_at(git_sync, &checkout, sha).map_err(|error| ServeError::new(error.0))?;
+    let config_directory = get_checkout_config_directory(&checkout).map_err(ServeError::new)?;
+    let config = load_config(&config_directory).map_err(|error| ServeError::new(error.0))?;
+    Ok((checkout, Arc::new(config)))
+}
+
+/// Loads one commit config and prunes stale scratch checkouts.
+fn load_served_commit_config(
+    git_sync: &GitSync,
+    checkouts_directory: &Path,
+    sha: &str,
+) -> Result<Arc<Config>, ServeError> {
+    let (_checkout, config) = prepare_checkout_config(git_sync, checkouts_directory, sha)?;
+    let keep_names = [sha.to_string()];
+    git_sync
+        .prune_checkouts(checkouts_directory, &keep_names)
+        .map_err(|error| ServeError::new(error.0))?;
+    Ok(config)
 }
 
 /// Ensures one checkout directory sits cleanly at the given commit.
@@ -697,27 +723,22 @@ fn ensure_checkout_at(git_sync: &GitSync, checkout: &Path, sha: &str) -> Result<
 /// id. Git operations are serialized by the state lock, and stale
 /// scratch checkouts are pruned to the current commit.
 fn load_served_config(state: &ServeState) -> Result<Arc<Config>, ServeError> {
-    let git_sync = state.git_sync.lock().expect("git sync lock");
-    git_sync
-        .ensure_repository()
-        .map_err(|error| ServeError::new(error.0))?;
-    let sha = git_sync
-        .resolve_reference(&state.arguments.reference)
-        .map_err(|error| ServeError::new(error.0))?;
-    let mut cached = state.served_config.lock().expect("served config lock");
+    let git_sync = state
+        .git_sync
+        .lock()
+        .expect(keys::SERVE_GIT_SYNC_LOCK_MESSAGE);
+    let sha = sync_served_reference(&git_sync, &state.arguments)?;
+    let mut cached = state
+        .served_config
+        .lock()
+        .expect(keys::SERVE_SERVED_CONFIG_LOCK_MESSAGE);
     if let Some(served) = cached.as_ref()
         && served.sha == sha
     {
         return Ok(Arc::clone(&served.config));
     }
-    let checkout = get_checkout_directory(state, &sha);
-    ensure_checkout_at(&git_sync, &checkout, &sha).map_err(|error| ServeError::new(error.0))?;
-    let config_directory = get_checkout_config_directory(&checkout).map_err(ServeError::new)?;
-    let config =
-        Arc::new(load_config(&config_directory).map_err(|error| ServeError::new(error.0))?);
-    git_sync
-        .prune_checkouts(&get_checkouts_directory(state), std::slice::from_ref(&sha))
-        .map_err(|error| ServeError::new(error.0))?;
+    let checkouts = get_checkouts_directory(state);
+    let config = load_served_commit_config(&git_sync, &checkouts, &sha)?;
     *cached = Some(ServedConfig {
         sha,
         config: Arc::clone(&config),
@@ -750,7 +771,7 @@ fn get_served_sha(state: &ServeState) -> Option<String> {
     state
         .served_config
         .lock()
-        .expect("served config lock")
+        .expect(keys::SERVE_SERVED_CONFIG_LOCK_MESSAGE)
         .as_ref()
         .map(|served| served.sha.clone())
 }
@@ -1831,7 +1852,10 @@ fn build_diff_body(
     from_reference: &str,
     to_reference: &str,
 ) -> Result<Value, String> {
-    let git_sync = state.git_sync.lock().expect("git sync lock");
+    let git_sync = state
+        .git_sync
+        .lock()
+        .expect(keys::SERVE_GIT_SYNC_LOCK_MESSAGE);
     git_sync.ensure_repository().map_err(|error| error.0)?;
     let from_sha = git_sync
         .resolve_reference(from_reference)
@@ -1840,11 +1864,12 @@ fn build_diff_body(
         .resolve_reference(to_reference)
         .map_err(|error| error.0)?;
     let keep = get_checkout_keep_list(state, &[from_sha.clone(), to_sha.clone()]);
+    let checkouts = get_checkouts_directory(state);
     git_sync
-        .prune_checkouts(&get_checkouts_directory(state), &keep)
+        .prune_checkouts(&checkouts, &keep)
         .map_err(|error| error.0)?;
-    let from_outputs = render_reference(state, &git_sync, &from_sha)?;
-    let to_outputs = render_reference(state, &git_sync, &to_sha)?;
+    let from_outputs = render_reference(&git_sync, &checkouts, &from_sha)?;
+    let to_outputs = render_reference(&git_sync, &checkouts, &to_sha)?;
     let mut paths = BTreeSet::new();
     paths.extend(from_outputs.keys().cloned());
     paths.extend(to_outputs.keys().cloned());
@@ -1878,24 +1903,13 @@ fn build_diff_body(
 
 /// Renders the outputs of one resolved commit from its checkout.
 fn render_reference(
-    state: &ServeState,
     git_sync: &GitSync,
+    checkouts_directory: &Path,
     sha: &str,
 ) -> Result<RenderedOutputs, String> {
-    let checkout = get_checkout_directory(state, sha);
-    ensure_checkout_at(git_sync, &checkout, sha).map_err(|error| error.0)?;
-    let config_directory = get_checkout_config_directory(&checkout)?;
-    let config = load_config(&config_directory).map_err(|error| error.0)?;
+    let (checkout, config) =
+        prepare_checkout_config(git_sync, checkouts_directory, sha).map_err(|error| error.0)?;
     render_all(&config, &checkout).map_err(|error| error.to_string())
-}
-
-/// Returns the scratch checkout directory of one commit.
-fn get_checkout_directory(state: &ServeState, sha: &str) -> PathBuf {
-    state
-        .arguments
-        .state_directory
-        .join(keys::SERVE_CHECKOUTS_DIRECTORY_NAME)
-        .join(sha)
 }
 
 /// Returns the config directory inside one checkout.

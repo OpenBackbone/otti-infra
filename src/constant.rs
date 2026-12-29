@@ -2381,7 +2381,13 @@ pub const SERVE_THREAD_FAILED_MESSAGE: &str = "cannot join serve server thread";
 pub const SERVE_DRAIN_TIMEOUT_MILLIS: u64 = 250;
 /// Milliseconds the serve listener waits between accept polls.
 pub const SERVE_ACCEPT_POLL_MILLIS: u64 = 10;
+/// Panic message when the serve git synchronizer lock is poisoned.
+pub const SERVE_GIT_SYNC_LOCK_MESSAGE: &str = "git sync lock";
+/// Panic message when the cached served config lock is poisoned.
+pub const SERVE_SERVED_CONFIG_LOCK_MESSAGE: &str = "served config lock";
 
+/// Length of one full lowercase git commit id.
+pub const GIT_COMMIT_ID_LENGTH: usize = 40;
 /// Git `clone` subcommand.
 pub const GIT_CLONE_ARG: &str = "clone";
 /// Git `fetch` subcommand.

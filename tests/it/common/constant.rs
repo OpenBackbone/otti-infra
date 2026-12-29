@@ -383,6 +383,18 @@ pub const GIT_SYNC_TEST_SECOND_CONTENT: &str = "version-two";
 pub const GIT_SYNC_TEST_STALE_NAME: &str = "stale.txt";
 /// Checkout subdir name inside the git sync test destination roots.
 pub const GIT_SYNC_TEST_CHECKOUT_NAME: &str = "checkout";
+/// Full commit id of the stale checkout directory removed by prune.
+pub const GIT_SYNC_TEST_STALE_COMMIT_ID: &str = "0123456789abcdef0123456789abcdef01234567";
+/// Full commit id of the kept checkout directory.
+pub const GIT_SYNC_TEST_KEPT_COMMIT_ID: &str = "fedcba9876543210fedcba9876543210fedcba98";
+/// Full commit id of a commit-named file that is not a checkout directory.
+pub const GIT_SYNC_TEST_FILE_COMMIT_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+/// Unrelated file name under the checkout root in prune tests.
+pub const GIT_SYNC_TEST_UNRELATED_FILE_NAME: &str = "notes.txt";
+/// Unrelated directory name under the checkout root in prune tests.
+pub const GIT_SYNC_TEST_UNRELATED_DIRECTORY_NAME: &str = "manual";
+/// Content planted in unrelated prune-test entries.
+pub const GIT_SYNC_TEST_UNRELATED_CONTENT: &str = "keep-me";
 
 /// Otti read token configured in serve status tests.
 pub const SERVE_TEST_OTTI_READ_TOKEN: &str = "otti-read-token";

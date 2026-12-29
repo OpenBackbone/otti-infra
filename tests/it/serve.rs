@@ -1202,24 +1202,7 @@ fn break_instance_config(origin: &Path) {
 fn build_diff_origin(edit_second_commit: fn(&Path)) -> (tempfile::TempDir, String, String) {
     let origin_root = tempfile::tempdir().expect("tempdir");
     let origin = origin_root.path();
-    common::copy_directory(
-        &common::constant::fixture_directory(test_keys::EXAMPLE_CONFIG_NAME),
-        &origin.join(keys::SERVE_CONFIG_DIRECTORY_NAME),
-    );
-    common::copy_directory(
-        &common::constant::fixture_directory(test_keys::REPOSITORY_EXAMPLE_NAME)
-            .join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
-        &origin.join(test_keys::SERVE_TEST_PLATFORM_DIRECTORY_NAME),
-    );
-    common::run_git_command(
-        origin,
-        &[
-            test_keys::GIT_INIT_ARG.to_string(),
-            test_keys::GIT_INIT_BRANCH_FLAG.to_string(),
-            keys::SERVE_DEFAULT_REFERENCE.to_string(),
-        ],
-    );
-    common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_FIRST_CONTENT);
+    init_example_origin(origin);
     let first_sha = get_head_sha(origin);
     edit_second_commit(origin);
     common::commit_all_changes(origin, test_keys::GIT_SYNC_TEST_SECOND_CONTENT);
@@ -2263,18 +2246,12 @@ fn drift_ingress_components_match_their_compose_projects() {
     graph_server.stop();
 }
 
-#[test]
-fn drift_watch_surfaces_poll_errors_on_stderr() {
-    let directory = tempfile::tempdir().expect("tempdir");
-    let origin = directory
-        .path()
-        .join(test_keys::SERVE_TEST_ORIGIN_DIRECTORY_NAME);
-    init_example_origin(&origin);
-    let state_directory = directory
-        .path()
-        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME);
-    let repository_directory =
-        state_directory.join(test_keys::SERVE_TEST_REPOSITORY_DIRECTORY_NAME);
+/// Builds the serve command watching an unreachable Otti graph.
+fn build_unreachable_drift_watch_command(
+    origin: &Path,
+    state_directory: &Path,
+    repository_directory: &Path,
+) -> Command {
     let flag = |name: &str| format!("{}{}", test_keys::CLI_FLAG_PREFIX, name);
     let mut command = Command::new(env!("CARGO_BIN_EXE_otti-infra"));
     command.args([
@@ -2297,7 +2274,11 @@ fn drift_watch_surfaces_poll_errors_on_stderr() {
         test_keys::SERVE_TEST_DRIFT_WATCH_INTERVAL_SECONDS.to_string(),
     ]);
     command.stdout(Stdio::null()).stderr(Stdio::piped());
-    let mut child = command.spawn().expect("serve child spawns");
+    command
+}
+
+/// Captures child stderr lines until one contains the marker or time runs out.
+fn capture_stderr_until(child: &mut std::process::Child, marker: &str) -> String {
     let stderr = child.stderr.take().expect("child stderr piped");
     let (sender, receiver) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -2316,7 +2297,7 @@ fn drift_watch_surfaces_poll_errors_on_stderr() {
             Ok(line) => {
                 captured.push_str(&line);
                 captured.push_str(keys::LINE_ENDING);
-                if line.contains(test_keys::SERVE_TEST_DRIFT_WATCH_ERROR_PREFIX) {
+                if line.contains(marker) {
                     break;
                 }
             }
@@ -2326,6 +2307,25 @@ fn drift_watch_surfaces_poll_errors_on_stderr() {
     let _ = child.kill();
     let _ = child.wait();
     let _ = reader.join();
+    captured
+}
+
+#[test]
+fn drift_watch_surfaces_poll_errors_on_stderr() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let origin = directory
+        .path()
+        .join(test_keys::SERVE_TEST_ORIGIN_DIRECTORY_NAME);
+    init_example_origin(&origin);
+    let state_directory = directory
+        .path()
+        .join(test_keys::OP_LOG_TEST_STATE_DIRECTORY_NAME);
+    let repository_directory =
+        state_directory.join(test_keys::SERVE_TEST_REPOSITORY_DIRECTORY_NAME);
+    let mut command =
+        build_unreachable_drift_watch_command(&origin, &state_directory, &repository_directory);
+    let mut child = command.spawn().expect("serve child spawns");
+    let captured = capture_stderr_until(&mut child, test_keys::SERVE_TEST_DRIFT_WATCH_ERROR_PREFIX);
     assert!(
         captured.contains(test_keys::SERVE_TEST_DRIFT_WATCH_ERROR_PREFIX),
         "drift watch error reported: {captured}"
