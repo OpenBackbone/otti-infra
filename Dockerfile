@@ -4,6 +4,7 @@ FROM rust:1-slim-bookworm AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY src ./src
+COPY schema ./schema
 RUN cargo build --release --locked \
     && cp target/release/otti-infra /otti-infra
 
