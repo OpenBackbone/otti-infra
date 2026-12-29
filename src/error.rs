@@ -139,3 +139,63 @@ pub enum RenderError {
     #[error(transparent)]
     Output(#[from] OutputError),
 }
+
+/// One operation-log or content-address failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct OpLogError(pub String);
+
+impl OpLogError {
+    /// Builds one op log error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One git synchronization failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct GitSyncError(pub String);
+
+impl GitSyncError {
+    /// Builds one git sync error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One workflow dispatch or polling failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct WorkflowError(pub String);
+
+impl WorkflowError {
+    /// Builds one workflow error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One drift watch or sweep failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct DriftError(pub String);
+
+impl DriftError {
+    /// Builds one drift error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+/// One service request handling or listener failure.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub struct ServeError(pub String);
+
+impl ServeError {
+    /// Builds one serve error from its message.
+    pub fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
