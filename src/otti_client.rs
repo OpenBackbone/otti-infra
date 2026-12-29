@@ -257,6 +257,18 @@ pub(crate) fn convert_json_value_to_text(value: &Value) -> String {
     }
 }
 
+/// Returns whether a JSON value is truthy (non-null, non-false, non-zero, non-empty).
+pub(crate) fn is_json_value_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(entries) => !entries.is_empty(),
+    }
+}
+
 /// Returns the text truncated to at most `limit` Unicode scalar values.
 fn truncate_characters(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()

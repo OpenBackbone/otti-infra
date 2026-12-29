@@ -553,3 +553,8 @@ pub fn build_fake_process_runner(
     };
     (runner, state)
 }
+
+/// Returns the fake repository root holding the Alloy template and blueprint fixtures.
+pub fn repository_root() -> std::path::PathBuf {
+    constant::fixture_directory(constant::REPOSITORY_EXAMPLE_NAME)
+}

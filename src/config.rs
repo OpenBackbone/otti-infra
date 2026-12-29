@@ -318,6 +318,37 @@ fn get_type_error_instance(instance: &Value) -> String {
     }
 }
 
+/// Renders one JSON value the way Python's repr() would.
+fn build_python_value_repr(value: &Value) -> String {
+    match value {
+        Value::String(text) => build_python_string_repr(text),
+        Value::Bool(true) => keys::JSON_SCALAR_TOKENS[0].1.to_string(),
+        Value::Bool(false) => keys::JSON_SCALAR_TOKENS[1].1.to_string(),
+        Value::Null => keys::JSON_SCALAR_TOKENS[2].1.to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Array(items) => format!(
+            "[{}]",
+            items
+                .iter()
+                .map(build_python_value_repr)
+                .collect::<Vec<String>>()
+                .join(", ")
+        ),
+        Value::Object(object) => format!(
+            "{{{}}}",
+            object
+                .iter()
+                .map(|(key, item)| format!(
+                    "{}: {}",
+                    build_python_string_repr(key),
+                    build_python_value_repr(item)
+                ))
+                .collect::<Vec<String>>()
+                .join(", ")
+        ),
+    }
+}
+
 /// Returns the cached validator for one schema name.
 fn schema_validator(
     schema_name: &str,
@@ -625,376 +656,9 @@ fn get_os_error_text(error: &std::io::Error, code: i32) -> String {
     }
 }
 
-/// Formats one YAML parse error the way PyYAML's error string does.
-fn format_yaml_error(path: &Path, text: &str, error: &serde_yaml::Error) -> String {
-    match get_duplicate_key_error(text, error) {
-        Some(message) => format!("{}: {message}", path.display()),
-        None => format!(
-            "{}: {}",
-            path.display(),
-            convert_yaml_error_message(text, error)
-        ),
-    }
-}
-
-/// Converts one serde_yaml error message to PyYAML's context/problem layout.
-fn convert_yaml_error_message(text: &str, error: &serde_yaml::Error) -> String {
-    match build_yaml_error_text_from_message(text, &error.to_string()) {
-        Some(rendered) => rendered,
-        None => error.to_string(),
-    }
-}
-
-/// Parses `problem at line L column C[, context at line L2 column C2]`
-/// and renders it in PyYAML's layout.
-fn build_yaml_error_text_from_message(text: &str, message: &str) -> Option<String> {
-    let (problem, rest) = message.split_once(keys::YAML_LOCATION_SEPARATOR)?;
-    let (problem_mark, after) = parse_yaml_mark(rest)?;
-    let context = get_yaml_context(after)?;
-    Some(build_yaml_error_text(
-        text,
-        problem.to_string(),
-        problem_mark,
-        context,
-    ))
-}
-
-/// Returns the optional context part following a problem mark.
-fn get_yaml_context(after: &str) -> Option<Option<(String, (usize, usize))>> {
-    match after {
-        "" => Some(None),
-        _ => {
-            let (context, mark_text) = after
-                .strip_prefix(", ")?
-                .split_once(keys::YAML_LOCATION_SEPARATOR)?;
-            let (context_mark, tail) = parse_yaml_mark(mark_text)?;
-            match tail {
-                "" => Some(Some((context.to_string(), context_mark))),
-                _ => None,
-            }
-        }
-    }
-}
-
-/// Parses one `L column C` mark, returning the remaining text after it.
-fn parse_yaml_mark(text: &str) -> Option<((usize, usize), &str)> {
-    let (line_text, after) = text.split_once(keys::YAML_COLUMN_SEPARATOR)?;
-    let line: usize = line_text.parse().ok()?;
-    let digits: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-    let column: usize = digits.parse().ok()?;
-    Some(((line, column), &after[digits.len()..]))
-}
-
-/// Renders one PyYAML-style error from its problem and context parts.
-fn build_yaml_error_text(
-    text: &str,
-    problem: String,
-    problem_mark: (usize, usize),
-    context: Option<(String, (usize, usize))>,
-) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    if let Some((context_text, context_mark)) = context {
-        lines.push(context_text);
-        if context_mark != problem_mark {
-            lines.push(format_yaml_mark(text, context_mark));
-        }
-    }
-    lines.push(problem);
-    lines.push(format_yaml_mark(text, problem_mark));
-    lines.join("\n")
-}
-
-/// Renders one location line with its source snippet, as PyYAML does.
-fn format_yaml_mark(text: &str, mark: (usize, usize)) -> String {
-    let (line, column) = mark;
-    format!(
-        "{}\"{}\", line {line}, column {column}:\n{}",
-        keys::YAML_MARK_PREFIX,
-        keys::YAML_SOURCE_NAME,
-        format_yaml_snippet(text, mark)
-    )
-}
-
-/// Renders one source snippet with a caret, truncated as PyYAML truncates.
-fn format_yaml_snippet(text: &str, mark: (usize, usize)) -> String {
-    let characters: Vec<char> = get_yaml_line(text, mark.0).chars().collect();
-    let pointer = mark.1.saturating_sub(1).min(characters.len());
-    let (start, head) = get_snippet_start(pointer);
-    let (end, tail) = get_snippet_end(&characters, pointer);
-    let snippet: String = characters[start..end].iter().collect();
-    let caret_indent = keys::YAML_SNIPPET_INDENT.len() + (pointer - start) + head.len();
-    format!(
-        "{}{}{}{}\n{}^",
-        keys::YAML_SNIPPET_INDENT,
-        head,
-        snippet,
-        tail,
-        " ".repeat(caret_indent)
-    )
-}
-
-/// Returns the source line of a 1-based line number, empty when absent.
-fn get_yaml_line(text: &str, line_number: usize) -> &str {
-    text.lines()
-        .nth(line_number.saturating_sub(1))
-        .unwrap_or_default()
-}
-
-/// Returns the snippet window start and ellipsis before the caret.
-fn get_snippet_start(pointer: usize) -> (usize, &'static str) {
-    let mut start = pointer;
-    while start > 0 {
-        match pointer - start > keys::YAML_SNIPPET_MAX_LENGTH / 2 - 1 {
-            true => {
-                return (
-                    start + keys::YAML_SNIPPET_ELLIPSIS.len(),
-                    keys::YAML_SNIPPET_ELLIPSIS,
-                );
-            }
-            false => start -= 1,
-        }
-    }
-    (0, "")
-}
-
-/// Returns the snippet window end and ellipsis after the caret window.
-fn get_snippet_end(characters: &[char], pointer: usize) -> (usize, &'static str) {
-    let mut end = pointer;
-    while end < characters.len() {
-        match end - pointer > keys::YAML_SNIPPET_MAX_LENGTH / 2 - 1 {
-            true => {
-                return (
-                    end.saturating_sub(keys::YAML_SNIPPET_ELLIPSIS.len()),
-                    keys::YAML_SNIPPET_ELLIPSIS,
-                );
-            }
-            false => end += 1,
-        }
-    }
-    (characters.len(), "")
-}
-
-/// Builds the PyYAML duplicate-key error for one duplicate error, if any.
-fn get_duplicate_key_error(text: &str, error: &serde_yaml::Error) -> Option<String> {
-    let mapping_mark = get_error_mark(error)?;
-    let message = strip_yaml_location_suffix(&error.to_string(), mapping_mark);
-    let duplicate_key = get_duplicate_key_value(&message)?;
-    let key_mark =
-        get_duplicate_key_mark(text, &duplicate_key, mapping_mark).unwrap_or(mapping_mark);
-    let problem = format!(
-        "{} {}",
-        keys::DUPLICATE_KEY_TEXT,
-        build_python_value_repr(&duplicate_key)
-    );
-    Some(build_yaml_error_text(
-        text,
-        problem,
-        key_mark,
-        Some((keys::YAML_MAPPING_CONTEXT.to_string(), mapping_mark)),
-    ))
-}
-
-/// Returns the `(line, column)` location of one serde_yaml error, if any.
-fn get_error_mark(error: &serde_yaml::Error) -> Option<(usize, usize)> {
-    error
-        .location()
-        .map(|location| (location.line(), location.column()))
-}
-
-/// Strips Rust's trailing ` at line L column C` from one error message.
-fn strip_yaml_location_suffix(message: &str, mark: (usize, usize)) -> String {
-    let suffix = format!(
-        "{}{}{}",
-        keys::YAML_LOCATION_SEPARATOR,
-        mark.0,
-        format!("{}{}", keys::YAML_COLUMN_SEPARATOR, mark.1).as_str()
-    );
-    match message.strip_suffix(&suffix) {
-        Some(stripped) => stripped.to_string(),
-        None => message.to_string(),
-    }
-}
-
-/// Returns the duplicated key embedded in one duplicate-key message, if any.
-fn get_duplicate_key_value(message: &str) -> Option<Value> {
-    let prefix = format!("{} ", keys::DUPLICATE_KEY_TEXT);
-    let start = message.find(&prefix)? + prefix.len();
-    serde_json::from_str(&message[start..]).ok()
-}
-
-/// Renders one JSON value the way Python's repr() would.
-fn build_python_value_repr(value: &Value) -> String {
-    match value {
-        Value::String(text) => build_python_string_repr(text),
-        Value::Bool(true) => keys::JSON_SCALAR_TOKENS[0].1.to_string(),
-        Value::Bool(false) => keys::JSON_SCALAR_TOKENS[1].1.to_string(),
-        Value::Null => keys::JSON_SCALAR_TOKENS[2].1.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::Array(items) => format!(
-            "[{}]",
-            items
-                .iter()
-                .map(build_python_value_repr)
-                .collect::<Vec<String>>()
-                .join(", ")
-        ),
-        Value::Object(object) => format!(
-            "{{{}}}",
-            object
-                .iter()
-                .map(|(key, item)| format!(
-                    "{}: {}",
-                    build_python_string_repr(key),
-                    build_python_value_repr(item)
-                ))
-                .collect::<Vec<String>>()
-                .join(", ")
-        ),
-    }
-}
-
-/// Locates the second occurrence of a duplicated mapping key in the source.
-fn get_duplicate_key_mark(
-    text: &str,
-    key: &Value,
-    mapping_mark: (usize, usize),
-) -> Option<(usize, usize)> {
-    let lines: Vec<&str> = text.lines().collect();
-    let tokens = get_key_token_candidates(key);
-    match find_duplicate_in_mapping_line(&lines, &tokens, mapping_mark) {
-        Some(mark) => Some(mark),
-        None => find_duplicate_key_line(&lines, &tokens, mapping_mark),
-    }
-}
-
-/// Returns the plain, single-quoted and double-quoted forms of one key.
-fn get_key_token_candidates(key: &Value) -> Vec<String> {
-    match key {
-        Value::String(text) => vec![
-            text.clone(),
-            format!("'{}'", text.replace('\'', "''")),
-            serde_json::to_string(text).unwrap_or_default(),
-        ],
-        other => vec![other.to_string()],
-    }
-}
-
-/// Finds a second key occurrence on the mapping's first line (flow style).
-fn find_duplicate_in_mapping_line(
-    lines: &[&str],
-    tokens: &[String],
-    mapping_mark: (usize, usize),
-) -> Option<(usize, usize)> {
-    let line = lines.get(mapping_mark.0.saturating_sub(1))?;
-    let (_, first_end) = find_key_token_from(line, tokens, mapping_mark.1.saturating_sub(1))?;
-    let (duplicate_start, _) = find_key_token_from(line, tokens, first_end)?;
-    Some((mapping_mark.0, duplicate_start + 1))
-}
-
-/// Finds the second key occurrence on lines of the mapping, at its indent.
-fn find_duplicate_key_line(
-    lines: &[&str],
-    tokens: &[String],
-    mapping_mark: (usize, usize),
-) -> Option<(usize, usize)> {
-    let indent = get_mapping_indent(lines, tokens, mapping_mark);
-    let mut occurrences = 0;
-    for (index, line) in lines
-        .iter()
-        .enumerate()
-        .skip(mapping_mark.0.saturating_sub(1))
-    {
-        if index + 1 > mapping_mark.0 && is_dedented_line(line, indent) {
-            break;
-        }
-        if get_indented_key_column(line, tokens, indent).is_some() {
-            occurrences += 1;
-            if occurrences == 2 {
-                return Some((index + 1, indent + 1));
-            }
-        }
-    }
-    None
-}
-
-/// Returns the indent of one mapping, past any `- ` sequence marker.
-fn get_mapping_indent(lines: &[&str], tokens: &[String], mapping_mark: (usize, usize)) -> usize {
-    let first_line = lines.get(mapping_mark.0.saturating_sub(1));
-    match first_line.and_then(|line| get_sequence_key_offset(line, tokens)) {
-        Some(offset) => offset,
-        None => mapping_mark.1.saturating_sub(1),
-    }
-}
-
-/// Returns the key offset of a `- ` sequence item line, when present.
-fn get_sequence_key_offset(line: &str, tokens: &[String]) -> Option<usize> {
-    let (content, offset, has_marker) = get_key_content(line);
-    match has_marker
-        && tokens
-            .iter()
-            .any(|token| is_key_token_at(content, 0, token))
-    {
-        true => Some(offset),
-        false => None,
-    }
-}
-
-/// Splits one line into its key content, its byte offset and marker presence.
-///
-/// Indentation and one optional `- ` sequence marker (plus any extra
-/// spaces after it) are skipped, so wide markers keep their written column.
-fn get_key_content(line: &str) -> (&str, usize, bool) {
-    let spaces = line.len() - line.trim_start_matches(' ').len();
-    let after_spaces = &line[spaces..];
-    match after_spaces.strip_prefix(keys::SEQUENCE_ENTRY_MARKER) {
-        Some(rest) => {
-            let content = rest.trim_start_matches(' ');
-            (content, line.len() - content.len(), true)
-        }
-        None => (after_spaces, spaces, false),
-    }
-}
-
-/// Returns true when a non-empty line leaves the mapping indent.
-fn is_dedented_line(line: &str, indent: usize) -> bool {
-    match line.trim().is_empty() {
-        true => false,
-        false => line.len() - line.trim_start_matches(' ').len() < indent,
-    }
-}
-
-/// Returns the 1-based column of a key token at one indent, if present.
-///
-/// A leading `- ` sequence marker counts toward the key offset, so the
-/// first key of a sequence item mapping is found at its written column.
-fn get_indented_key_column(line: &str, tokens: &[String], indent: usize) -> Option<usize> {
-    let (content, offset, _has_marker) = get_key_content(line);
-    match offset == indent
-        && tokens
-            .iter()
-            .any(|token| is_key_token_at(content, 0, token))
-    {
-        true => Some(indent + 1),
-        false => None,
-    }
-}
-
-/// Finds one key token at or after one byte offset, with its end offset.
-fn find_key_token_from(line: &str, tokens: &[String], start: usize) -> Option<(usize, usize)> {
-    tokens.iter().find_map(|token| {
-        let at = line[start..].find(token.as_str())? + start;
-        match is_key_token_at(line, at, token) {
-            true => Some((at, at + token.len())),
-            false => None,
-        }
-    })
-}
-
-/// Returns true when a key token at `at` is followed by a colon.
-fn is_key_token_at(line: &str, at: usize, token: &str) -> bool {
-    line[at..]
-        .strip_prefix(token)
-        .is_some_and(|rest| rest.trim_start().starts_with(':'))
+/// Formats one YAML parse error with its source path.
+fn format_yaml_error(path: &Path, error: &serde_yaml::Error) -> String {
+    format!("{}: {error}", path.display())
 }
 
 /// Reads one document file as text, reporting decoding errors like Python.
@@ -1056,8 +720,8 @@ fn get_utf8_error_reason(byte: u8) -> &'static str {
 /// Loads one YAML mapping and validates it against its JSON Schema.
 fn load_checked_document(path: &Path, schema_name: &str) -> Result<Value, ConfigError> {
     let text = read_document_text(path)?;
-    let parsed: YamlValue = serde_yaml::from_str(&text)
-        .map_err(|error| fail(format_yaml_error(path, &text, &error)))?;
+    let parsed: YamlValue =
+        serde_yaml::from_str(&text).map_err(|error| fail(format_yaml_error(path, &error)))?;
     let document = parsed
         .convert_to_json()
         .map_err(|error| fail(format!("{}: {error}", path.display())))?;

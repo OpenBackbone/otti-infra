@@ -299,26 +299,8 @@ pub const INSTANCE_DOCUMENT_LABEL: &str = "instance document";
 pub const PROBES_DOCUMENT_LABEL: &str = "probes document";
 /// Error context label for the instance networks document.
 pub const INSTANCE_NETWORKS_LABEL: &str = "instance networks";
-/// Context word of a duplicate-key mapping in YAML diagnostics.
-pub const YAML_MAPPING_CONTEXT: &str = "mapping";
-/// YAML block sequence entry marker preceding a mapping key.
-pub const SEQUENCE_ENTRY_MARKER: &str = "- ";
-/// Source name shown in YAML diagnostic locations.
-pub const YAML_SOURCE_NAME: &str = "<unicode string>";
 /// Indent of a line in a YAML diagnostic snippet.
 pub const YAML_SNIPPET_INDENT: &str = "    ";
-/// Prefix of a YAML diagnostic location line.
-pub const YAML_MARK_PREFIX: &str = "  in ";
-/// Text introducing a duplicate key in YAML diagnostics.
-pub const DUPLICATE_KEY_TEXT: &str = "duplicate key";
-/// Separator introducing the line in a Rust YAML error location.
-pub const YAML_LOCATION_SEPARATOR: &str = " at line ";
-/// Separator introducing the column in a Rust YAML error location.
-pub const YAML_COLUMN_SEPARATOR: &str = " column ";
-/// Ellipsis marking a truncated YAML diagnostic snippet.
-pub const YAML_SNIPPET_ELLIPSIS: &str = " ... ";
-/// Maximum snippet width in YAML diagnostics, as in PyYAML.
-pub const YAML_SNIPPET_MAX_LENGTH: usize = 75;
 /// JSON pointer escape for a slash in a mapping key.
 pub const JSON_POINTER_SLASH_ESCAPE: &str = "~1";
 /// JSON pointer escape for a tilde in a mapping key.
@@ -522,8 +504,6 @@ pub const RENDER_COMMAND: &str = "render";
 pub const OUT_FLAG: &str = "out";
 /// Line ending every rendered artifact uses.
 pub const LINE_ENDING: &str = "\n";
-/// Separator joining `via` chain labels in one string.
-pub const COMMA_SEPARATOR: &str = ", ";
 /// Separator joining TSV fields.
 pub const TSV_SEPARATOR: &str = "\t";
 /// Separator joining `via` chain entries in TSV output.
@@ -898,8 +878,6 @@ pub const STATE_DIR_KEY: &str = "state_dir";
 pub const PLAIN_YAML_SCALAR_PATTERN: &str = r"^[A-Za-z0-9._~:/@?&=%+-]+$";
 /// Cache of the compiled plain YAML scalar pattern.
 pub(crate) static PLAIN_YAML_SCALAR_CACHE: OnceLock<regex::Regex> = OnceLock::new();
-/// Column width PyYAML folds long YAML scalars at.
-pub const YAML_WRAP_WIDTH: usize = 80;
 /// Group assumed when a route or client names no allow groups.
 pub const ADMIN_GROUP: &str = "admin";
 /// Prefix of one Authelia group subject criterion.
@@ -1044,82 +1022,22 @@ pub const PYTHON_TRUE_VALUE: &str = "True";
 pub const PYTHON_FALSE_VALUE: &str = "False";
 /// Python representation of a null key.
 pub const PYTHON_NONE_VALUE: &str = "None";
-/// Python representation of an infinite float key.
-pub const PYTHON_INF_VALUE: &str = "inf";
-/// Python representation of a NaN float key.
-pub const PYTHON_NAN_VALUE: &str = "nan";
 /// Separator between a Python dict repr key and value.
 pub const COLON_SPACE: &str = ": ";
-/// Suffix spelling a UTC zone in a Python datetime.
-pub const UTC_TIMESTAMP_SUFFIX: &str = " +00:00";
-/// Prefix joining a float mantissa to its Python exponent.
-pub const PYTHON_EXPONENT_PREFIX: &str = "e+";
 /// Quote character of a Python string representation.
 pub const SINGLE_QUOTE: &str = "'";
 /// Sign marking a negative manifest number.
 pub const NEGATIVE_SIGN: &str = "-";
 /// Sign marking a positive manifest number.
 pub const POSITIVE_SIGN: &str = "+";
-/// Opening bracket of a Python list representation.
-pub const OPEN_BRACKET: &str = "[";
-/// Closing bracket of a Python list representation.
-pub const CLOSE_BRACKET: &str = "]";
-/// Opening brace of a Python dict representation.
-pub const OPEN_BRACE: &str = "{";
-/// Closing brace of a Python dict representation.
-pub const CLOSE_BRACE: &str = "}";
-/// Prefix of a Python bytes representation.
-pub const PYTHON_BYTES_PREFIX: &str = "b'";
-/// Core-schema tag suffix resolving a scalar as boolean.
-pub const YAML_TAG_BOOL_SUFFIX: &str = "bool";
-/// Core-schema tag suffix resolving a scalar as integer.
-pub const YAML_TAG_INT_SUFFIX: &str = "int";
-/// Core-schema tag suffix resolving a scalar as float.
-pub const YAML_TAG_FLOAT_SUFFIX: &str = "float";
-/// Core-schema tag suffix resolving a scalar as string.
-pub const YAML_TAG_STR_SUFFIX: &str = "str";
-/// Core-schema tag suffix resolving a scalar as timestamp.
-pub const YAML_TAG_TIMESTAMP_SUFFIX: &str = "timestamp";
-/// Core-schema tag suffix resolving a scalar as bytes.
-pub const YAML_TAG_BINARY_SUFFIX: &str = "binary";
-/// Core-schema tag suffix of a sequence node.
-pub const YAML_TAG_SEQ_SUFFIX: &str = "seq";
-/// Core-schema tag suffix of a mapping node.
-pub const YAML_TAG_MAP_SUFFIX: &str = "map";
-/// Plain spellings PyYAML resolves as boolean true.
-pub const MANIFEST_TRUE_WORDS: [&str; 9] = [
-    "true", "True", "TRUE", "yes", "Yes", "YES", "on", "On", "ON",
-];
-/// Plain spellings PyYAML resolves as boolean false.
-pub const MANIFEST_FALSE_WORDS: [&str; 9] = [
-    "false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF",
-];
-/// Plain spellings PyYAML resolves as null.
-pub const MANIFEST_NULL_WORDS: [&str; 5] = ["", "~", "null", "Null", "NULL"];
-/// Message rejecting a manifest scalar whose tag value is invalid.
-pub const INVALID_TAGGED_MANIFEST_SCALAR_MESSAGE: &str =
-    "invalid tagged manifest scalar `{text}` for tag `{suffix}`";
-/// Message rejecting a manifest collection tag of the wrong kind.
-pub const INVALID_MANIFEST_NODE_TAG_MESSAGE: &str =
-    "manifest node tag `{suffix}` does not match its kind";
-/// Radix prefix of a binary manifest integer.
-pub const BINARY_INT_PREFIX: &str = "0b";
-/// Radix prefix of a hexadecimal manifest integer.
-pub const HEX_INT_PREFIX: &str = "0x";
-/// Radix prefix of an octal manifest integer.
-pub const OCTAL_PREFIX: &str = "0o";
 /// Quote character of a double-quoted Python representation.
 pub const DOUBLE_QUOTE: &str = "\"";
-/// Prefix of a double-quoted Python bytes representation.
-pub const PYTHON_BYTES_DOUBLE_PREFIX: &str = "b\"";
 /// Escape spelling of a newline byte in a Python bytes representation.
 pub const BYTE_ESCAPE_NEWLINE: &str = "\\n";
 /// Escape spelling of a carriage-return byte in a Python bytes representation.
 pub const BYTE_ESCAPE_CARRIAGE: &str = "\\r";
 /// Escape spelling of a tab byte in a Python bytes representation.
 pub const BYTE_ESCAPE_TAB: &str = "\\t";
-/// Escape spelling of a backslash byte in a Python bytes representation.
-pub const BYTE_ESCAPE_BACKSLASH: &str = "\\\\";
 /// Escape prefix of a non-printable byte in a Python bytes representation.
 pub const BYTE_ESCAPE_HEX_PREFIX: &str = "\\x";
 /// Prefix of a Python `\\u` unicode escape in a repr.
@@ -1130,16 +1048,6 @@ pub const BYTE_ESCAPE_LONG_UNICODE_PREFIX: &str = "\\U";
 pub const PYTHON_HEX_ESCAPE_LIMIT: u32 = 0x100;
 /// First codepoint needing a `\\U` escape rather than `\\u` in a repr.
 pub const PYTHON_UNICODE_ESCAPE_LIMIT: u32 = 0x10000;
-/// Plain spellings PyYAML resolves as an infinite float.
-pub const MANIFEST_INF_WORDS: [&str; 3] = [".inf", ".Inf", ".INF"];
-/// Plain spellings PyYAML resolves as a NaN float.
-pub const MANIFEST_NAN_WORDS: [&str; 3] = [".nan", ".NaN", ".NAN"];
-/// Template wrapping a Base64 decode failure (`{error}`).
-pub const BASE64_DECODE_ERROR_MESSAGE: &str = "failed to decode base64 data: {error}";
-/// Base64 failure for a wrongly padded stream.
-pub const BASE64_INCORRECT_PADDING_MESSAGE: &str = "Incorrect padding";
-/// Template of a Base64 failure for a lone trailing data character (`{count}`).
-pub const BASE64_INVALID_LENGTH_MESSAGE: &str = "Invalid base64-encoded string: number of data characters ({count}) cannot be 1 more than a multiple of 4";
 /// One backslash character escaping a quote byte.
 pub const SINGLE_BACKSLASH: &str = "\\";
 /// Message rejecting a symlinked output path.
@@ -1822,6 +1730,9 @@ pub const SERVICE_REQUIRE_PATHS_MESSAGE: &str =
 /// Error when a `service.yaml` required path is not an absolute safe path.
 pub const SERVICE_REQUIRED_PATH_MESSAGE: &str =
     "service.yaml required path `{path}` must be absolute";
+/// Error when a `service.yaml` sudo value is not a boolean.
+pub const SERVICE_SUDO_BOOLEAN_MESSAGE: &str =
+    "target `{target}` service.yaml sudo must be a boolean";
 /// Error when a `service.yaml` wait value is not an integer.
 pub const SERVICE_WAIT_INTEGER_MESSAGE: &str =
     "target `{target}` service.yaml wait must be an integer";

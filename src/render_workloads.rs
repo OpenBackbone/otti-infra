@@ -3,18 +3,17 @@
 //! Ported from otti-platform `platform/render/render_workloads.py`
 //! (Apache-2.0): same artifacts, same bytes, same errors.
 
-use crate::config::{Config, get_route_documents, image_is_registry_qualified};
+use crate::config::{Config, YamlValue, get_route_documents, image_is_registry_qualified};
 use crate::constant as keys;
 use crate::error::{ConfigError, fail};
+use crate::otti_client::convert_json_value_to_text;
 use crate::render_emitters::{
     RenderedOutputs, build_route_label_key, get_string_field, route_via_chain,
 };
 use crate::render_ingress::{build_compose_override, build_object};
 use crate::text::build_templated_text;
-use saphyr_parser::{Event, Parser, ScalarStyle, Tag};
 use serde_json::{Map, Value};
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use crate::render_emitters::yaml_document_text;
@@ -479,762 +478,13 @@ fn blueprint_directory(config: &Config, repository_root: &Path, project: &str) -
     candidates.into_iter().find(|candidate| candidate.is_dir())
 }
 
-/// One service-manifest value, parsed with PyYAML 1.1 scalar resolution.
-#[derive(Debug, Clone, PartialEq)]
-pub enum ManifestValue {
-    /// YAML null.
-    Null,
-    /// YAML boolean.
-    Bool(bool),
-    /// YAML integer in canonical decimal text.
-    Int(String),
-    /// YAML floating-point number.
-    Float(f64),
-    /// YAML timestamp in its source text.
-    Timestamp(String),
-    /// YAML string.
-    Str(String),
-    /// YAML binary data in decoded form.
-    Bytes(Vec<u8>),
-    /// YAML sequence.
-    Seq(Vec<ManifestValue>),
-    /// YAML mapping in document order, duplicate keys already collapsed.
-    Map(Vec<(ManifestValue, ManifestValue)>),
+/// Parses one `service.yaml` document into JSON, rejecting duplicate mapping keys.
+fn parse_manifest_document(text: &str) -> Result<Value, String> {
+    let parsed: YamlValue = serde_yaml::from_str(text).map_err(|error| error.to_string())?;
+    parsed.convert_to_json()
 }
 
-/// Builds manifest values from one collected YAML event stream.
-struct ManifestBuilder<'input> {
-    /// Collected parser events in stream order.
-    events: Vec<Event<'input>>,
-    /// Index of the next unconsumed event.
-    position: usize,
-    /// Anchored values by anchor id.
-    anchors: HashMap<usize, ManifestValue>,
-}
-
-/// Folds cleaned digits in one radix into an integer, when it fits.
-fn fold_manifest_int(digits: &str, radix: u32) -> Option<i128> {
-    let mut value: i128 = 0;
-    for character in digits.chars().filter(|character| *character != '_') {
-        let digit = character.to_digit(radix)?;
-        value = value
-            .checked_mul(i128::from(radix))?
-            .checked_add(i128::from(digit))?;
-    }
-    Some(value)
-}
-
-/// Returns the canonical decimal text of one resolved integer scalar.
-fn get_python_int_string(negative: bool, unsigned: &str) -> String {
-    let folded = get_folded_manifest_int(unsigned);
-    match folded {
-        Some(0) => "0".to_string(),
-        Some(value) if negative => {
-            format!("{}{}", keys::NEGATIVE_SIGN, value.unsigned_abs())
-        }
-        Some(value) => value.to_string(),
-        None => get_decimal_fallback_int_string(negative, unsigned),
-    }
-}
-
-/// Returns the integer value of one resolved scalar, when it fits in `i128`.
-fn get_folded_manifest_int(unsigned: &str) -> Option<i128> {
-    if let Some(rest) = unsigned.strip_prefix(keys::BINARY_INT_PREFIX) {
-        return fold_manifest_int(rest, 2);
-    }
-    if let Some(rest) = unsigned.strip_prefix(keys::HEX_INT_PREFIX) {
-        return fold_manifest_int(rest, 16);
-    }
-    if let Some(rest) = unsigned.strip_prefix(keys::OCTAL_PREFIX) {
-        return fold_manifest_int(rest, 8);
-    }
-    if unsigned.contains(':') {
-        return fold_sexagesimal_int(unsigned);
-    }
-    if is_manifest_octal(unsigned) {
-        return fold_manifest_int(unsigned, 8);
-    }
-    fold_manifest_int(unsigned, 10)
-}
-
-/// Returns whether one scalar is a leading-zero octal integer.
-fn is_manifest_octal(unsigned: &str) -> bool {
-    match unsigned.strip_prefix('0') {
-        Some(rest) => {
-            !rest.is_empty()
-                && rest
-                    .chars()
-                    .all(|character| matches!(character, '0'..='7' | '_'))
-        }
-        None => false,
-    }
-}
-
-/// Returns the decimal fallback text for an integer beyond `i128`.
-fn get_decimal_fallback_int_string(negative: bool, unsigned: &str) -> String {
-    let cleaned: String = unsigned
-        .chars()
-        .filter(|character| *character != '_')
-        .collect();
-    let trimmed = cleaned.trim_start_matches('0');
-    let digits = if trimmed.is_empty() { "0" } else { trimmed };
-    if negative && digits != "0" {
-        format!("{}{}", keys::NEGATIVE_SIGN, digits)
-    } else {
-        digits.to_string()
-    }
-}
-
-/// Folds one sexagesimal integer scalar in base 60.
-fn fold_sexagesimal_int(unsigned: &str) -> Option<i128> {
-    let mut value: i128 = 0;
-    for part in unsigned.split(':') {
-        let group = fold_manifest_int(part, 10)?;
-        value = value.checked_mul(60)?.checked_add(group)?;
-    }
-    Some(value)
-}
-
-/// Returns whether one scalar is a PyYAML infinite-float word.
-fn is_manifest_inf_word(text: &str) -> bool {
-    keys::MANIFEST_INF_WORDS.contains(&text)
-}
-
-/// Returns whether one scalar is a PyYAML NaN word.
-fn is_manifest_nan_word(text: &str) -> bool {
-    keys::MANIFEST_NAN_WORDS.contains(&text)
-}
-
-/// Returns the floating-point value of one resolved scalar.
-fn get_python_float_value(negative: bool, unsigned: &str) -> f64 {
-    if is_manifest_inf_word(unsigned) {
-        return if negative {
-            f64::NEG_INFINITY
-        } else {
-            f64::INFINITY
-        };
-    }
-    if is_manifest_nan_word(unsigned) {
-        return f64::NAN;
-    }
-    if unsigned.contains(':') {
-        return get_sexagesimal_float_value(negative, unsigned);
-    }
-    let cleaned: String = unsigned
-        .chars()
-        .filter(|character| *character != '_')
-        .collect();
-    let parsed = cleaned.parse::<f64>().unwrap_or_default();
-    if negative { -parsed } else { parsed }
-}
-
-/// Returns the value of one sexagesimal float scalar.
-fn get_sexagesimal_float_value(negative: bool, unsigned: &str) -> f64 {
-    let (head, tail) = unsigned.split_once('.').unwrap_or((unsigned, ""));
-    let mut value = 0.0f64;
-    for part in head.split(':') {
-        let cleaned: String = part.chars().filter(|character| *character != '_').collect();
-        value = value * 60.0 + cleaned.parse::<f64>().unwrap_or_default();
-    }
-    let fraction: String = tail.chars().filter(|character| *character != '_').collect();
-    if !fraction.is_empty() {
-        let scale = 10f64.powi(fraction.len() as i32);
-        value += fraction.parse::<f64>().unwrap_or_default() / scale;
-    }
-    if negative { -value } else { value }
-}
-
-/// Returns whether one plain scalar is a PyYAML null word.
-fn is_manifest_null_word(text: &str) -> bool {
-    keys::MANIFEST_NULL_WORDS.contains(&text)
-}
-
-/// Returns the boolean of one PyYAML boolean word, when it is one.
-fn get_manifest_bool_word(text: &str) -> Option<bool> {
-    if keys::MANIFEST_TRUE_WORDS.contains(&text) {
-        return Some(true);
-    }
-    if keys::MANIFEST_FALSE_WORDS.contains(&text) {
-        return Some(false);
-    }
-    None
-}
-
-/// Resolves one plain scalar the way PyYAML's safe loader does.
-fn resolve_plain_manifest_scalar(text: &str) -> ManifestValue {
-    if is_manifest_null_word(text) {
-        return ManifestValue::Null;
-    }
-    if let Some(value) = get_manifest_bool_word(text) {
-        return ManifestValue::Bool(value);
-    }
-    if crate::render_emitters::is_yaml_11_timestamp(text) {
-        return ManifestValue::Timestamp(text.to_string());
-    }
-    let (negative, unsigned) = match text.strip_prefix(keys::NEGATIVE_SIGN) {
-        Some(rest) => (true, rest),
-        None => (
-            false,
-            text.strip_prefix(keys::POSITIVE_SIGN).unwrap_or(text),
-        ),
-    };
-    if crate::render_emitters::is_yaml_11_int(unsigned) {
-        return ManifestValue::Int(get_python_int_string(negative, unsigned));
-    }
-    if crate::render_emitters::is_yaml_11_numeric(text) {
-        return ManifestValue::Float(get_python_float_value(negative, unsigned));
-    }
-    ManifestValue::Str(text.to_string())
-}
-
-/// Fails one invalid tagged manifest scalar like the safe loader does.
-fn fail_tagged_manifest_scalar(text: &str, suffix: &str) -> String {
-    build_templated_text(
-        keys::INVALID_TAGGED_MANIFEST_SCALAR_MESSAGE,
-        &[("{text}", text), ("{suffix}", suffix)],
-    )
-}
-
-/// Returns whether one unsigned scalar is valid for an explicit `!!int` tag.
-fn is_tagged_manifest_int(unsigned: &str) -> bool {
-    if let Some(rest) = unsigned.strip_prefix(keys::BINARY_INT_PREFIX) {
-        return !rest.is_empty()
-            && rest
-                .chars()
-                .all(|character| matches!(character, '0' | '1' | '_'));
-    }
-    if let Some(rest) = unsigned.strip_prefix(keys::HEX_INT_PREFIX) {
-        return !rest.is_empty()
-            && rest
-                .chars()
-                .all(|character| character.is_ascii_hexdigit() || character == '_');
-    }
-    if let Some(rest) = unsigned.strip_prefix(keys::OCTAL_PREFIX) {
-        return !rest.is_empty()
-            && rest
-                .chars()
-                .all(|character| matches!(character, '0'..='7' | '_'));
-    }
-    crate::render_emitters::is_yaml_11_int(unsigned)
-}
-
-/// Returns the base64 value of one character, when it carries one.
-fn get_base64_value(character: char) -> Option<u32> {
-    match character {
-        'A'..='Z' => Some(character as u32 - 'A' as u32),
-        'a'..='z' => Some(character as u32 - 'a' as u32 + 26),
-        '0'..='9' => Some(character as u32 - '0' as u32 + 52),
-        '+' => Some(62),
-        '/' => Some(63),
-        _ => None,
-    }
-}
-
-/// Decodes one `!!binary` scalar the way Python's base64 decoder does.
-///
-/// Python's decoder arms a pending pad on the first `=` after two data
-/// characters: a following `=` completes the short quad, while following
-/// data characters still count toward it before a later `=` ends it.
-fn decode_manifest_base64(text: &str) -> Result<Vec<u8>, String> {
-    let cleaned: Vec<char> = text
-        .chars()
-        .filter(|character| get_base64_value(*character).is_some() || *character == '=')
-        .collect();
-    let mut decoded = Vec::new();
-    let mut quad: Vec<u32> = Vec::new();
-    let mut data_count = 0;
-    let mut pad_pending = false;
-    for &character in &cleaned {
-        if character == '=' {
-            match (quad.len(), pad_pending) {
-                (2, true) => {
-                    decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
-                    return Ok(decoded);
-                }
-                (2, false) => pad_pending = true,
-                (3, _) => {
-                    decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
-                    decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
-                    return Ok(decoded);
-                }
-                _ => {}
-            }
-            continue;
-        }
-        data_count += 1;
-        quad.push(
-            get_base64_value(character)
-                .ok_or_else(|| keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string())?,
-        );
-        if quad.len() == 4 {
-            decoded.push((quad[0] << 2 | quad[1] >> 4) as u8);
-            decoded.push((quad[1] << 4 | quad[2] >> 2) as u8);
-            decoded.push((quad[2] << 6 | quad[3]) as u8);
-            quad.clear();
-            pad_pending = false;
-        }
-    }
-    if pad_pending {
-        return Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string());
-    }
-    match quad.len() {
-        0 => Ok(decoded),
-        1 => Err(build_templated_text(
-            keys::BASE64_INVALID_LENGTH_MESSAGE,
-            &[("{count}", &data_count.to_string())],
-        )),
-        _ => Err(keys::BASE64_INCORRECT_PADDING_MESSAGE.to_string()),
-    }
-}
-
-/// Resolves one scalar carrying an explicit core-schema tag.
-fn resolve_tagged_manifest_scalar(text: &str, suffix: &str) -> Result<ManifestValue, String> {
-    if suffix == keys::YAML_TAG_BOOL_SUFFIX {
-        return match get_manifest_bool_word(text) {
-            Some(value) => Ok(ManifestValue::Bool(value)),
-            None => Err(fail_tagged_manifest_scalar(text, suffix)),
-        };
-    }
-    if suffix == keys::YAML_TAG_INT_SUFFIX {
-        return resolve_tagged_manifest_int(text, suffix);
-    }
-    if suffix == keys::YAML_TAG_FLOAT_SUFFIX {
-        return resolve_tagged_manifest_float(text, suffix);
-    }
-    if suffix == keys::YAML_TAG_STR_SUFFIX {
-        return Ok(ManifestValue::Str(text.to_string()));
-    }
-    if suffix == keys::TYPE_NULL {
-        return Ok(ManifestValue::Null);
-    }
-    if suffix == keys::YAML_TAG_TIMESTAMP_SUFFIX {
-        return if crate::render_emitters::is_yaml_11_timestamp(text) {
-            Ok(ManifestValue::Timestamp(text.to_string()))
-        } else {
-            Err(fail_tagged_manifest_scalar(text, suffix))
-        };
-    }
-    if suffix == keys::YAML_TAG_BINARY_SUFFIX {
-        return match decode_manifest_base64(text) {
-            Ok(bytes) => Ok(ManifestValue::Bytes(bytes)),
-            Err(error) => Err(build_templated_text(
-                keys::BASE64_DECODE_ERROR_MESSAGE,
-                &[("{error}", &error)],
-            )),
-        };
-    }
-    Err(fail_tagged_manifest_scalar(text, suffix))
-}
-
-/// Resolves one `!!int` scalar.
-fn resolve_tagged_manifest_int(text: &str, suffix: &str) -> Result<ManifestValue, String> {
-    let (negative, unsigned) = match text.strip_prefix(keys::NEGATIVE_SIGN) {
-        Some(rest) => (true, rest),
-        None => (
-            false,
-            text.strip_prefix(keys::POSITIVE_SIGN).unwrap_or(text),
-        ),
-    };
-    if is_tagged_manifest_int(unsigned) {
-        return Ok(ManifestValue::Int(get_python_int_string(
-            negative, unsigned,
-        )));
-    }
-    Err(fail_tagged_manifest_scalar(text, suffix))
-}
-
-/// Returns whether one unsigned scalar is a sexagesimal float for `!!float`.
-fn is_tagged_sexagesimal_float(unsigned: &str) -> bool {
-    let (head, tail) = match unsigned.split_once('.') {
-        Some(pair) => pair,
-        None => return false,
-    };
-    let groups_ok = head.split(':').all(|group| {
-        !group.is_empty()
-            && group
-                .chars()
-                .all(|character| character.is_ascii_digit() || character == '_')
-    });
-    let tail_ok = !tail.is_empty()
-        && tail
-            .chars()
-            .all(|character| character.is_ascii_digit() || character == '_');
-    groups_ok && tail_ok && head.contains(':')
-}
-
-/// Resolves one `!!float` scalar.
-fn resolve_tagged_manifest_float(text: &str, suffix: &str) -> Result<ManifestValue, String> {
-    let (negative, unsigned) = match text.strip_prefix(keys::NEGATIVE_SIGN) {
-        Some(rest) => (true, rest),
-        None => (
-            false,
-            text.strip_prefix(keys::POSITIVE_SIGN).unwrap_or(text),
-        ),
-    };
-    let cleaned: String = unsigned
-        .chars()
-        .filter(|character| *character != '_')
-        .collect();
-    let valid = is_manifest_inf_word(unsigned)
-        || is_manifest_nan_word(unsigned)
-        || is_tagged_sexagesimal_float(unsigned)
-        || (!cleaned.is_empty() && cleaned.parse::<f64>().is_ok());
-    if valid {
-        return Ok(ManifestValue::Float(get_python_float_value(
-            negative, unsigned,
-        )));
-    }
-    Err(fail_tagged_manifest_scalar(text, suffix))
-}
-
-/// Resolves one scanned scalar event, applying explicit tags like PyYAML.
-fn resolve_manifest_scalar(
-    text: &str,
-    style: ScalarStyle,
-    tag: Option<&Cow<'_, Tag>>,
-) -> Result<ManifestValue, String> {
-    match tag {
-        Some(tag) if tag.is_yaml_core_schema() => resolve_tagged_manifest_scalar(text, &tag.suffix),
-        Some(tag) => Err(fail_tagged_manifest_scalar(text, &tag.suffix)),
-        None if style == ScalarStyle::Plain => Ok(resolve_plain_manifest_scalar(text)),
-        None => Ok(ManifestValue::Str(text.to_string())),
-    }
-}
-
-/// Checks one collection tag against the collection kind it arrived on.
-fn check_manifest_collection_tag(
-    tag: &Option<Cow<'_, Tag>>,
-    expected_suffix: &str,
-) -> Result<(), String> {
-    match tag {
-        None => Ok(()),
-        Some(tag) if tag.is_yaml_core_schema() && tag.suffix == expected_suffix => Ok(()),
-        Some(tag) => Err(build_templated_text(
-            keys::INVALID_MANIFEST_NODE_TAG_MESSAGE,
-            &[("{suffix}", &tag.suffix)],
-        )),
-    }
-}
-
-/// Returns Python's `repr` spelling of one float value.
-fn get_python_float_string(value: f64) -> String {
-    if value.is_nan() {
-        return keys::PYTHON_NAN_VALUE.to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            format!("{}{}", keys::NEGATIVE_SIGN, keys::PYTHON_INF_VALUE)
-        } else {
-            keys::PYTHON_INF_VALUE.to_string()
-        };
-    }
-    let text = format!("{:?}", value);
-    match text.split_once('e') {
-        Some((head, exponent)) if !exponent.starts_with('-') && !exponent.starts_with('+') => {
-            format!("{}{}{}", head, keys::PYTHON_EXPONENT_PREFIX, exponent)
-        }
-        _ => text,
-    }
-}
-
-/// Returns Python's `str` spelling of one timestamp scalar.
-fn get_python_timestamp_string(text: &str) -> String {
-    let replaced = text.replace('T', " ");
-    match replaced.strip_suffix('Z') {
-        Some(head) => format!("{}{}", head, keys::UTC_TIMESTAMP_SUFFIX),
-        None => replaced,
-    }
-}
-
-/// Returns Python's `str` spelling of one manifest value, for error messages.
-pub(crate) fn get_manifest_python_str(value: &ManifestValue) -> String {
-    match value {
-        ManifestValue::Str(text) => text.clone(),
-        ManifestValue::Seq(_) | ManifestValue::Map(_) | ManifestValue::Bytes(_) => {
-            get_manifest_python_repr(value)
-        }
-        ManifestValue::Null => keys::PYTHON_NONE_VALUE.to_string(),
-        ManifestValue::Bool(true) => keys::PYTHON_TRUE_VALUE.to_string(),
-        ManifestValue::Bool(false) => keys::PYTHON_FALSE_VALUE.to_string(),
-        ManifestValue::Int(text) => text.clone(),
-        ManifestValue::Float(number) => get_python_float_string(*number),
-        ManifestValue::Timestamp(text) => get_python_timestamp_string(text),
-    }
-}
-
-/// Returns Python's `repr` spelling of decoded binary data.
-fn get_python_bytes_repr(data: &[u8]) -> String {
-    let double_quoted = data.contains(&b'\'') && !data.contains(&b'"');
-    let (prefix, quote, quote_byte) = if double_quoted {
-        (keys::PYTHON_BYTES_DOUBLE_PREFIX, keys::DOUBLE_QUOTE, b'"')
-    } else {
-        (keys::PYTHON_BYTES_PREFIX, keys::SINGLE_QUOTE, b'\'')
-    };
-    let mut text = String::from(prefix);
-    for &byte in data {
-        match byte {
-            b'\n' => text.push_str(keys::BYTE_ESCAPE_NEWLINE),
-            b'\r' => text.push_str(keys::BYTE_ESCAPE_CARRIAGE),
-            b'\t' => text.push_str(keys::BYTE_ESCAPE_TAB),
-            b'\\' => text.push_str(keys::BYTE_ESCAPE_BACKSLASH),
-            b if b == quote_byte => {
-                text.push_str(keys::SINGLE_BACKSLASH);
-                text.push_str(quote);
-            }
-            0x20..=0x7e => text.push(char::from(byte)),
-            _ => {
-                text.push_str(keys::BYTE_ESCAPE_HEX_PREFIX);
-                text.push_str(&format!("{:02x}", byte));
-            }
-        }
-    }
-    text.push_str(quote);
-    text
-}
-
-/// Returns Python's `repr` spelling of one manifest value inside a container.
-fn get_manifest_python_repr(value: &ManifestValue) -> String {
-    match value {
-        ManifestValue::Str(text) => {
-            format!("{}{}{}", keys::SINGLE_QUOTE, text, keys::SINGLE_QUOTE)
-        }
-        ManifestValue::Bytes(data) => get_python_bytes_repr(data),
-        ManifestValue::Seq(items) => {
-            let parts: Vec<String> = items.iter().map(get_manifest_python_repr).collect();
-            format!(
-                "{}{}{}",
-                keys::OPEN_BRACKET,
-                parts.join(keys::COMMA_SEPARATOR),
-                keys::CLOSE_BRACKET
-            )
-        }
-        ManifestValue::Map(entries) => {
-            let parts: Vec<String> = entries
-                .iter()
-                .map(|(key, entry_value)| {
-                    format!(
-                        "{}{}{}",
-                        get_manifest_python_repr(key),
-                        keys::COLON_SPACE,
-                        get_manifest_python_repr(entry_value)
-                    )
-                })
-                .collect();
-            format!(
-                "{}{}{}",
-                keys::OPEN_BRACE,
-                parts.join(keys::COMMA_SEPARATOR),
-                keys::CLOSE_BRACE
-            )
-        }
-        other => get_manifest_python_str(other),
-    }
-}
-
-/// Converts one manifest value to the JSON document the public API returns.
-fn manifest_to_json(value: &ManifestValue) -> Value {
-    match value {
-        ManifestValue::Null => Value::Null,
-        ManifestValue::Bool(flag) => Value::Bool(*flag),
-        ManifestValue::Int(text) => match text.parse::<i64>() {
-            Ok(number) => Value::from(number),
-            Err(_) => match text.parse::<u64>() {
-                Ok(number) => Value::from(number),
-                Err(_) => Value::String(text.clone()),
-            },
-        },
-        ManifestValue::Float(number) => match serde_json::Number::from_f64(*number) {
-            Some(json_number) => Value::Number(json_number),
-            None => Value::String(get_python_float_string(*number)),
-        },
-        ManifestValue::Timestamp(text) => Value::String(text.clone()),
-        ManifestValue::Str(text) => Value::String(text.clone()),
-        ManifestValue::Bytes(data) => Value::String(String::from_utf8_lossy(data).into_owned()),
-        ManifestValue::Seq(items) => Value::Array(items.iter().map(manifest_to_json).collect()),
-        ManifestValue::Map(entries) => {
-            let mut object = Map::new();
-            for (key, entry_value) in entries {
-                object.insert(get_manifest_python_str(key), manifest_to_json(entry_value));
-            }
-            Value::Object(object)
-        }
-    }
-}
-
-/// Returns one entry of a manifest mapping by its string key.
-pub(crate) fn get_manifest_map_value<'a>(
-    value: &'a ManifestValue,
-    key: &str,
-) -> Option<&'a ManifestValue> {
-    match value {
-        ManifestValue::Map(entries) => entries
-            .iter()
-            .find(|(entry_key, _)| matches!(entry_key, ManifestValue::Str(text) if text == key))
-            .map(|(_, entry_value)| entry_value),
-        _ => None,
-    }
-}
-
-/// Inserts one mapping entry, collapsing a duplicate key like Python's dict.
-fn insert_manifest_entry(
-    entries: &mut Vec<(ManifestValue, ManifestValue)>,
-    key: ManifestValue,
-    value: ManifestValue,
-) {
-    for (existing_key, existing_value) in entries.iter_mut() {
-        if *existing_key == key {
-            *existing_value = value;
-            return;
-        }
-    }
-    entries.push((key, value));
-}
-
-impl<'input> ManifestBuilder<'input> {
-    /// Builds a builder over one collected event stream.
-    fn new(events: Vec<Event<'input>>) -> Self {
-        ManifestBuilder {
-            events,
-            position: 0,
-            anchors: HashMap::new(),
-        }
-    }
-
-    /// Returns the next unconsumed event, when one remains.
-    fn peek_event(&self) -> Option<&Event<'input>> {
-        self.events.get(self.position)
-    }
-
-    /// Consumes and returns the next event, when one remains.
-    fn next_builder_event(&mut self) -> Option<Event<'input>> {
-        let event = self.events.get(self.position)?.clone();
-        self.position += 1;
-        Some(event)
-    }
-
-    /// Registers one anchored value for later aliases.
-    fn register_anchor(&mut self, anchor_id: usize, value: &ManifestValue) {
-        if anchor_id > 0 {
-            self.anchors.insert(anchor_id, value.clone());
-        }
-    }
-
-    /// Builds the single document of the stream.
-    fn build_document(&mut self) -> Result<ManifestValue, String> {
-        match self.next_builder_event() {
-            Some(Event::DocumentStart(_)) => {}
-            Some(Event::StreamStart) => match self.next_builder_event() {
-                Some(Event::DocumentStart(_)) => {}
-                Some(_) => return Ok(ManifestValue::Null),
-                None => return Ok(ManifestValue::Null),
-            },
-            _ => return Ok(ManifestValue::Null),
-        }
-        let value = self.build_value()?;
-        match self.peek_event() {
-            Some(Event::DocumentStart(_)) => {
-                Err("expected a single document in the stream".to_string())
-            }
-            _ => Ok(value),
-        }
-    }
-
-    /// Builds one value from the next events.
-    fn build_value(&mut self) -> Result<ManifestValue, String> {
-        match self.next_builder_event() {
-            Some(Event::Scalar(text, style, anchor_id, tag)) => {
-                let value = resolve_manifest_scalar(&text, style, tag.as_ref())?;
-                self.register_anchor(anchor_id, &value);
-                Ok(value)
-            }
-            Some(Event::Alias(anchor_id)) => Ok(self
-                .anchors
-                .get(&anchor_id)
-                .cloned()
-                .unwrap_or(ManifestValue::Null)),
-            Some(Event::SequenceStart(anchor_id, tag)) => {
-                check_manifest_collection_tag(&tag, keys::YAML_TAG_SEQ_SUFFIX)?;
-                self.build_sequence(anchor_id)
-            }
-            Some(Event::MappingStart(anchor_id, tag)) => {
-                check_manifest_collection_tag(&tag, keys::YAML_TAG_MAP_SUFFIX)?;
-                self.build_mapping(anchor_id)
-            }
-            _ => Ok(ManifestValue::Null),
-        }
-    }
-
-    /// Builds one sequence until its end event.
-    fn build_sequence(&mut self, anchor_id: usize) -> Result<ManifestValue, String> {
-        let mut items = Vec::new();
-        loop {
-            match self.peek_event() {
-                Some(Event::SequenceEnd) => {
-                    self.next_builder_event();
-                    break;
-                }
-                Some(_) => items.push(self.build_value()?),
-                None => break,
-            }
-        }
-        let value = ManifestValue::Seq(items);
-        self.register_anchor(anchor_id, &value);
-        Ok(value)
-    }
-
-    /// Builds one mapping until its end event.
-    fn build_mapping(&mut self, anchor_id: usize) -> Result<ManifestValue, String> {
-        let mut entries = Vec::new();
-        loop {
-            match self.peek_event() {
-                Some(Event::MappingEnd) => {
-                    self.next_builder_event();
-                    break;
-                }
-                Some(_) => {
-                    let key = self.build_value()?;
-                    let entry_value = match self.peek_event() {
-                        Some(Event::MappingEnd) => ManifestValue::Null,
-                        _ => self.build_value()?,
-                    };
-                    insert_manifest_entry(&mut entries, key, entry_value);
-                }
-                None => break,
-            }
-        }
-        let value = ManifestValue::Map(entries);
-        self.register_anchor(anchor_id, &value);
-        Ok(value)
-    }
-}
-
-/// Collects every parser event of one manifest text.
-fn collect_manifest_events(text: &str) -> Result<Vec<Event<'_>>, String> {
-    let mut parser = Parser::new_from_str(text);
-    let mut events = Vec::new();
-    loop {
-        match parser.next_event() {
-            Some(Ok((event, _span))) => {
-                let is_end = matches!(event, Event::StreamEnd);
-                events.push(event);
-                if is_end {
-                    break;
-                }
-            }
-            Some(Err(error)) => return Err(error.to_string()),
-            None => break,
-        }
-    }
-    Ok(events)
-}
-
-/// Parses one manifest text into a PyYAML-faithful value tree.
-fn parse_manifest_document(text: &str) -> Result<ManifestValue, String> {
-    let events = collect_manifest_events(text)?;
-    ManifestBuilder::new(events).build_document()
-}
-
-/// Wraps one service manifest read or parse failure like the Python engine.
+/// Wraps one service manifest read or parse failure.
 fn fail_service_manifest_read(path: &Path, error: &str) -> ConfigError {
     fail(build_templated_text(
         keys::SERVICE_MANIFEST_READ_MESSAGE,
@@ -1242,19 +492,18 @@ fn fail_service_manifest_read(path: &Path, error: &str) -> ConfigError {
     ))
 }
 
-/// Loads one workload's blueprint directory and manifest value tree.
+/// Loads one workload's blueprint directory and manifest JSON object.
 fn load_manifest_tree(
     config: &Config,
     repository_root: &Path,
     project: &str,
-) -> Result<Option<(PathBuf, ManifestValue)>, ConfigError> {
-    let directory = match blueprint_directory(config, repository_root, project) {
-        Some(directory) => directory,
-        None => return Ok(None),
+) -> Result<Option<(PathBuf, Value)>, ConfigError> {
+    let Some(directory) = blueprint_directory(config, repository_root, project) else {
+        return Ok(None);
     };
     let path = directory.join(keys::SERVICE_MANIFEST_FILENAME);
     if !path.is_file() {
-        return Ok(Some((directory, ManifestValue::Map(Vec::new()))));
+        return Ok(Some((directory, Value::Object(Map::new()))));
     }
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -1264,10 +513,10 @@ fn load_manifest_tree(
         Ok(document) => document,
         Err(error) => return Err(fail_service_manifest_read(&path, &error)),
     };
-    if matches!(document, ManifestValue::Null) {
-        return Ok(Some((directory, ManifestValue::Map(Vec::new()))));
+    if document.is_null() {
+        return Ok(Some((directory, Value::Object(Map::new()))));
     }
-    if !matches!(document, ManifestValue::Map(_)) {
+    if !document.is_object() {
         return Err(fail(build_templated_text(
             keys::SERVICE_MANIFEST_MAPPING_MESSAGE,
             &[("{path}", &path.display().to_string())],
@@ -1285,21 +534,6 @@ pub fn blueprint_service(
     repository_root: &Path,
     project: &str,
 ) -> Result<Option<(PathBuf, Value)>, ConfigError> {
-    match load_manifest_tree(config, repository_root, project)? {
-        Some((directory, document)) => Ok(Some((directory, manifest_to_json(&document)))),
-        None => Ok(None),
-    }
-}
-
-/// Loads a workload's blueprint directory and typed `service.yaml` values.
-///
-/// The typed counterpart of [`blueprint_service`]: timestamp and binary
-/// scalars keep their YAML kinds instead of collapsing to JSON strings.
-pub(crate) fn blueprint_service_manifest(
-    config: &Config,
-    repository_root: &Path,
-    project: &str,
-) -> Result<Option<(PathBuf, ManifestValue)>, ConfigError> {
     load_manifest_tree(config, repository_root, project)
 }
 
@@ -1309,50 +543,44 @@ pub fn blueprint_env_values(
     repository_root: &Path,
     project: &str,
 ) -> Result<Map<String, Value>, ConfigError> {
-    let (directory, document) = match load_manifest_tree(config, repository_root, project)? {
-        Some(pair) => pair,
-        None => return Ok(Map::new()),
+    let Some((directory, document)) = load_manifest_tree(config, repository_root, project)? else {
+        return Ok(Map::new());
     };
-    let env = match get_manifest_map_value(&document, keys::ENV_KEY) {
-        None => return Ok(Map::new()),
-        Some(ManifestValue::Null) => return Ok(Map::new()),
-        Some(value) => value.clone(),
+    let Some(env) = document.get(keys::ENV_KEY).filter(|value| !value.is_null()) else {
+        return Ok(Map::new());
     };
     let path_text = directory
         .join(keys::SERVICE_MANIFEST_FILENAME)
         .display()
         .to_string();
-    let env_entries = match &env {
-        ManifestValue::Map(entries) => entries.clone(),
-        _ => {
-            return Err(fail(build_templated_text(
-                keys::BLUEPRINT_ENV_MAPPING_MESSAGE,
-                &[("{path}", &path_text)],
-            )));
-        }
+    let Some(env_entries) = env.as_object() else {
+        return Err(fail(build_templated_text(
+            keys::BLUEPRINT_ENV_MAPPING_MESSAGE,
+            &[("{path}", &path_text)],
+        )));
     };
     let mut values = Map::new();
-    for (key, value) in &env_entries {
-        let key_text = match key {
-            ManifestValue::Str(text) if get_env_key_pattern().is_match(text) => text.clone(),
-            other => {
-                return Err(fail(build_templated_text(
-                    keys::BLUEPRINT_ENV_KEY_MESSAGE,
-                    &[
-                        ("{path}", &path_text),
-                        ("{key}", &get_manifest_python_str(other)),
-                    ],
-                )));
-            }
-        };
+    for (key, value) in env_entries {
+        if !get_env_key_pattern().is_match(key) {
+            return Err(fail(build_templated_text(
+                keys::BLUEPRINT_ENV_KEY_MESSAGE,
+                &[
+                    ("{path}", &path_text),
+                    (
+                        "{key}",
+                        &convert_json_value_to_text(&Value::String(key.clone())),
+                    ),
+                ],
+            )));
+        }
         match value {
-            ManifestValue::Str(text) => {
-                values.insert(key_text, Value::String(text.clone()));
+            Value::String(text) => {
+                values.insert(key.clone(), Value::String(text.clone()));
             }
             _ => {
                 return Err(fail(build_templated_text(
                     keys::BLUEPRINT_ENV_VALUE_MESSAGE,
-                    &[("{path}", &path_text), ("{key}", &key_text)],
+                    &[("{path}", &path_text), ("{key}", key)],
                 )));
             }
         }
@@ -1366,12 +594,10 @@ pub fn blueprint_compose_path(
     repository_root: &Path,
     project: &str,
 ) -> Result<Option<PathBuf>, ConfigError> {
-    let (directory, document) = match load_manifest_tree(config, repository_root, project)? {
-        Some(pair) => pair,
-        None => return Ok(None),
+    let Some((directory, document)) = load_manifest_tree(config, repository_root, project)? else {
+        return Ok(None);
     };
-    if let Some(ManifestValue::Str(compose)) = get_manifest_map_value(&document, keys::COMPOSE_KEY)
-    {
+    if let Some(compose) = document.get(keys::COMPOSE_KEY).and_then(Value::as_str) {
         let candidate = directory.join(compose);
         if candidate.is_file() {
             return Ok(Some(candidate));

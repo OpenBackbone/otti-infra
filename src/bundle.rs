@@ -5,15 +5,15 @@
 use crate::config::Config;
 use crate::constant as keys;
 use crate::error::{BundleError, EnvError};
+use crate::otti_client::is_json_value_truthy;
 use crate::render_emitters::RenderedOutputs;
-use crate::render_workloads::{
-    ManifestValue, blueprint_service_manifest, get_manifest_map_value, render_workload_env,
-};
+use crate::render_workloads::{blueprint_service, render_workload_env};
 use crate::text::{
     build_python_string_repr, build_templated_text, is_python_whitespace, strip_python_whitespace,
     trim_end_python_whitespace, trim_start_python_whitespace,
 };
 use crate::topology::Target;
+use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 pub struct Bundle {
     /// The target this bundle deploys.
     pub target: Target,
-    /// The typed blueprint `service.yaml` document, or an empty mapping.
-    pub service: ManifestValue,
+    /// The blueprint `service.yaml` document, or an empty object.
+    pub service: Value,
     /// Bundle files by relative POSIX path.
     pub files: BTreeMap<String, Vec<u8>>,
     /// File modes by relative POSIX path.
@@ -36,7 +36,7 @@ impl Bundle {
     pub fn new(target: Target) -> Self {
         Self {
             target,
-            service: ManifestValue::Map(Vec::new()),
+            service: Value::Object(Map::new()),
             files: BTreeMap::new(),
             modes: BTreeMap::new(),
         }
@@ -124,16 +124,16 @@ impl Bundle {
                 &[("{target}", &self.target.name)],
             ))
         };
-        let items = match get_manifest_map_value(&self.service, keys::ENV_KEYS_KEY) {
+        let items = match self.service.get(keys::ENV_KEYS_KEY) {
             None => Vec::new(),
-            Some(value) if is_falsy_manifest_value(value) => Vec::new(),
-            Some(ManifestValue::Seq(items)) => items.clone(),
+            Some(value) if !is_json_value_truthy(value) => Vec::new(),
+            Some(Value::Array(items)) => items.clone(),
             Some(_) => return Err(env_keys_error()),
         };
         let mut env_keys = Vec::new();
         for item in items {
             match item {
-                ManifestValue::Str(key) if !key.is_empty() => env_keys.push(key),
+                Value::String(key) if !key.is_empty() => env_keys.push(key),
                 _ => return Err(env_keys_error()),
             }
         }
@@ -238,10 +238,9 @@ pub fn build_bundle(
 
 /// Chooses the Compose file named by `service.yaml` or the conventional one.
 pub fn select_compose_file(bundle: &Bundle) -> Result<String, BundleError> {
-    match get_manifest_map_value(&bundle.service, keys::COMPOSE_KEY) {
-        None => select_conventional_compose_file(bundle),
-        Some(ManifestValue::Null) => select_conventional_compose_file(bundle),
-        Some(ManifestValue::Str(configured)) if !configured.is_empty() => {
+    match bundle.service.get(keys::COMPOSE_KEY) {
+        None | Some(Value::Null) => select_conventional_compose_file(bundle),
+        Some(Value::String(configured)) if !configured.is_empty() => {
             let mut candidate = configured.as_str();
             while let Some(stripped) = candidate.strip_prefix(keys::CURRENT_DIRECTORY_PREFIX) {
                 candidate = stripped;
@@ -263,11 +262,10 @@ pub fn select_compose_file(bundle: &Bundle) -> Result<String, BundleError> {
 
 /// Returns the configured or conventional pre/post hook path, if any.
 pub fn get_hook_path(bundle: &Bundle, phase: &str) -> Result<Option<String>, BundleError> {
-    let configured = match get_manifest_map_value(&bundle.service, keys::HOOKS_KEY) {
-        Some(hooks @ ManifestValue::Map(_)) => match get_manifest_map_value(hooks, phase) {
-            None => None,
-            Some(ManifestValue::Null) => None,
-            Some(ManifestValue::Str(hook)) if !hook.is_empty() => Some(hook.clone()),
+    let configured = match bundle.service.get(keys::HOOKS_KEY) {
+        Some(hooks @ Value::Object(_)) => match hooks.get(phase) {
+            None | Some(Value::Null) => None,
+            Some(Value::String(hook)) if !hook.is_empty() => Some(hook.clone()),
             Some(_) => {
                 return Err(BundleError::new(build_templated_text(
                     keys::HOOK_CONFIG_MESSAGE,
@@ -382,13 +380,13 @@ pub fn validate_env_keys(
     Ok(())
 }
 
-/// Loads one workload's blueprint directory and typed service document.
+/// Loads one workload's blueprint directory and service document.
 fn get_workload_blueprint(
     config: &Config,
     repository_root: &Path,
     project: &str,
-) -> Result<(PathBuf, ManifestValue), BundleError> {
-    match blueprint_service_manifest(config, repository_root, project) {
+) -> Result<(PathBuf, Value), BundleError> {
+    match blueprint_service(config, repository_root, project) {
         Ok(Some(found)) => Ok(found),
         Ok(None) => {
             let directory = repository_root
@@ -508,7 +506,7 @@ fn build_ingress_bundle(
     }
     let mut bundle = Bundle {
         target: target.clone(),
-        service: ManifestValue::Map(Vec::new()),
+        service: Value::Object(Map::new()),
         files: BTreeMap::new(),
         modes: BTreeMap::new(),
     };
@@ -719,21 +717,6 @@ fn select_conventional_compose_file(bundle: &Bundle) -> Result<String, BundleErr
         keys::COMPOSE_MISSING_MESSAGE,
         &[("{target}", &bundle.target.name)],
     )))
-}
-
-/// Returns whether one manifest value is falsy under Python truthiness.
-pub(crate) fn is_falsy_manifest_value(value: &ManifestValue) -> bool {
-    match value {
-        ManifestValue::Null => true,
-        ManifestValue::Bool(flag) => !*flag,
-        ManifestValue::Int(text) => text.parse::<i128>().is_ok_and(|number| number == 0),
-        ManifestValue::Float(number) => *number == 0.0,
-        ManifestValue::Timestamp(_) => false,
-        ManifestValue::Str(text) => text.is_empty(),
-        ManifestValue::Bytes(data) => data.is_empty(),
-        ManifestValue::Seq(items) => items.is_empty(),
-        ManifestValue::Map(entries) => entries.is_empty(),
-    }
 }
 
 /// Splits env text into lines on Python `splitlines` boundaries.

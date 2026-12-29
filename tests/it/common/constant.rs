@@ -160,8 +160,6 @@ pub const TAGGED_INTEGER_ENV_VALUE_BLUEPRINT: &str = "tagged-integer-env-value";
 pub const TAGGED_STRING_ENV_VALUE_BLUEPRINT: &str = "tagged-string-env-value";
 /// Blueprint fixture whose env key carries an explicit integer tag.
 pub const TAGGED_INTEGER_ENV_KEY_BLUEPRINT: &str = "tagged-integer-env-key";
-/// Env key of the tagged boolean blueprint fixture.
-pub const FLAG_ENV_KEY: &str = "FLAG";
 /// Blueprint fixture whose env value carries an explicit binary tag.
 pub const BINARY_ENV_VALUE_BLUEPRINT: &str = "binary-env-value";
 /// Blueprint fixture whose env key carries an explicit binary tag.
