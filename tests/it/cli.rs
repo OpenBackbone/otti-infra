@@ -16,7 +16,20 @@ fn run_cli_in(
     arguments: &[&str],
     stdin_text: Option<&str>,
 ) -> (bool, String, String) {
+    run_cli_in_env(directory, arguments, stdin_text, &[])
+}
+
+/// Runs the binary with the named environment variables removed.
+fn run_cli_in_env(
+    directory: Option<&std::path::Path>,
+    arguments: &[&str],
+    stdin_text: Option<&str>,
+    removed_environment_names: &[&str],
+) -> (bool, String, String) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_otti-infra"));
+    for name in removed_environment_names {
+        command.env_remove(name);
+    }
     if let Some(directory) = directory {
         command.current_dir(directory);
     }
@@ -651,7 +664,15 @@ fn run_serve_cli(directory_text: &str, extra_arguments: &[String]) -> (bool, Str
     ];
     arguments.extend(extra_arguments.iter().cloned());
     let references: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    run_cli(&references, None)
+    run_cli_in_env(
+        None,
+        &references,
+        None,
+        &[
+            otti_infra::constant::SERVE_WRITE_TOKEN_ENV,
+            otti_infra::constant::SERVE_WORKFLOW_TOKEN_ENV,
+        ],
+    )
 }
 
 /// Rejects `serve` without a write token before any repository work.
@@ -664,7 +685,8 @@ fn serve_requires_a_write_token() {
     assert!(stdout.is_empty());
     assert!(
         stderr.contains(otti_infra::constant::SERVE_WRITE_TOKEN_REQUIRED_MESSAGE),
-        "{stderr}"
+        "{}",
+        stderr
     );
 }
 
@@ -684,6 +706,7 @@ fn serve_workflow_requires_dispatcher_settings() {
     assert!(stdout.is_empty());
     assert!(
         stderr.contains(otti_infra::constant::SERVE_WORKFLOW_CONFIGURATION_MESSAGE),
-        "{stderr}"
+        "{}",
+        stderr
     );
 }

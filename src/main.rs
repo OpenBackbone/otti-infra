@@ -606,15 +606,23 @@ fn build_serve_dispatcher(
     match workflow {
         None => Ok(None),
         Some(_name) => match (base_url, repository) {
-            (Some(base_url), Some(repository)) if !token.is_empty() => Ok(Some(
-                std::sync::Arc::new(otti_infra::workflow::HttpWorkflowDispatcher::new(
-                    base_url,
-                    repository,
-                    token,
-                    Box::new(otti_infra::otti_client::UreqHttpRequester),
+            (Some(base_url), Some(repository))
+                if !base_url.trim().is_empty()
+                    && !repository.trim().is_empty()
+                    && !token.trim().is_empty() =>
+            {
+                Ok(Some(
+                    std::sync::Arc::new(otti_infra::workflow::HttpWorkflowDispatcher::new(
+                        base_url,
+                        repository,
+                        token,
+                        Box::new(otti_infra::otti_client::UreqHttpRequester),
+                    ))
+                        as std::sync::Arc<
+                            dyn otti_infra::workflow::WorkflowDispatcher + Send + Sync,
+                        >,
                 ))
-                    as std::sync::Arc<dyn otti_infra::workflow::WorkflowDispatcher + Send + Sync>,
-            )),
+            }
             _ => Err(otti_infra::constant::SERVE_WORKFLOW_CONFIGURATION_MESSAGE.to_string()),
         },
     }
