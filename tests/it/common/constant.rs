@@ -416,3 +416,41 @@ pub const SERVE_TEST_BROKEN_INSTANCE_TEXT: &str = ":\n- [\n";
 pub const SERVE_TEST_DOUBLE_ENCODED_PARENT_REFERENCE: &str = "HEAD%257E1";
 /// Stale file content planted into a reused checkout in the serve diff test.
 pub const SERVE_TEST_STALE_CHECKOUT_CONTENT: &str = "stale";
+/// Git host API base url in workflow dispatcher tests.
+pub const WORKFLOW_TEST_BASE_URL: &str = "https://gitea.example";
+/// Owner and repository in workflow dispatcher tests.
+pub const WORKFLOW_TEST_REPOSITORY: &str = "owner/repo";
+/// Repository without an owner separator in workflow dispatcher tests.
+pub const WORKFLOW_TEST_INVALID_REPOSITORY: &str = "noslash";
+/// Workflow file name in workflow dispatcher tests.
+pub const WORKFLOW_TEST_WORKFLOW_NAME: &str = "deploy.yml";
+/// Run id existing before a dispatch in workflow dispatcher tests.
+pub const WORKFLOW_TEST_EXISTING_RUN_ID: u64 = 41;
+/// Run id created by a dispatch in workflow dispatcher tests.
+pub const WORKFLOW_TEST_NEW_RUN_ID: u64 = 42;
+/// Transport failure text in workflow dispatcher tests.
+pub const WORKFLOW_TEST_TRANSPORT_ERROR: &str = "connection refused";
+/// HTTP status text expected in workflow dispatcher errors.
+pub const WORKFLOW_TEST_HTTP_STATUS_TEXT: &str = "500";
+/// Unknown run status word in workflow dispatcher tests.
+pub const WORKFLOW_TEST_UNKNOWN_STATUS: &str = "mystery";
+/// Error text of the fake HTTP requester when no outcome is scripted.
+pub const FAKE_HTTP_REQUESTER_EMPTY_MESSAGE: &str = "no scripted response";
+/// Second new run id created by one dispatch in workflow dispatcher tests.
+pub const WORKFLOW_TEST_SECOND_NEW_RUN_ID: u64 = 43;
+/// Error text reported when one dispatch creates several new runs.
+pub const WORKFLOW_TEST_AMBIGUOUS_TEXT: &str = "created 2 new runs";
+/// Prefix of a transport error carrying a token in workflow dispatcher tests.
+pub const WORKFLOW_TEST_TOKEN_ERROR_PREFIX: &str = "upstream rejected token ";
+/// Malformed response body in workflow dispatcher tests.
+pub const WORKFLOW_TEST_MALFORMED_BODY: &str = "not-json";
+/// Unknown run conclusion word in workflow dispatcher tests.
+pub const WORKFLOW_TEST_UNKNOWN_CONCLUSION: &str = "bogus";
+/// Workflow name needing quoting in workflow dispatcher tests.
+pub const WORKFLOW_TEST_QUOTABLE_WORKFLOW_NAME: &str = "deploy workflow.yml";
+/// Quoted form of the quotable workflow name in workflow dispatcher tests.
+pub const WORKFLOW_TEST_QUOTED_WORKFLOW_NAME: &str = "deploy%20workflow.yml";
+/// Repository needing quoting in workflow dispatcher tests.
+pub const WORKFLOW_TEST_QUOTABLE_REPOSITORY: &str = "own er/repo";
+/// Quoted form of the quotable repository in workflow dispatcher tests.
+pub const WORKFLOW_TEST_QUOTED_REPOSITORY: &str = "own%20er/repo";

@@ -5,18 +5,13 @@ use crate::common::constant as test_keys;
 use otti_infra::otti_client::{
     HttpRequest, HttpRequester, HttpResponse, OttiClient, UreqHttpRequester,
 };
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Builds a client over a fake requester.
 fn build_client(
     outcomes: Vec<Result<HttpResponse, String>>,
-) -> (OttiClient, Rc<RefCell<Vec<HttpRequest>>>) {
-    let requests = Rc::new(RefCell::new(Vec::new()));
-    let requester = crate::common::FakeHttpRequester {
-        requests: Rc::clone(&requests),
-        outcomes: Rc::new(RefCell::new(outcomes)),
-    };
+) -> (OttiClient, Arc<Mutex<Vec<HttpRequest>>>) {
+    let (requester, requests) = crate::common::build_fake_http_requester(outcomes);
     let client = OttiClient::with_requester(
         "https://otti.example/",
         test_keys::SCRIPTED_OTTI_TOKEN,
@@ -50,10 +45,7 @@ fn rejects_empty_server_and_token() {
         "",
         "token",
         30,
-        Box::new(crate::common::FakeHttpRequester {
-            requests: Rc::new(RefCell::new(Vec::new())),
-            outcomes: Rc::new(RefCell::new(Vec::new())),
-        }),
+        Box::new(crate::common::build_fake_http_requester(Vec::new()).0),
     )
     .expect_err("empty server rejected");
     assert_eq!(empty_server.message, "Otti server URL is required");
@@ -61,10 +53,7 @@ fn rejects_empty_server_and_token() {
         "https://otti.example",
         "",
         30,
-        Box::new(crate::common::FakeHttpRequester {
-            requests: Rc::new(RefCell::new(Vec::new())),
-            outcomes: Rc::new(RefCell::new(Vec::new())),
-        }),
+        Box::new(crate::common::build_fake_http_requester(Vec::new()).0),
     )
     .expect_err("empty token rejected");
     assert_eq!(empty_token.message, "Otti write token is required");
@@ -82,7 +71,7 @@ fn opens_change_with_python_json_body() {
         )
         .expect("open succeeds");
     assert_eq!(id, "chg-1");
-    let sent = requests.borrow();
+    let sent = crate::common::read_recorded_http_requests(&requests);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].method, "POST");
     assert_eq!(sent[0].url, "https://otti.example/v1/changes");
@@ -101,7 +90,7 @@ fn escapes_non_ascii_like_python() {
     client
         .open_change("caf\u{e9} \u{1f600}", "actor", &[])
         .expect("open succeeds");
-    let sent = requests.borrow();
+    let sent = crate::common::read_recorded_http_requests(&requests);
     let body = String::from_utf8(sent[0].body.clone()).expect("body is text");
     assert!(
         body.contains("caf\\u00e9 \\ud83d\\ude00"),
@@ -233,7 +222,7 @@ fn rejects_bad_open_responses() {
 fn closes_change_with_quoted_id() {
     let (client, requests) = build_client(vec![ok_fixture("close_ok.json")]);
     client.close_change("a/b c?d").expect("close succeeds");
-    let sent = requests.borrow();
+    let sent = crate::common::read_recorded_http_requests(&requests);
     assert_eq!(sent[0].method, "POST");
     assert_eq!(
         sent[0].url,
