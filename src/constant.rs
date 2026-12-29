@@ -1863,3 +1863,315 @@ pub const EXACT_DECIMAL_NEGATIVE_EXPONENT_FACTOR: u8 = 5;
 pub const DECIMAL_MAX_DIGIT: u8 = 9;
 /// Python json text of negative infinity.
 pub const PYTHON_JSON_NEGATIVE_INFINITY_VALUE: &str = "-Infinity";
+
+/// `apply` subcommand name.
+pub const APPLY_COMMAND: &str = "apply";
+/// `--remote-dir` flag name.
+pub const REMOTE_DIR_FLAG: &str = "remote-dir";
+/// `--diff` flag name.
+pub const DIFF_FLAG: &str = "diff";
+/// `--dry-run` flag name.
+pub const DRY_RUN_FLAG: &str = "dry-run";
+/// `--pull` flag name.
+pub const PULL_FLAG: &str = "pull";
+/// `--no-pull` flag name.
+pub const NO_PULL_FLAG: &str = "no-pull";
+/// `--recreate` flag name.
+pub const RECREATE_FLAG: &str = "recreate";
+/// `--otti-token-file` flag name.
+pub const OTTI_TOKEN_FILE_FLAG: &str = "otti-token-file";
+/// `--otti-actor` flag name.
+pub const OTTI_ACTOR_FLAG: &str = "otti-actor";
+/// `--no-otti` flag name.
+pub const NO_OTTI_FLAG: &str = "no-otti";
+/// `--close-on-error` flag name.
+pub const CLOSE_ON_ERROR_FLAG: &str = "close-on-error";
+/// `--ssh-key` flag name.
+pub const SSH_KEY_FLAG: &str = "ssh-key";
+/// `--ssh-option` flag name.
+pub const SSH_OPTION_CLI_FLAG: &str = "ssh-option";
+/// `--sudo` flag name.
+pub const SUDO_FLAG: &str = "sudo";
+/// Environment variable holding the Otti write token.
+pub const OTTI_TOKEN_ENV: &str = "OTTI_WRITE_TOKEN";
+/// Environment variable holding the Otti server URL.
+pub const OTTI_SERVER_ENV: &str = "OTTI_SERVER";
+/// Environment variable holding the Otti actor name.
+pub const OTTI_ACTOR_ENV: &str = "OTTI_ACTOR";
+/// Default `service.yaml` wait timeout in seconds.
+pub const DEFAULT_WAIT_SECONDS: i64 = 120;
+/// Default compose pull policy flag.
+pub const DEFAULT_PULL_FLAG: &str = "--policy";
+/// Default compose pull policy value.
+pub const DEFAULT_PULL_POLICY: &str = "missing";
+/// Default mode of a `service.yaml` data directory.
+pub const DEFAULT_DATA_MODE: &str = "0755";
+/// Timeout in seconds of the git short-revision lookup.
+pub const GIT_SHORT_SHA_TIMEOUT_SECONDS: u64 = 5;
+/// Program of the git short-revision lookup.
+pub const GIT_PROGRAM: &str = "git";
+/// `rev-parse` argument of the git short-revision lookup.
+pub const GIT_REV_PARSE_ARG: &str = "rev-parse";
+/// `--short` argument of the git short-revision lookup.
+pub const GIT_SHORT_ARG: &str = "--short";
+/// `HEAD` argument of the git short-revision lookup.
+pub const GIT_HEAD_ARG: &str = "HEAD";
+/// Live Traefik dynamic configuration directory on hosts.
+pub const TRAEFIK_DYNAMIC_DIRECTORY: &str = "/data/homelab-ingress/traefik";
+/// Authelia state directory on hosts.
+pub const AUTHELIA_STATE_DIRECTORY: &str = "/data/homelab-ingress/authelia";
+/// Numeric owner of the rendered Authelia configuration.
+pub const AUTHELIA_OWNER: &str = "65532:65532";
+/// Marker printed when the Authelia configuration changed.
+pub const AUTHELIA_CHANGED_MARKER: &str = "authelia-config: changed";
+/// Marker printed when the Authelia configuration is unchanged.
+pub const AUTHELIA_UNCHANGED_MARKER: &str = "authelia-config: unchanged";
+/// Bare changed line also accepted from the Authelia render script.
+pub const AUTHELIA_CHANGED_LINE: &str = "changed";
+/// Caddy live configuration directory on hosts.
+pub const CADDY_ETC_DIRECTORY: &str = "/data/caddy/etc";
+/// Lock file serializing Caddyfile installs on hosts.
+pub const CADDY_LOCK_FILENAME: &str = ".ingress.lock";
+/// `data` key of a `service.yaml` document.
+pub const SERVICE_DATA_KEY: &str = "data";
+/// `require` key of a `service.yaml` document.
+pub const SERVICE_REQUIRE_KEY: &str = "require";
+/// `paths` key of a `service.yaml` require block.
+pub const SERVICE_PATHS_KEY: &str = "paths";
+/// `wait` key of a `service.yaml` document.
+pub const SERVICE_WAIT_KEY: &str = "wait";
+/// Pre-deploy hook phase name.
+pub const PRE_HOOK_PHASE: &str = "pre";
+/// Post-deploy hook phase name.
+pub const POST_HOOK_PHASE: &str = "post";
+/// Pull policy value suppressing the compose pull step.
+pub const PULL_NEVER_VALUE: &str = "never";
+/// `--quiet` compose flag.
+pub const COMPOSE_QUIET_FLAG: &str = "--quiet";
+/// `up` compose subcommand.
+pub const COMPOSE_UP_COMMAND: &str = "up";
+/// `-d` compose flag.
+pub const COMPOSE_DETACH_FLAG: &str = "-d";
+/// `--wait` compose flag.
+pub const COMPOSE_WAIT_FLAG: &str = "--wait";
+/// `--wait-timeout` compose flag.
+pub const COMPOSE_WAIT_TIMEOUT_FLAG: &str = "--wait-timeout";
+/// `--remove-orphans` compose flag.
+pub const COMPOSE_REMOVE_ORPHANS_FLAG: &str = "--remove-orphans";
+/// `--force-recreate` compose flag.
+pub const COMPOSE_FORCE_RECREATE_FLAG: &str = "--force-recreate";
+/// `ps` compose subcommand.
+pub const COMPOSE_PS_COMMAND: &str = "ps";
+/// `--format` compose flag.
+pub const COMPOSE_FORMAT_FLAG: &str = "--format";
+/// `json` compose format value.
+pub const COMPOSE_JSON_FORMAT: &str = "json";
+/// `-f` compose flag.
+pub const COMPOSE_FILE_FLAG: &str = "-f";
+/// `Name` key of a `docker compose ps` entry.
+pub const PS_NAME_KEY: &str = "Name";
+/// `Service` key of a `docker compose ps` entry.
+pub const PS_SERVICE_KEY: &str = "Service";
+/// `State` key of a `docker compose ps` entry.
+pub const PS_STATE_KEY: &str = "State";
+/// `Status` key of a `docker compose ps` entry.
+pub const PS_STATUS_KEY: &str = "Status";
+/// `Health` key of a `docker compose ps` entry.
+pub const PS_HEALTH_KEY: &str = "Health";
+/// Running container state value.
+pub const CONTAINER_RUNNING_STATE: &str = "running";
+/// Healthy container health value.
+pub const CONTAINER_HEALTHY_VALUE: &str = "healthy";
+/// No-health-check container health value.
+pub const CONTAINER_NO_HEALTH_VALUE: &str = "none";
+/// `unhealthy` word of a container status.
+pub const CONTAINER_UNHEALTHY_TEXT: &str = "unhealthy";
+/// `exited` word of a container status.
+pub const CONTAINER_EXITED_TEXT: &str = "exited";
+/// `(unhealthy)` marker of a container status.
+pub const CONTAINER_UNHEALTHY_MARKER: &str = "(unhealthy)";
+/// `(health: starting)` marker of a container status.
+pub const CONTAINER_STARTING_MARKER: &str = "(health: starting)";
+/// Placeholder of an instance role name in templated messages.
+pub const ROLE_PLACEHOLDER: &str = "{role}";
+/// Placeholder of a target name in templated messages.
+pub const TARGET_PLACEHOLDER: &str = "{target}";
+/// Placeholder of a target label in templated messages.
+pub const LABEL_PLACEHOLDER: &str = "{label}";
+/// Placeholder of an Otti change id in templated messages.
+pub const CHANGE_PLACEHOLDER: &str = "{change}";
+/// Placeholder of an owner in templated messages.
+pub const OWNER_PLACEHOLDER: &str = "{owner}";
+/// Placeholder of a hook path in templated messages.
+pub const HOOK_PLACEHOLDER: &str = "{hook}";
+/// Placeholder of compose arguments in templated messages.
+pub const ARGS_PLACEHOLDER: &str = "{args}";
+/// Placeholder of a compose command in templated messages.
+pub const COMMAND_PLACEHOLDER: &str = "{command}";
+/// Placeholder of a revision in templated messages.
+pub const REVISION_PLACEHOLDER: &str = "{revision}";
+/// Placeholder of a container name in templated messages.
+pub const NAME_PLACEHOLDER: &str = "{name}";
+/// Placeholder of a container state in templated messages.
+pub const STATE_PLACEHOLDER: &str = "{state}";
+/// Placeholder of a container health value in templated messages.
+pub const HEALTH_PLACEHOLDER: &str = "{health}";
+/// Placeholder of a diff location in templated messages.
+pub const LOCATION_PLACEHOLDER: &str = "{location}";
+/// Placeholder of a target kind in templated messages.
+pub const KIND_PLACEHOLDER: &str = "{kind}";
+/// Placeholder of an inner script in templated messages.
+pub const INNER_PLACEHOLDER: &str = "{inner}";
+/// Placeholder of an etc directory in templated messages.
+pub const ETC_PLACEHOLDER: &str = "{etc}";
+/// Placeholder of a lock path in templated messages.
+pub const LOCK_PLACEHOLDER: &str = "{lock}";
+/// Placeholder of a config path in templated messages.
+pub const CONFIG_PATH_PLACEHOLDER: &str = "{config_path}";
+/// Placeholder of a state directory in templated messages.
+pub const STATE_DIRECTORY_PLACEHOLDER: &str = "{state_directory}";
+/// Placeholder of a changed marker in templated messages.
+pub const CHANGED_MARKER_PLACEHOLDER: &str = "{changed_marker}";
+/// Placeholder of an unchanged marker in templated messages.
+pub const UNCHANGED_MARKER_PLACEHOLDER: &str = "{unchanged_marker}";
+/// Error when the Otti token file is empty after stripping.
+pub const OTTI_TOKEN_FILE_EMPTY_MESSAGE: &str = "Otti token file `{path}` is empty";
+/// Error when the Otti token file cannot be read.
+pub const OTTI_TOKEN_FILE_READ_MESSAGE: &str = "cannot read Otti token file `{path}`: {error}";
+/// Error when no Otti write token is available for an apply.
+pub const APPLY_OTTI_TOKEN_REQUIRED_MESSAGE: &str =
+    "Otti write token is required: pass --otti-token-file, set OTTI_WRITE_TOKEN, or pass --no-otti";
+/// Error when the otti-server role host has no lan address.
+pub const OTTI_SERVER_URL_MISSING_LAN_MESSAGE: &str = "cannot derive Otti server URL: role `{role}` host `{host}` has no lan address; pass --otti-server or OTTI_SERVER";
+/// Error when a `service.yaml` data entry is not a mapping.
+pub const SERVICE_DATA_ENTRIES_MESSAGE: &str = "service.yaml data entries must be mappings";
+/// Error when a `service.yaml` data path is not an absolute safe path.
+pub const SERVICE_DATA_PATH_MESSAGE: &str =
+    "service.yaml data path `{path}` must be an absolute path";
+/// Error when a `service.yaml` data mode is not an octal mode.
+pub const SERVICE_DATA_MODE_MESSAGE: &str =
+    "service.yaml data mode `{mode}` for `{path}` is invalid";
+/// Error when a `service.yaml` require block is not a mapping.
+pub const SERVICE_REQUIRE_MESSAGE: &str =
+    "target `{target}` service.yaml require must be a mapping";
+/// Error when a `service.yaml` require.paths value is not a list.
+pub const SERVICE_REQUIRE_PATHS_MESSAGE: &str =
+    "target `{target}` service.yaml require.paths must be a list";
+/// Error when a `service.yaml` required path is not an absolute safe path.
+pub const SERVICE_REQUIRED_PATH_MESSAGE: &str =
+    "service.yaml required path `{path}` must be absolute";
+/// Error when a `service.yaml` wait value is not an integer.
+pub const SERVICE_WAIT_INTEGER_MESSAGE: &str =
+    "target `{target}` service.yaml wait must be an integer";
+/// Error when a `service.yaml` wait value is not positive.
+pub const SERVICE_WAIT_POSITIVE_MESSAGE: &str =
+    "target `{target}` service.yaml wait must be positive";
+/// Error when `docker compose ps` prints nothing.
+pub const COMPOSE_PS_EMPTY_MESSAGE: &str = "docker compose ps returned no output";
+/// Error when `docker compose ps` output cannot be parsed as JSON.
+pub const COMPOSE_PS_PARSE_MESSAGE: &str = "cannot parse docker compose ps JSON: {error}";
+/// Error when `docker compose ps` JSON is neither object nor array.
+pub const COMPOSE_PS_SHAPE_MESSAGE: &str = "docker compose ps JSON must be an object or array";
+/// Error when `docker compose ps` reports no containers.
+pub const COMPOSE_PS_NONE_MESSAGE: &str = "docker compose ps reported no containers";
+/// Error when a `docker compose ps` entry is not an object.
+pub const COMPOSE_PS_ENTRY_MESSAGE: &str = "docker compose ps entry must be a JSON object";
+/// Error when a container is not in the running state.
+pub const COMPOSE_NOT_RUNNING_STATE_MESSAGE: &str =
+    "container `{name}` is not running (state `{state}`)";
+/// Error when a container status does not show it running.
+pub const COMPOSE_NOT_RUNNING_STATUS_MESSAGE: &str =
+    "container `{name}` is not running (status `{status}`)";
+/// Error when a container health value is not healthy.
+pub const COMPOSE_NOT_HEALTHY_HEALTH_MESSAGE: &str =
+    "container `{name}` is not healthy (health `{health}`)";
+/// Error when a container status shows it unhealthy or starting.
+pub const COMPOSE_NOT_HEALTHY_STATUS_MESSAGE: &str =
+    "container `{name}` is not healthy (status `{status}`)";
+/// Wrapped error template for one failed apply target.
+pub const APPLY_FAILED_MESSAGE: &str = "apply failed for {label}: {error}";
+/// Wrapped error template for one failed diff target.
+pub const DIFF_FAILED_MESSAGE: &str = "diff failed for {label}: {error}";
+/// Confirmation printed when an Otti change opens.
+pub const OTTI_OPENED_CHANGE_MESSAGE: &str = "otti: opened change {change}";
+/// Confirmation printed when an Otti change closes.
+pub const OTTI_CLOSED_CHANGE_MESSAGE: &str = "otti: closed change {change}";
+/// Confirmation printed when an Otti change closes after a failure.
+pub const OTTI_CLOSED_AFTER_FAILURE_MESSAGE: &str = "otti: closed change {change} after failure";
+/// Warning printed when an Otti change stays open after a failure.
+pub const OTTI_LEFT_OPEN_MESSAGE: &str = "OTTI change {change} left open after failure; inspect host and close with otti change close {change}";
+/// Warning printed when an Otti change stays open and closing it failed.
+pub const OTTI_LEFT_OPEN_CLOSE_FAILED_MESSAGE: &str = "OTTI change {change} left open after failure; inspect host and close with otti change close {change} (close failed: {error})";
+/// Success line printed when an apply resolves no targets.
+pub const OK_NO_TARGETS_MESSAGE: &str = "ok: no targets";
+/// Prefix of an Otti change intent.
+pub const CHANGE_INTENT_PREFIX: &str = "homelab apply";
+/// Prefix of the workload part of an Otti change intent.
+pub const WORKLOADS_INTENT_PREFIX: &str = "workloads=";
+/// Prefix of the ingress part of an Otti change intent.
+pub const INGRESS_INTENT_PREFIX: &str = "ingress=";
+/// Suffix template appending a revision to an Otti change intent.
+pub const INTENT_REVISION_TEMPLATE: &str = " ({revision})";
+/// Label template of one deployment target.
+pub const TARGET_LABEL_TEMPLATE: &str = "{kind}:{name}";
+/// Location template of one diff target.
+pub const DIFF_LOCATION_TEMPLATE: &str = "{label} on {host}:{directory}";
+/// Header template of a changed diff target.
+pub const DIFF_HEADER_TEMPLATE: &str = "=== {location}\n";
+/// Line template of an unchanged diff target.
+pub const DIFF_UNCHANGED_TEMPLATE: &str = "ok: {location} (no changes)\n";
+/// Echo template for a missing required host path.
+pub const REQUIRED_PATH_MISSING_TEMPLATE: &str = "required host path is missing: {path}";
+/// Remote script template running one docker compose command.
+pub const COMPOSE_SCRIPT_TEMPLATE: &str =
+    "{preamble}cd {directory}\n$DOCKER compose {args} {command}\n";
+/// Remote script template executing one bundle hook.
+pub const HOOK_SCRIPT_TEMPLATE: &str = "{preamble}\ncd {directory}\nsh {hook}\n";
+/// Remote script line creating one data directory.
+pub const DATA_MKDIR_TEMPLATE: &str = "$PRIV mkdir -p -- {path}";
+/// Remote script line setting one data directory mode.
+pub const DATA_CHMOD_TEMPLATE: &str = "$PRIV chmod {mode} -- {path}";
+/// Remote script line setting one data directory owner.
+pub const DATA_CHOWN_TEMPLATE: &str = "$PRIV chown {owner} -- {path}";
+/// Remote script block checking one required host path.
+pub const REQUIRED_PATH_BLOCK_TEMPLATE: &str =
+    "if ! $PRIV test -e {path}; then\n  echo {message} >&2\n  exit 2\nfi";
+/// Remote script template syncing staged Traefik dynamic files.
+pub const TRAEFIK_DYNAMIC_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/traefik_dynamic_script.sh");
+/// Remote script template rendering the Authelia configuration.
+pub const AUTHELIA_CONFIG_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/authelia_config_script.sh");
+/// Remote script template installing a staged Caddyfile under lock.
+pub const CADDYFILE_INSTALL_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/caddyfile_install_script.sh");
+/// Remote script template reloading Caddy with a staged Caddyfile under lock.
+pub const CADDYFILE_RELOAD_SCRIPT_TEMPLATE: &str =
+    include_str!("templates/caddyfile_reload_script.sh");
+/// Inner script validating a staged Caddyfile and installing it when absent.
+pub const CADDYFILE_INSTALL_INNER_SCRIPT: &str =
+    include_str!("templates/caddyfile_install_inner.sh");
+/// Inner script validating a staged Caddyfile, reloading Caddy and replacing it.
+pub const CADDYFILE_RELOAD_INNER_SCRIPT: &str = include_str!("templates/caddyfile_reload_inner.sh");
+/// Fallback container name in compose ps health errors.
+pub const CONTAINER_FALLBACK_NAME: &str = "container";
+/// Placeholder of a port in templated messages.
+pub const PORT_PLACEHOLDER: &str = "{port}";
+/// URL template of the Otti server derived from a host lan address.
+pub const OTTI_SERVER_URL_TEMPLATE: &str = "http://{address}:{port}";
+/// Rust io error suffix marker carrying the OS error number.
+pub const IO_OS_ERROR_TEXT_PREFIX: &str = " (os error ";
+/// Placeholder of an ssh option value name.
+pub const OPT_VALUE_NAME: &str = "OPT";
+
+/// First codepoint of each Unicode decimal-digit block (category Nd), whose
+/// ten codepoints carry digit values zero through nine in order.
+pub const UNICODE_DECIMAL_DIGIT_ZERO_STARTS: [u32; 68] = [
+    0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66, 0xce6, 0xd66,
+    0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810, 0x1946, 0x19d0, 0x1a80, 0x1a90,
+    0x1b50, 0x1bb0, 0x1c40, 0x1c50, 0xa620, 0xa8d0, 0xa900, 0xa9d0, 0xa9f0, 0xaa50, 0xabf0, 0xff10,
+    0x104a0, 0x10d30, 0x11066, 0x110f0, 0x11136, 0x111d0, 0x112f0, 0x11450, 0x114d0, 0x11650,
+    0x116c0, 0x11730, 0x118e0, 0x11950, 0x11c50, 0x11d50, 0x11da0, 0x11f50, 0x16a60, 0x16ac0,
+    0x16b50, 0x1d7ce, 0x1d7d8, 0x1d7e2, 0x1d7ec, 0x1d7f6, 0x1e140, 0x1e2f0, 0x1e4f0, 0x1e950,
+    0x1fbf0,
+];

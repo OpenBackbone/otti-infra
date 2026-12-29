@@ -241,3 +241,33 @@ pub const HOST_NO_CONFIG_FIXTURE_FILE: &str = "host-no-config.json";
 pub const HOST_MISSING_ADDRESS_FIXTURE_FILE: &str = "host-missing-address.json";
 /// Host document name of the host without a deploy user.
 pub const HOST_NO_USER_FIXTURE_FILE: &str = "host-no-user.json";
+/// Name of the directory holding apply orchestration oracle cases.
+pub const APPLY_CASES_NAME: &str = "apply_cases";
+/// Host id of the fake apply transport targets.
+pub const APPLY_HOST_ID: &str = "h1";
+/// `--list-targets` argument of the apply command.
+pub const LIST_TARGETS_ARGUMENT: &str = "--list-targets";
+/// `--no-otti` argument of the apply command.
+pub const NO_OTTI_ARGUMENT: &str = "--no-otti";
+/// `--diff` argument of the apply command.
+pub const DIFF_ARGUMENT: &str = "--diff";
+/// `--dry-run` argument of the apply command.
+pub const DRY_RUN_ARGUMENT: &str = "--dry-run";
+/// File name of the healthy compose ps fixture of the apply cases.
+pub const APPLY_PS_HEALTHY_FILE: &str = "compose_ps_healthy.json";
+/// File name of the unhealthy compose ps fixture of the apply cases.
+pub const APPLY_PS_UNHEALTHY_FILE: &str = "compose_ps_unhealthy.json";
+/// File name of the not-running compose ps fixture of the apply cases.
+pub const APPLY_PS_NOT_RUNNING_FILE: &str = "compose_ps_not_running.json";
+/// File name of the empty compose ps fixture of the apply cases.
+pub const APPLY_PS_EMPTY_FILE: &str = "compose_ps_empty.txt";
+/// File name of the malformed compose ps fixture of the apply cases.
+pub const APPLY_PS_MALFORMED_FILE: &str = "compose_ps_malformed.txt";
+/// File name of the NDJSON compose ps fixture of the apply cases.
+pub const APPLY_PS_NDJSON_FILE: &str = "compose_ps_ndjson.txt";
+/// File name of the Otti open-change success fixture.
+pub const OTTI_OPEN_ID_FILE: &str = "open_id.json";
+/// File name of the Otti close-change success fixture.
+pub const OTTI_CLOSE_OK_FILE: &str = "close_ok.json";
+/// HTTP status of one successful scripted Otti response.
+pub const HTTP_SUCCESS_STATUS: u16 = 200;

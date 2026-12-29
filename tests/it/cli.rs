@@ -520,3 +520,69 @@ fn render_wrote_lines_normalize_relative_out() {
         "{stdout}"
     );
 }
+
+/// Prints resolved targets as JSON for `apply --list-targets`.
+#[test]
+fn apply_list_targets_prints_json() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::APPLY_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::PROJECT_ARGUMENT,
+            common::constant::DEMO_PROJECT,
+            common::constant::SCOPE_ARGUMENT,
+            otti_infra::constant::SCOPE_WORKLOADS,
+            common::constant::LIST_TARGETS_ARGUMENT,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(get_target_names(&stdout), [common::constant::DEMO_PROJECT]);
+}
+
+/// Prints `ok: no targets` for an apply selecting nothing.
+#[test]
+fn apply_without_targets_prints_ok() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::APPLY_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::PROJECT_ARGUMENT,
+            common::constant::DEMO_PROJECT,
+            common::constant::SCOPE_ARGUMENT,
+            otti_infra::constant::SCOPE_INGRESS,
+            common::constant::NO_OTTI_ARGUMENT,
+        ],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert_eq!(stdout.trim(), otti_infra::constant::OK_NO_TARGETS_MESSAGE);
+}
+
+/// Rejects `--diff` together with `--dry-run`.
+#[test]
+fn apply_rejects_diff_with_dry_run() {
+    let (_directory, config_directory) = common::build_example_config(None);
+    let config = config_directory.to_str().expect("config path");
+    let (success, _stdout, stderr) = run_cli(
+        &[
+            otti_infra::constant::APPLY_COMMAND,
+            common::constant::CONFIG_ARGUMENT,
+            config,
+            common::constant::DIFF_ARGUMENT,
+            common::constant::DRY_RUN_ARGUMENT,
+        ],
+        None,
+    );
+    assert!(!success);
+    assert!(
+        stderr.contains(common::constant::DRY_RUN_ARGUMENT),
+        "{stderr}"
+    );
+}

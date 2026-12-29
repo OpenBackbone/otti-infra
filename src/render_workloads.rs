@@ -949,7 +949,7 @@ fn get_python_timestamp_string(text: &str) -> String {
 }
 
 /// Returns Python's `str` spelling of one manifest value, for error messages.
-fn get_manifest_python_str(value: &ManifestValue) -> String {
+pub(crate) fn get_manifest_python_str(value: &ManifestValue) -> String {
     match value {
         ManifestValue::Str(text) => text.clone(),
         ManifestValue::Seq(_) | ManifestValue::Map(_) | ManifestValue::Bytes(_) => {

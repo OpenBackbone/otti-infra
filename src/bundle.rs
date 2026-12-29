@@ -761,7 +761,7 @@ fn select_conventional_compose_file(bundle: &Bundle) -> Result<String, BundleErr
 }
 
 /// Returns whether one manifest value is falsy under Python truthiness.
-fn is_falsy_manifest_value(value: &ManifestValue) -> bool {
+pub(crate) fn is_falsy_manifest_value(value: &ManifestValue) -> bool {
     match value {
         ManifestValue::Null => true,
         ManifestValue::Bool(flag) => !*flag,

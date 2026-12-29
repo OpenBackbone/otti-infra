@@ -1,0 +1,48 @@
+{
+  "calls": [
+    {
+      "type": "stage",
+      "remote_dir": "/opt/homelab",
+      "kind": "workload",
+      "name": "demo"
+    },
+    {
+      "type": "read",
+      "path": "/data/demo/.env"
+    },
+    {
+      "type": "redactions",
+      "values": [
+        "host"
+      ]
+    },
+    {
+      "type": "redactions",
+      "values": [
+        "shh"
+      ]
+    },
+    {
+      "type": "write",
+      "path": "/opt/homelab/workloads/demo/.env",
+      "content": "A=1\nB=host\nSECRET_HOST=shh\n",
+      "mode": "0600"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/workloads/demo\n$DOCKER compose -f compose.yaml config --quiet\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/workloads/demo\n$DOCKER compose -f compose.yaml pull --policy missing\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/workloads/demo\n$DOCKER compose -f compose.yaml up -d --wait --wait-timeout 120 --remove-orphans\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/workloads/demo\n$DOCKER compose -f compose.yaml ps --format json\n"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "calls": [
+    {
+      "type": "stage",
+      "remote_dir": "/opt/homelab",
+      "kind": "ingress",
+      "name": "traefik"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ndir=/opt/homelab/ingress/traefik\ntarget=/data/homelab-ingress/traefik\nif $PRIV test -L \"$target\"; then\n  echo 'refusing symlink Traefik dynamic directory' >&2\n  exit 2\nfi\n$PRIV mkdir -p -- \"$target\"\nif $PRIV test -L \"$target\"; then\n  echo 'refusing symlink Traefik dynamic directory' >&2\n  exit 2\nfi\nif $PRIV test -L \"$dir/dynamic\"; then\n  echo 'refusing symlink staged dynamic directory' >&2\n  exit 2\nfi\nmanifest=/data/homelab-ingress/traefik/.managed-files\nif $PRIV test -L \"$manifest\"; then\n  echo 'refusing symlink Traefik managed-files manifest' >&2\n  exit 2\nfi\nold_content=\nif $PRIV test -f \"$manifest\"; then\n  old_content=$($PRIV cat -- \"$manifest\" || true)\nfi\nnew_content=\ntmp=\ncleanup() {\n  if [ -n \"$tmp\" ]; then $PRIV rm -f -- \"$tmp\"; fi\n}\ntrap cleanup EXIT\nfor source in \"$dir\"/dynamic/*.yaml; do\n  if [ ! -e \"$source\" ] && [ ! -L \"$source\" ]; then continue; fi\n  if $PRIV test -L \"$source\"; then\n    echo 'refusing symlink in staged Traefik dynamic files' >&2\n    exit 2\n  fi\n  name=${source##*/}\n  case \"$name\" in\n    ''|.*|*[!A-Za-z0-9._-]*)\n      echo \"unsafe Traefik dynamic file name: $name\" >&2\n      exit 2 ;;\n  esac\n  if $PRIV test -L \"$target/$name\"; then\n    echo \"refusing symlink in Traefik dynamic dir: $name\" >&2\n    exit 2\n  fi\n  tmp=$($PRIV mktemp -- \"$target/.$name.XXXXXX\")\n  $PRIV cp -- \"$source\" \"$tmp\"\n  $PRIV chmod 0644 -- \"$tmp\"\n  $PRIV mv -f -- \"$tmp\" \"$target/$name\"\n  tmp=\n  new_content=\"${new_content}${name}\n\"\ndone\nif [ -n \"$old_content\" ]; then\n  while IFS= read -r rel; do\n    [ -n \"$rel\" ] || continue\n    case \"$rel\" in\n      ''|*/*|.*|*[!A-Za-z0-9._-]*)\n        echo \"unsafe managed Traefik file: $rel\" >&2\n        exit 2 ;;\n    esac\n    case \"$rel\" in\n      *.yaml) ;;\n      *) continue ;;\n    esac\n    if ! printf '%s' \"$new_content\" | grep -Fqx -- \"$rel\"; then\n      if $PRIV test -L \"$target/$rel\"; then\n        echo \"refusing symlink in Traefik dynamic dir: $rel\" >&2\n        exit 2\n      fi\n      $PRIV rm -f -- \"$target/$rel\"\n    fi\n  done <<EOF\n$old_content\nEOF\nfi\ntmp=$($PRIV mktemp -- \"$target/.managed-files.XXXXXX\")\nprintf '%s' \"$new_content\" | $PRIV sh -c 'cat > \"$1\"' _ \"$tmp\"\n$PRIV chmod 0644 -- \"$tmp\"\n$PRIV mv -f -- \"$tmp\" \"$manifest\"\ntmp=\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/traefik\n$DOCKER compose -f compose.yaml config --quiet\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/traefik\n$DOCKER compose -f compose.yaml pull --policy missing\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/traefik\n$DOCKER compose -f compose.yaml up -d --wait --wait-timeout 120 --remove-orphans\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/traefik\n$DOCKER compose -f compose.yaml ps --format json\n"
+    }
+  ]
+}

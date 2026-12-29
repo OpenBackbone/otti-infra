@@ -1,0 +1,30 @@
+{
+  "calls": [
+    {
+      "type": "stage",
+      "remote_dir": "/opt/homelab",
+      "kind": "ingress",
+      "name": "authelia"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/authelia\nstate=/data/homelab-ingress/authelia/configuration.yml\nold_hash=\nhad_config=0\nif $PRIV test -L \"$state\"; then\n  echo 'refusing symlink Authelia configuration' >&2\n  exit 2\nfi\nif $PRIV test -e \"$state\"; then\n  had_config=1\n  old_hash=$($PRIV sha256sum -- \"$state\" | awk '{print $1}')\nfi\n$PRIV mkdir -p -- /data/homelab-ingress/authelia\n$PRIV env AUTHELIA_RENDER_ONLY=1 ./deploy.sh\n$PRIV chown 65532:65532 -- \"$state\"\n$PRIV chmod 0600 -- \"$state\"\nnew_hash=$($PRIV sha256sum -- \"$state\" | awk '{print $1}')\nif [ \"$had_config\" -eq 0 ] || [ \"$old_hash\" != \"$new_hash\" ]; then\n  printf '%s\\n' 'authelia-config: changed'\nelse\n  printf '%s\\n' 'authelia-config: unchanged'\nfi\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/authelia\n$DOCKER compose -f compose.yaml config --quiet\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/authelia\n$DOCKER compose -f compose.yaml pull --policy missing\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/authelia\n$DOCKER compose -f compose.yaml up -d --wait --wait-timeout 120 --remove-orphans --force-recreate\n"
+    },
+    {
+      "type": "script",
+      "script": "set -eu\nINVOKER_UID=$(id -u)\nINVOKER_GID=$(id -g)\nif [ \"$(id -u)\" -eq 0 ]; then\n  PRIV=\nelse\n  PRIV=sudo\nfi\nif [ \"$(id -u)\" -eq 0 ] || docker info >/dev/null 2>&1; then\n  DOCKER=docker\nelse\n  DOCKER=\"sudo docker\"\nfi\nif [ \"0\" = 1 ] && [ \"$(id -u)\" -ne 0 ]; then\n  DOCKER=\"sudo docker\"\nfi\ncd /opt/homelab/ingress/authelia\n$DOCKER compose -f compose.yaml ps --format json\n"
+    }
+  ]
+}

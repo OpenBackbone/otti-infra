@@ -1,5 +1,6 @@
 //! The one integration test binary: one module per public API area.
 
+mod apply;
 mod bundle;
 mod cli;
 mod common;
