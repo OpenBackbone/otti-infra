@@ -1827,3 +1827,37 @@ pub const JSON_ZERO_TEXT: &str = "0";
 pub const PYTHON_FLOAT_EXPONENT_TEXT: &str = "e";
 /// Decimal point of Python float reprs.
 pub const PYTHON_FLOAT_DECIMAL_POINT_TEXT: &str = ".";
+/// Maximum significant digits ever needed to round-trip an f64.
+pub const PYTHON_FLOAT_SHORTEST_MAX_DIGITS: usize = 17;
+/// Base of the exact decimal digit arithmetic for float shortest forms.
+pub const DECIMAL_BASE: u32 = 10;
+/// Base of hexadecimal digit accumulation in unicode escapes.
+pub const JSON_HEX_BASE: u32 = 16;
+/// Number of hex digits in one unicode escape quad.
+pub const JSON_HEX_QUAD_DIGITS: usize = 4;
+/// CPython default limit for integer string conversion digits.
+pub const PYTHON_INT_MAX_DIGITS: usize = 4300;
+/// CPython integer conversion limit error template.
+pub const PYTHON_JSON_INT_LIMIT_MESSAGE: &str = "Exceeds the limit ({limit} digits) for integer string conversion: value has {digits} digits; use sys.set_int_max_str_digits() to increase the limit";
+/// Placeholder of the integer conversion digit limit.
+pub const JSON_ERROR_LIMIT_PLACEHOLDER: &str = "{limit}";
+/// Placeholder of the offending integer digit count.
+pub const JSON_ERROR_DIGITS_PLACEHOLDER: &str = "{digits}";
+/// Uppercase exponent marker of JSON float tokens.
+pub const PYTHON_FLOAT_EXPONENT_UPPERCASE_TEXT: &str = "E";
+/// First byte value above the ASCII range in utf-8.
+pub const UTF8_ASCII_BOUNDARY: u8 = 0x80;
+/// Number of fraction bits in an f64 bit pattern.
+pub const PYTHON_FLOAT_FRACTION_BITS: u32 = 52;
+/// Mask of the exponent field in an f64 bit pattern.
+pub const PYTHON_FLOAT_EXPONENT_FIELD_MASK: u64 = 0x7ff;
+/// Binary exponent adjustment of a subnormal f64.
+pub const PYTHON_FLOAT_SUBNORMAL_EXPONENT: i32 = -1074;
+/// Binary exponent adjustment of a normal f64 (bias plus fraction bits).
+pub const PYTHON_FLOAT_NORMAL_EXPONENT_ADJUSTMENT: i32 = -1075;
+/// Decimal multiplier expanding a positive binary exponent exactly.
+pub const EXACT_DECIMAL_POSITIVE_EXPONENT_FACTOR: u8 = 2;
+/// Decimal multiplier expanding a negative binary exponent exactly.
+pub const EXACT_DECIMAL_NEGATIVE_EXPONENT_FACTOR: u8 = 5;
+/// Largest single decimal digit value.
+pub const DECIMAL_MAX_DIGIT: u8 = 9;

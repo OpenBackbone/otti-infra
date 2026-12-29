@@ -196,6 +196,29 @@ fn opens_tie_float_id_like_python() {
     assert_eq!(id, "1000000000000000.2");
 }
 
+/// Renders a power-of-two float id with the shorter neighbor digits.
+#[test]
+fn opens_power_of_two_id_like_python() {
+    let (client, _requests) = build_client(vec![ok_fixture("open_power_of_two_id.json")]);
+    let id = client
+        .open_change("intent", "actor", &[])
+        .expect("open succeeds");
+    assert_eq!(id, "5.960464477539063e-08");
+}
+
+/// Rejects an integer beyond the Python conversion digit limit.
+#[test]
+fn rejects_oversized_integer_like_python() {
+    let (client, _requests) = build_client(vec![ok_fixture("huge_int_id.json")]);
+    let error = client
+        .open_change("intent", "actor", &[])
+        .expect_err("oversized integer rejected");
+    assert_eq!(
+        error.message,
+        "Otti response for POST /v1/changes is not valid JSON: Exceeds the limit (4300 digits) for integer string conversion: value has 5000 digits; use sys.set_int_max_str_digits() to increase the limit"
+    );
+}
+
 /// Rejects non-object and id-less open responses.
 #[test]
 fn rejects_bad_open_responses() {

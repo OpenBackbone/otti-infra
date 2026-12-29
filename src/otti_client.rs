@@ -9,6 +9,7 @@ use crate::error::OttiError;
 use crate::render_emitters::build_templated_text;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::time::Duration;
@@ -442,7 +443,7 @@ fn validate_utf8_like_python(bytes: &[u8]) -> Result<(), String> {
 
 /// Returns whether one byte is ASCII.
 fn is_ascii_byte(byte: u8) -> bool {
-    byte < 0x80
+    byte < keys::UTF8_ASCII_BOUNDARY
 }
 
 /// Returns the width and second-byte range of one utf-8 sequence.
@@ -555,16 +556,37 @@ fn lookup_table_entry<'a>(
 }
 
 /// Inserts one member with Python dict semantics: a repeated key keeps its
-/// first position and takes the latest value.
+/// first position and takes the latest value. The position index keeps
+/// insertion linear even for large objects with distinct keys.
 fn insert_table_member(
     entries: &mut Vec<(String, PythonJsonValue)>,
+    positions: &mut HashMap<String, usize>,
     key: String,
     value: PythonJsonValue,
 ) {
-    if let Some(existing) = entries.iter_mut().find(|(entry_key, _)| *entry_key == key) {
-        existing.1 = value;
-    } else {
-        entries.push((key, value));
+    match positions.get(&key) {
+        Some(&position) => entries[position].1 = value,
+        None => {
+            positions.insert(key.clone(), entries.len());
+            entries.push((key, value));
+        }
+    }
+}
+
+/// Converts one integer token to a serde number, degrading beyond u64
+/// range to the nearest float (or null when unrepresentable).
+fn convert_integer_to_serde_value(text: &str) -> Value {
+    match text.parse::<i64>() {
+        Ok(integer) => Value::Number(integer.into()),
+        Err(_) => match text.parse::<u64>() {
+            Ok(integer) => Value::Number(integer.into()),
+            Err(_) => match text.parse::<f64>() {
+                Ok(number) => {
+                    serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
+                }
+                Err(_) => Value::Null,
+            },
+        },
     }
 }
 
@@ -576,17 +598,7 @@ fn convert_to_serde_value(value: &PythonJsonValue) -> Value {
     match value {
         PythonJsonValue::Null => Value::Null,
         PythonJsonValue::Bool(flag) => Value::Bool(*flag),
-        PythonJsonValue::Integer(text) => {
-            if let Ok(integer) = text.parse::<i64>() {
-                Value::Number(integer.into())
-            } else if let Ok(integer) = text.parse::<u64>() {
-                Value::Number(integer.into())
-            } else if let Ok(number) = text.parse::<f64>() {
-                serde_json::Number::from_f64(number).map_or(Value::Null, Value::Number)
-            } else {
-                Value::Null
-            }
-        }
+        PythonJsonValue::Integer(text) => convert_integer_to_serde_value(text),
         PythonJsonValue::Float(number) => {
             serde_json::Number::from_f64(*number).map_or(Value::Null, Value::Number)
         }
@@ -650,6 +662,18 @@ fn format_python_repr_value(value: &PythonJsonValue) -> String {
     }
 }
 
+/// Renders one infinity the way Python `repr()` would.
+fn format_infinity_text(negative: bool) -> String {
+    if negative {
+        let mut text = String::new();
+        text.push_str(keys::NEGATIVE_SIGN);
+        text.push_str(keys::PYTHON_INF_VALUE);
+        text
+    } else {
+        keys::PYTHON_INF_VALUE.to_string()
+    }
+}
+
 /// Renders one float the way Python `repr()` would.
 ///
 /// Digits come from exact decimal arithmetic with round-half-to-even
@@ -661,13 +685,7 @@ fn format_python_float_repr(value: f64) -> String {
         return keys::PYTHON_NAN_VALUE.to_string();
     }
     if value.is_infinite() {
-        if value > 0.0 {
-            return keys::PYTHON_INF_VALUE.to_string();
-        }
-        let mut text = String::new();
-        text.push_str(keys::NEGATIVE_SIGN);
-        text.push_str(keys::PYTHON_INF_VALUE);
-        return text;
+        return format_infinity_text(value.is_sign_negative());
     }
     if value == 0.0 {
         let mut text = String::new();
@@ -697,22 +715,140 @@ fn format_python_float_repr(value: f64) -> String {
 
 /// Returns the shortest decimal digits and decimal-point position of a
 /// positive finite nonzero float, chosen like CPython's repr: fewest
-/// digits that parse back to the same value, closest to the exact value,
-/// ties to an even last digit.
+/// digits that parse back to the same value. At each precision both
+/// neighboring candidates are considered, because rounding intervals are
+/// asymmetric at powers of two; when both round-trip, the closer one wins
+/// (ties to an even last digit).
 fn get_shortest_float_digits(value: f64) -> (String, i32) {
     let (exact_digits, decpt) = get_exact_decimal_digits(value);
-    for length in 1..=17 {
-        let (candidate, candidate_decpt) = round_decimal_digits(&exact_digits, decpt, length);
-        if candidate_roundtrips(&candidate, candidate_decpt, value) {
-            return (candidate, candidate_decpt);
+    for length in 1..=keys::PYTHON_FLOAT_SHORTEST_MAX_DIGITS {
+        if let Some(chosen) = choose_shortest_candidate(&exact_digits, decpt, length, value) {
+            return chosen;
         }
         if length >= exact_digits.len() {
             break;
         }
     }
     // Unreachable: 17 significant digits always round-trip an f64.
-    let trimmed = trim_decimal_digits(&exact_digits);
-    (trimmed, decpt)
+    (trim_decimal_digits(&exact_digits), decpt)
+}
+
+/// Chooses the shortest round-tripping neighbor candidate at one length.
+fn choose_shortest_candidate(
+    exact_digits: &[u8],
+    decpt: i32,
+    length: usize,
+    value: f64,
+) -> Option<(String, i32)> {
+    let (floor, ceil) = get_neighbor_candidates(exact_digits, decpt, length);
+    let floor_roundtrips = candidate_roundtrips(&floor.0, floor.1, value);
+    let ceil_roundtrips = candidate_roundtrips(&ceil.0, ceil.1, value);
+    match (floor_roundtrips, ceil_roundtrips) {
+        (false, false) => None,
+        (true, false) => Some(floor),
+        (false, true) => Some(ceil),
+        (true, true) => Some(choose_closer_candidate(exact_digits, length, floor, ceil)),
+    }
+}
+
+/// Returns the truncation and incremented candidates at one length.
+fn get_neighbor_candidates(
+    exact_digits: &[u8],
+    decpt: i32,
+    length: usize,
+) -> ((String, i32), (String, i32)) {
+    if length >= exact_digits.len() {
+        let candidate = (trim_decimal_digits(exact_digits), decpt);
+        return (candidate.clone(), candidate);
+    }
+    let truncated = &exact_digits[..length];
+    let floor = (trim_decimal_digits(truncated), decpt);
+    let ceil = increment_decimal_digits(truncated, decpt);
+    (floor, ceil)
+}
+
+/// Increments truncated decimal digits by one unit in the last place.
+fn increment_decimal_digits(truncated: &[u8], decpt: i32) -> (String, i32) {
+    let mut digits: Vec<u8> = truncated.to_vec();
+    let mut result_decpt = decpt;
+    let mut position = digits.len();
+    loop {
+        if position == 0 {
+            digits = vec![1];
+            result_decpt += 1;
+            break;
+        }
+        position -= 1;
+        if digits[position] == keys::DECIMAL_MAX_DIGIT {
+            digits[position] = 0;
+            if position == 0 {
+                digits = vec![1];
+                result_decpt += 1;
+                break;
+            }
+        } else {
+            digits[position] += 1;
+            break;
+        }
+    }
+    (trim_decimal_digits(&digits), result_decpt)
+}
+
+/// Picks the candidate closer to the exact digits; an exact half rounds
+/// to the candidate whose last digit is even.
+fn choose_closer_candidate(
+    exact_digits: &[u8],
+    length: usize,
+    floor: (String, i32),
+    ceil: (String, i32),
+) -> (String, i32) {
+    let dropped = &exact_digits[length..];
+    match get_rounding_preference(dropped) {
+        RoundingPreference::Ceil => ceil,
+        RoundingPreference::Floor => floor,
+        RoundingPreference::Tie => {
+            if last_digit_is_even(&floor.0) {
+                floor
+            } else {
+                ceil
+            }
+        }
+    }
+}
+
+/// Which neighbor is closer for one dropped remainder.
+enum RoundingPreference {
+    /// The truncated candidate is closer.
+    Floor,
+    /// The incremented candidate is closer.
+    Ceil,
+    /// Exactly half way between the candidates.
+    Tie,
+}
+
+/// Compares one dropped remainder against half of the last kept place.
+fn get_rounding_preference(dropped: &[u8]) -> RoundingPreference {
+    match dropped.first().copied() {
+        Some(0..=4) => RoundingPreference::Floor,
+        Some(6..=9) => RoundingPreference::Ceil,
+        Some(_) => {
+            if dropped[1..].iter().any(|digit| *digit != 0) {
+                RoundingPreference::Ceil
+            } else {
+                RoundingPreference::Tie
+            }
+        }
+        None => RoundingPreference::Floor,
+    }
+}
+
+/// Returns whether the last digit of one digit text is even.
+fn last_digit_is_even(digits: &str) -> bool {
+    digits
+        .chars()
+        .last()
+        .and_then(|character| character.to_digit(keys::DECIMAL_BASE))
+        .is_none_or(|digit| digit % 2 == 0)
 }
 
 /// Returns the exact decimal digits and decimal-point position of a
@@ -722,12 +858,18 @@ fn get_shortest_float_digits(value: f64) -> (String, i32) {
 /// small decimal multiplications (by 2 or by 5).
 fn get_exact_decimal_digits(value: f64) -> (Vec<u8>, i32) {
     let bits = value.to_bits();
-    let exponent_field = i32::try_from((bits >> 52) & 0x7ff).unwrap_or(0);
-    let fraction = bits & ((1u64 << 52) - 1);
+    let exponent_field = i32::try_from(
+        (bits >> keys::PYTHON_FLOAT_FRACTION_BITS) & keys::PYTHON_FLOAT_EXPONENT_FIELD_MASK,
+    )
+    .unwrap_or(0);
+    let fraction = bits & ((1u64 << keys::PYTHON_FLOAT_FRACTION_BITS) - 1);
     let (mantissa, exp2) = if exponent_field == 0 {
-        (fraction, -1074)
+        (fraction, keys::PYTHON_FLOAT_SUBNORMAL_EXPONENT)
     } else {
-        (fraction | (1u64 << 52), exponent_field - 1075)
+        (
+            fraction | (1u64 << keys::PYTHON_FLOAT_FRACTION_BITS),
+            exponent_field + keys::PYTHON_FLOAT_NORMAL_EXPONENT_ADJUSTMENT,
+        )
     };
     let mut digits: Vec<u8> = mantissa
         .to_string()
@@ -736,13 +878,13 @@ fn get_exact_decimal_digits(value: f64) -> (Vec<u8>, i32) {
         .collect();
     if exp2 >= 0 {
         for _ in 0..exp2 {
-            multiply_decimal_digits(&mut digits, 2);
+            multiply_decimal_digits(&mut digits, keys::EXACT_DECIMAL_POSITIVE_EXPONENT_FACTOR);
         }
         let decpt = i32::try_from(digits.len()).unwrap_or(0);
         (digits, decpt)
     } else {
         for _ in 0..-exp2 {
-            multiply_decimal_digits(&mut digits, 5);
+            multiply_decimal_digits(&mut digits, keys::EXACT_DECIMAL_NEGATIVE_EXPONENT_FACTOR);
         }
         let length = i32::try_from(digits.len()).unwrap_or(0);
         (digits, length + exp2)
@@ -752,69 +894,17 @@ fn get_exact_decimal_digits(value: f64) -> (Vec<u8>, i32) {
 /// Multiplies decimal digit values (most significant first) by a small
 /// single-digit factor in place.
 fn multiply_decimal_digits(digits: &mut Vec<u8>, factor: u8) {
+    let base = u16::try_from(keys::DECIMAL_BASE).unwrap_or(10);
     let mut carry: u16 = 0;
     for digit in digits.iter_mut().rev() {
         let product = u16::from(*digit) * u16::from(factor) + carry;
-        *digit = (product % 10) as u8;
-        carry = product / 10;
+        *digit = (product % base) as u8;
+        carry = product / base;
     }
     while carry > 0 {
-        digits.insert(0, (carry % 10) as u8);
-        carry /= 10;
+        digits.insert(0, (carry % base) as u8);
+        carry /= base;
     }
-}
-
-/// Rounds exact decimal digits to a target length, half to even, and
-/// returns the digit text and decimal-point position.
-fn round_decimal_digits(exact_digits: &[u8], decpt: i32, length: usize) -> (String, i32) {
-    if length >= exact_digits.len() {
-        return (trim_decimal_digits(exact_digits), decpt);
-    }
-    let mut kept: Vec<u8> = exact_digits[..length].to_vec();
-    let dropped = &exact_digits[length..];
-    let round_up = should_round_up(kept.last().copied().unwrap_or(0), dropped);
-    let mut result_decpt = decpt;
-    if round_up {
-        let mut position = kept.len();
-        loop {
-            if position == 0 {
-                kept = vec![1];
-                result_decpt += 1;
-                break;
-            }
-            position -= 1;
-            if kept[position] == 9 {
-                kept[position] = 0;
-                if position == 0 {
-                    kept = vec![1];
-                    result_decpt += 1;
-                    break;
-                }
-            } else {
-                kept[position] += 1;
-                break;
-            }
-        }
-    }
-    (trim_decimal_digits(&kept), result_decpt)
-}
-
-/// Returns whether rounding dropped digits needs the kept part rounded up:
-/// above half always, exactly half only to an even last kept digit.
-fn should_round_up(last_kept_digit: u8, dropped: &[u8]) -> bool {
-    let Some(first_dropped) = dropped.first().copied() else {
-        return false;
-    };
-    if first_dropped > 5 {
-        return true;
-    }
-    if first_dropped < 5 {
-        return false;
-    }
-    if dropped[1..].iter().any(|digit| *digit != 0) {
-        return true;
-    }
-    last_kept_digit % 2 == 1
 }
 
 /// Trims trailing zero digits (keeping one) and returns the digit text.
@@ -851,19 +941,21 @@ fn format_float_decimal(digits: &str, decpt: i32) -> String {
             text.push_str(keys::JSON_ZERO_TEXT);
         }
         text.push_str(digits);
-    } else if decpt >= length {
+        return text;
+    }
+    if decpt >= length {
         text.push_str(digits);
         for _ in 0..(decpt - length) {
             text.push_str(keys::JSON_ZERO_TEXT);
         }
         text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
         text.push_str(keys::JSON_ZERO_TEXT);
-    } else {
-        let split = usize::try_from(decpt).unwrap_or(0);
-        text.push_str(&digits[..split]);
-        text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
-        text.push_str(&digits[split..]);
+        return text;
     }
+    let split = usize::try_from(decpt).unwrap_or(0);
+    text.push_str(&digits[..split]);
+    text.push_str(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT);
+    text.push_str(&digits[split..]);
     text
 }
 
@@ -896,19 +988,17 @@ fn format_float_exponential(digits: &str, exponent: i32) -> String {
 /// Renders one float the way Python `json.dumps` would.
 fn format_python_json_float(value: f64) -> String {
     if value.is_nan() {
-        keys::PYTHON_JSON_NAN_VALUE.to_string()
-    } else if value.is_infinite() {
-        if value > 0.0 {
-            keys::PYTHON_JSON_INFINITY_VALUE.to_string()
-        } else {
-            let mut text = String::new();
-            text.push_str(keys::NEGATIVE_SIGN);
-            text.push_str(keys::PYTHON_JSON_INFINITY_VALUE);
-            text
-        }
-    } else {
-        format_python_float_repr(value)
+        return keys::PYTHON_JSON_NAN_VALUE.to_string();
     }
+    if value.is_infinite() {
+        let mut text = String::new();
+        if value.is_sign_negative() {
+            text.push_str(keys::NEGATIVE_SIGN);
+        }
+        text.push_str(keys::PYTHON_JSON_INFINITY_VALUE);
+        return text;
+    }
+    format_python_float_repr(value)
 }
 
 /// Serializes one value like Python `json.dumps` with compact separators
@@ -1163,6 +1253,18 @@ impl PythonJsonParser {
 
     /// Renders one failure like CPython's JSONDecodeError text.
     fn render_error(&self, message: &str, position: usize) -> String {
+        if message == keys::PYTHON_JSON_INT_LIMIT_MESSAGE {
+            return build_templated_text(
+                keys::PYTHON_JSON_INT_LIMIT_MESSAGE,
+                &[
+                    (
+                        keys::JSON_ERROR_LIMIT_PLACEHOLDER,
+                        &keys::PYTHON_INT_MAX_DIGITS.to_string(),
+                    ),
+                    (keys::JSON_ERROR_DIGITS_PLACEHOLDER, &position.to_string()),
+                ],
+            );
+        }
         let mut line = 1;
         let mut last_break: i64 = -1;
         for (index, character) in self.characters.iter().enumerate().take(position) {
@@ -1263,17 +1365,18 @@ impl PythonJsonParser {
     fn parse_number(&mut self, position: usize) -> Result<(PythonJsonValue, usize), ScanFailure> {
         let end = self.scan_number_end(position)?;
         let token: String = self.characters[position..end].iter().collect();
-        if token.contains(['.', 'e', 'E']) {
+        if token_is_float(&token) {
             let number = token.parse::<f64>().unwrap_or(0.0);
-            Ok((PythonJsonValue::Float(number), end))
-        } else if token == keys::JSON_NEGATIVE_ZERO_TEXT {
-            Ok((
-                PythonJsonValue::Integer(keys::JSON_ZERO_TEXT.to_string()),
-                end,
-            ))
-        } else {
-            Ok((PythonJsonValue::Integer(token), end))
+            return Ok((PythonJsonValue::Float(number), end));
         }
+        let digit_count = count_integer_digits(&token);
+        if digit_count > keys::PYTHON_INT_MAX_DIGITS {
+            return Err((keys::PYTHON_JSON_INT_LIMIT_MESSAGE, digit_count));
+        }
+        Ok((
+            PythonJsonValue::Integer(normalize_integer_token(&token)),
+            end,
+        ))
     }
 
     /// Returns the end position of the number starting at one position.
@@ -1421,9 +1524,11 @@ impl PythonJsonParser {
     /// Reads four hex digits starting at one position as a codepoint.
     fn read_hex_quad(&self, position: usize) -> Option<u32> {
         let mut value: u32 = 0;
-        for offset in 0..4 {
-            let digit = self.character_at(position + offset)?.to_digit(16)?;
-            value = value * 16 + digit;
+        for offset in 0..keys::JSON_HEX_QUAD_DIGITS {
+            let digit = self
+                .character_at(position + offset)?
+                .to_digit(keys::JSON_HEX_BASE)?;
+            value = value * keys::JSON_HEX_BASE + digit;
         }
         Some(value)
     }
@@ -1435,6 +1540,7 @@ impl PythonJsonParser {
         depth: usize,
     ) -> Result<(PythonJsonValue, usize), ScanFailure> {
         let mut entries: Vec<(String, PythonJsonValue)> = Vec::new();
+        let mut positions: HashMap<String, usize> = HashMap::new();
         let mut cursor = self.skip_whitespace(position + 1);
         if self.character_at(cursor) == Some('}') {
             return Ok((PythonJsonValue::Table(entries), cursor + 1));
@@ -1451,7 +1557,7 @@ impl PythonJsonParser {
             cursor = self.skip_whitespace(cursor + 1);
             let (value, after_value) = self.parse_value(cursor, depth + 1)?;
             cursor = self.skip_whitespace(after_value);
-            insert_table_member(&mut entries, key, value);
+            insert_table_member(&mut entries, &mut positions, key, value);
             match self.character_at(cursor) {
                 Some(',') => {
                     let comma_position = cursor;
@@ -1522,4 +1628,27 @@ fn combine_surrogate_pair(high: u32, low: u32) -> String {
         + ((high - keys::JSON_HIGH_SURROGATE_START) << keys::JSON_SURROGATE_SHIFT)
         + (low - keys::JSON_LOW_SURROGATE_START);
     char::from_u32(codepoint).map_or_else(String::new, |character| character.to_string())
+}
+
+/// Returns whether one number token is a float (has fraction or exponent).
+fn token_is_float(token: &str) -> bool {
+    token.contains(keys::PYTHON_FLOAT_DECIMAL_POINT_TEXT)
+        || token.contains(keys::PYTHON_FLOAT_EXPONENT_TEXT)
+        || token.contains(keys::PYTHON_FLOAT_EXPONENT_UPPERCASE_TEXT)
+}
+
+/// Counts the digits of one integer token, excluding any sign.
+fn count_integer_digits(token: &str) -> usize {
+    token
+        .strip_prefix(keys::NEGATIVE_SIGN)
+        .unwrap_or(token)
+        .len()
+}
+
+/// Normalizes one integer token: negative zero becomes zero.
+fn normalize_integer_token(token: &str) -> String {
+    match token {
+        keys::JSON_NEGATIVE_ZERO_TEXT => keys::JSON_ZERO_TEXT.to_string(),
+        _ => token.to_string(),
+    }
 }
