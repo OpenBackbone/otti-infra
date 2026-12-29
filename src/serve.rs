@@ -809,6 +809,7 @@ fn build_apply_execution_response(state: &ServeState, parsed: &ApplyRequest) -> 
         base_reference: plan.reference.clone(),
         data_disposition: plan.data_disposition,
         plan_id: plan.plan_id.clone(),
+        removals: build_removal_project_names(&plan.removals),
     };
     match dispatcher.dispatch(&workflow, &plan.reference, &inputs) {
         Err(error) => {
@@ -998,6 +999,25 @@ fn build_disposition_value(data_disposition: Option<DataDisposition>) -> Value {
         Some(DataDisposition::Retain) => Value::String(keys::RETAIN_VALUE.to_string()),
         Some(DataDisposition::Purge) => Value::String(keys::PURGE_VALUE.to_string()),
         None => Value::Null,
+    }
+}
+
+/// Returns the workload project names of one plan's removal labels.
+///
+/// Removal labels are `kind:name` spellings; dispatched runs teardown
+/// by project name, so the kind prefix is dropped here.
+fn build_removal_project_names(removals: &[String]) -> Vec<String> {
+    removals
+        .iter()
+        .map(|label| get_removal_project_name(label))
+        .collect()
+}
+
+/// Returns the project name one removal label names.
+fn get_removal_project_name(label: &str) -> String {
+    match label.split_once(keys::JSON_COMPACT_COLON_SEPARATOR) {
+        Some((_kind, name)) => name.to_string(),
+        None => label.to_string(),
     }
 }
 

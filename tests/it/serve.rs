@@ -1589,6 +1589,10 @@ fn apply_with_removals_requires_a_data_disposition_decision() {
     );
     let recorded = recorded.lock().expect("recorded lock");
     assert_eq!(recorded[0].2.data_disposition, Some(DataDisposition::Purge));
+    assert_eq!(
+        recorded[0].2.removals,
+        vec![test_keys::SERVE_TEST_ORPHAN_PROJECT.to_string()]
+    );
     drop(recorded);
 
     let mut expected_applied = targets.clone();

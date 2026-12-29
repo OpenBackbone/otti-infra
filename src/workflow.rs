@@ -28,6 +28,8 @@ pub struct WorkflowInputs {
     pub data_disposition: Option<DataDisposition>,
     /// Plan the dispatch executes, binding inputs to the approved plan.
     pub plan_id: String,
+    /// Workload project names the run teardowns before applying.
+    pub removals: Vec<String>,
 }
 
 /// One dispatched workflow run on the git host.
@@ -381,6 +383,10 @@ fn build_dispatch_body(reference: &str, inputs: &WorkflowInputs) -> Vec<u8> {
     dispatch_inputs.insert(
         keys::WORKFLOW_INPUT_INGRESS_KEY.to_string(),
         Value::String(inputs.selection.ingress.clone().unwrap_or_default()),
+    );
+    dispatch_inputs.insert(
+        keys::SERVE_REMOVALS_KEY.to_string(),
+        Value::String(inputs.removals.join(keys::VIA_SEPARATOR)),
     );
     let mut body = Map::new();
     body.insert(

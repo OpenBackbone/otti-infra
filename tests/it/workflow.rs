@@ -130,6 +130,7 @@ fn build_inputs() -> WorkflowInputs {
         base_reference: test_keys::OP_LOG_TEST_REFERENCE.to_string(),
         data_disposition: Some(DataDisposition::Retain),
         plan_id: test_keys::OP_LOG_TEST_PLAN_ID.to_string(),
+        removals: vec![test_keys::WORKFLOW_TEST_REMOVAL_PROJECT.to_string()],
     }
 }
 
@@ -266,6 +267,10 @@ fn dispatch_brackets_runs_list_to_find_the_new_run() {
             .get(keys::WORKFLOW_INPUT_INGRESS_KEY)
             .and_then(Value::as_str),
         Some(keys::INGRESS_GROUP_ALL)
+    );
+    assert_eq!(
+        inputs.get(keys::SERVE_REMOVALS_KEY).and_then(Value::as_str),
+        Some(test_keys::WORKFLOW_TEST_REMOVAL_PROJECT)
     );
     assert_eq!(recorded[2].method, keys::HTTP_METHOD_GET);
     assert_eq!(
