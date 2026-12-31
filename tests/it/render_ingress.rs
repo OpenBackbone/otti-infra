@@ -194,6 +194,52 @@ fn renders_management_route_ingress_outputs() {
     );
 }
 
+/// Renders an OIDC client that references a named compose-managed route.
+#[test]
+fn renders_oidc_client_for_named_compose_route() {
+    let (_directory, config) = common::load_example_config_with_edit(
+        keys::ROUTES_FILE,
+        |document| {
+            for route in document[keys::ROUTES_KEY]
+                .as_array_mut()
+                .expect("routes configured")
+            {
+                if route.get(keys::COMPOSE_KEY).is_some() {
+                    route
+                        .as_object_mut()
+                        .expect("route mapping")
+                        .insert(keys::NAME_KEY.to_string(), Value::String("demo".to_string()));
+                }
+            }
+            document[keys::OIDC_CLIENTS_KEY]
+                .as_array_mut()
+                .expect("oidc clients configured")
+                .push(serde_json::json!({
+                    keys::ID_KEY: "demo",
+                    keys::NAME_KEY: "Demo",
+                    keys::SECRET_HASH_KEY: "$pbkdf2-sha512$310000$demo$placeholder",
+                    keys::ROUTE_KEY: "demo",
+                    keys::REDIRECT_PATH_KEY: "/oauth2/callback",
+                    keys::REQUIRE_PKCE_KEY: true,
+                }));
+        },
+    );
+    let rendered = render_ingress::render_authelia_configuration(&config)
+        .expect("authelia configuration renders");
+    let document = common::parse_yaml_document(&rendered);
+    let clients = document["identity_providers"]["oidc"]["clients"]
+        .as_array()
+        .expect("oidc clients rendered");
+    let demo_client = clients
+        .iter()
+        .find(|client| client[keys::OIDC_CLIENT_ID_KEY] == "demo")
+        .expect("demo oidc client rendered");
+    assert_eq!(
+        demo_client["redirect_uris"],
+        serde_json::json!(["https://demo.example.com/oauth2/callback"])
+    );
+}
+
 /// Fails with a config error when an OIDC client names an unknown route.
 #[test]
 fn rejects_oidc_client_with_unknown_route() {
