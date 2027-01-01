@@ -801,6 +801,9 @@ pub const OIDC_POLICY_NAME_FORMAT: &str = "{client_id}-groups";
 pub const MISSING_ROUTE_MESSAGE: &str = "missing route `{}`";
 /// Template of one OIDC client redirect URI (`{host}`, `{redirect_path}`).
 pub const OIDC_REDIRECT_URI_FORMAT: &str = "https://{host}{redirect_path}";
+/// Template of a compose-based OIDC client's LAN redirect URI
+/// (`{address}`, `{port}`, `{redirect_path}`).
+pub const OIDC_LAN_REDIRECT_URI_FORMAT: &str = "http://{address}:{port}{redirect_path}";
 /// Template of the Authelia portal URL (`{zone}`).
 pub const AUTHELIA_URL_FORMAT: &str = "https://login.{zone}";
 /// Template of the owner user subject criterion (`{owner}`).

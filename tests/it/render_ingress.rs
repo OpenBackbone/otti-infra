@@ -197,18 +197,17 @@ fn renders_management_route_ingress_outputs() {
 /// Renders an OIDC client that references a named compose-managed route.
 #[test]
 fn renders_oidc_client_for_named_compose_route() {
-    let (_directory, config) = common::load_example_config_with_edit(
-        keys::ROUTES_FILE,
-        |document| {
+    let (_directory, config) =
+        common::load_example_config_with_edit(keys::ROUTES_FILE, |document| {
             for route in document[keys::ROUTES_KEY]
                 .as_array_mut()
                 .expect("routes configured")
             {
                 if route.get(keys::COMPOSE_KEY).is_some() {
-                    route
-                        .as_object_mut()
-                        .expect("route mapping")
-                        .insert(keys::NAME_KEY.to_string(), Value::String("demo".to_string()));
+                    route.as_object_mut().expect("route mapping").insert(
+                        keys::NAME_KEY.to_string(),
+                        Value::String("demo".to_string()),
+                    );
                 }
             }
             document[keys::OIDC_CLIENTS_KEY]
@@ -222,8 +221,7 @@ fn renders_oidc_client_for_named_compose_route() {
                     keys::REDIRECT_PATH_KEY: "/oauth2/callback",
                     keys::REQUIRE_PKCE_KEY: true,
                 }));
-        },
-    );
+        });
     let rendered = render_ingress::render_authelia_configuration(&config)
         .expect("authelia configuration renders");
     let document = common::parse_yaml_document(&rendered);
@@ -234,9 +232,14 @@ fn renders_oidc_client_for_named_compose_route() {
         .iter()
         .find(|client| client[keys::OIDC_CLIENT_ID_KEY] == "demo")
         .expect("demo oidc client rendered");
+    // Compose-based routes also register the plain-HTTP LAN callback
+    // for the workload host, so a LAN-started login can call back.
     assert_eq!(
         demo_client["redirect_uris"],
-        serde_json::json!(["https://demo.example.com/oauth2/callback"])
+        serde_json::json!([
+            "https://demo.example.com/oauth2/callback",
+            "http://192.0.2.10:8081/oauth2/callback"
+        ])
     );
 }
 
