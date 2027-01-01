@@ -1,6 +1,6 @@
-use crate::config::{Config, get_route_project};
+use crate::config::{get_route_project, Config};
 use crate::constant as keys;
-use crate::error::{ConfigError, fail};
+use crate::error::{fail, ConfigError};
 use crate::render::format::yaml_document_text;
 use crate::render::routes::{build_route_by_name, get_routes_documents, get_routes_value};
 use crate::render::value::{
@@ -146,12 +146,18 @@ fn build_oidc_client_head(
     entry
 }
 
-/// LAN callback URI for a compose-based route, when its host has one.
+/// Builds the LAN callback URI for a compose-based route, when its host
+/// has one.
 ///
 /// The app calls back on the origin that started the login, so a
 /// LAN-started flow needs the plain-HTTP LAN address registered too.
 /// Target-based routes keep the public HTTPS callback only.
-fn lan_redirect_uri(client: &Value, route: &Value, config: &Config) -> Option<String> {
+///
+/// shortcut: a missing workload, host, port or LAN address omits the LAN
+/// callback instead of failing the render (the Python renderer errors on
+/// malformed config); upgrade when render parity gains malformed-config
+/// tests, tracked in OpenBackbone/otti-infra#55.
+fn build_lan_redirect_uri(client: &Value, route: &Value, config: &Config) -> Option<String> {
     let compose = route
         .get(keys::COMPOSE_KEY)
         .filter(|value| !value.is_null())?;
@@ -199,7 +205,7 @@ fn append_oidc_client_tail(
             (keys::REDIRECT_PATH_PLACEHOLDER, &redirect_path),
         ],
     ))];
-    if let Some(lan_uri) = lan_redirect_uri(client, route, config) {
+    if let Some(lan_uri) = build_lan_redirect_uri(client, route, config) {
         redirect_uris.push(Value::String(lan_uri));
     }
     let tail = [

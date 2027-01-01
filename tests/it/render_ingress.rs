@@ -243,6 +243,29 @@ fn renders_oidc_client_for_named_compose_route() {
     );
 }
 
+/// Renders an OIDC client for a target-based route with no LAN callback.
+///
+/// The example config's `example` client uses the target-based `app`
+/// route, so it must keep the public HTTPS callback only.
+#[test]
+fn renders_oidc_client_for_target_route_without_lan_redirect_uri() {
+    let (_directory, config) = common::load_example_config(None);
+    let rendered = render_ingress::render_authelia_configuration(&config)
+        .expect("authelia configuration renders");
+    let document = common::parse_yaml_document(&rendered);
+    let clients = document["identity_providers"]["oidc"]["clients"]
+        .as_array()
+        .expect("oidc clients rendered");
+    let example_client = clients
+        .iter()
+        .find(|client| client[keys::OIDC_CLIENT_ID_KEY] == "example")
+        .expect("example oidc client rendered");
+    assert_eq!(
+        example_client["redirect_uris"],
+        serde_json::json!(["https://app.example.com/oauth2/callback"])
+    );
+}
+
 /// Fails with a config error when an OIDC client names an unknown route.
 #[test]
 fn rejects_oidc_client_with_unknown_route() {
