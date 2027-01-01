@@ -105,7 +105,7 @@ pub fn build_oidc_client(
     let client_id = get_string_field(client, keys::ID_KEY);
     let require_pkce = get_bool_field(client, keys::REQUIRE_PKCE_KEY);
     let mut entry = build_oidc_client_head(client, &client_id, require_pkce);
-    append_oidc_client_tail(&mut entry, client, route, &host, config);
+    append_oidc_client_tail(&mut entry, client, route, &host, config)?;
     Ok(Value::Object(entry))
 }
 
@@ -151,31 +151,67 @@ fn build_oidc_client_head(
 ///
 /// The app calls back on the origin that started the login, so a
 /// LAN-started flow needs the plain-HTTP LAN address registered too.
-/// Target-based routes keep the public HTTPS callback only.
-///
-/// shortcut: a missing workload, host, port or LAN address omits the LAN
-/// callback instead of failing the render (the Python renderer errors on
-/// malformed config); upgrade when render parity gains malformed-config
-/// tests, tracked in OpenBackbone/otti-infra#55.
-fn build_lan_redirect_uri(client: &Value, route: &Value, config: &Config) -> Option<String> {
-    let compose = route
+/// Target-based routes, and hosts with no LAN address, keep the public
+/// HTTPS callback only. A compose route whose project, workload, host,
+/// port or addresses are missing is a config error, matching the Python
+/// renderer, instead of a LAN login that fails only at callback time.
+fn build_lan_redirect_uri(
+    client: &Value,
+    route: &Value,
+    config: &Config,
+) -> Result<Option<String>, ConfigError> {
+    let Some(compose) = route
         .get(keys::COMPOSE_KEY)
-        .filter(|value| !value.is_null())?;
-    let project = get_route_project(route, keys::COMPOSE_KEY)?;
-    let host_id = config
-        .workloads
-        .get(project)?
+        .filter(|value| !value.is_null())
+    else {
+        return Ok(None);
+    };
+    let project = get_route_project(route, keys::COMPOSE_KEY)
+        .ok_or_else(|| fail(keys::MISSING_LAN_PROJECT_MESSAGE.to_string()))?;
+    let workload = config.workloads.get(project).ok_or_else(|| {
+        fail(build_templated_text(
+            keys::MISSING_LAN_WORKLOAD_MESSAGE,
+            &[(keys::MESSAGE_PLACEHOLDER, project)],
+        ))
+    })?;
+    let host_id = workload
         .get(keys::HOST_KEY)
-        .and_then(Value::as_str)?;
-    let port = compose.get(keys::PORT_KEY).and_then(Value::as_u64)?;
-    let address = config
-        .hosts_by_id
-        .get(host_id)?
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            fail(build_templated_text(
+                keys::LAN_WORKLOAD_HOST_MESSAGE,
+                &[(keys::MESSAGE_PLACEHOLDER, project)],
+            ))
+        })?;
+    let port = compose
+        .get(keys::PORT_KEY)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            fail(build_templated_text(
+                keys::MISSING_LAN_PORT_MESSAGE,
+                &[(keys::MESSAGE_PLACEHOLDER, project)],
+            ))
+        })?;
+    let host = config.hosts_by_id.get(host_id).ok_or_else(|| {
+        fail(build_templated_text(
+            keys::MISSING_LAN_HOST_MESSAGE,
+            &[(keys::MESSAGE_PLACEHOLDER, host_id)],
+        ))
+    })?;
+    let addresses = host
         .get(keys::ADDRESSES_KEY)
-        .and_then(Value::as_object)?
-        .get(keys::LAN_KEY)
-        .and_then(Value::as_str)?;
-    Some(build_templated_text(
+        .and_then(Value::as_object)
+        .ok_or_else(|| {
+            fail(build_templated_text(
+                keys::MISSING_LAN_ADDRESSES_MESSAGE,
+                &[(keys::MESSAGE_PLACEHOLDER, host_id)],
+            ))
+        })?;
+    // A host with no LAN address legitimately has no LAN callback.
+    let Some(address) = addresses.get(keys::LAN_KEY).and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    Ok(Some(build_templated_text(
         keys::OIDC_LAN_REDIRECT_URI_FORMAT,
         &[
             (keys::ADDRESS_PLACEHOLDER, address),
@@ -185,7 +221,7 @@ fn build_lan_redirect_uri(client: &Value, route: &Value, config: &Config) -> Opt
                 &get_string_field(client, keys::REDIRECT_PATH_KEY),
             ),
         ],
-    ))
+    )))
 }
 
 /// Appends the tail fields of one Authelia OIDC client document.
@@ -195,7 +231,7 @@ fn append_oidc_client_tail(
     route: &Value,
     host: &str,
     config: &Config,
-) {
+) -> Result<(), ConfigError> {
     let redirect_path = get_string_field(client, keys::REDIRECT_PATH_KEY);
     let client_id = get_string_field(client, keys::ID_KEY);
     let mut redirect_uris = vec![Value::String(build_templated_text(
@@ -205,7 +241,7 @@ fn append_oidc_client_tail(
             (keys::REDIRECT_PATH_PLACEHOLDER, &redirect_path),
         ],
     ))];
-    if let Some(lan_uri) = build_lan_redirect_uri(client, route, config) {
+    if let Some(lan_uri) = build_lan_redirect_uri(client, route, config)? {
         redirect_uris.push(Value::String(lan_uri));
     }
     let tail = [
@@ -251,6 +287,7 @@ fn append_oidc_client_tail(
     for (key, value) in tail {
         entry.insert(key.to_string(), value);
     }
+    Ok(())
 }
 
 /// Builds the whole Authelia configuration document.
