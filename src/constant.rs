@@ -801,6 +801,28 @@ pub const OIDC_POLICY_NAME_FORMAT: &str = "{client_id}-groups";
 pub const MISSING_ROUTE_MESSAGE: &str = "missing route `{}`";
 /// Template of one OIDC client redirect URI (`{host}`, `{redirect_path}`).
 pub const OIDC_REDIRECT_URI_FORMAT: &str = "https://{host}{redirect_path}";
+/// Template of a compose-based OIDC client's LAN redirect URI
+/// (`{address}`, `{port}`, `{redirect_path}`).
+pub const OIDC_LAN_REDIRECT_URI_FORMAT: &str = "http://{address}:{port}{redirect_path}";
+/// Message rejecting a compose route with no workload project, when an
+/// OIDC client needs its LAN redirect URI.
+pub const MISSING_LAN_PROJECT_MESSAGE: &str = "compose route has no project for LAN redirect URI";
+/// Message rejecting an unknown workload project (`{}`), when an OIDC
+/// client needs its LAN redirect URI.
+pub const MISSING_LAN_WORKLOAD_MESSAGE: &str = "missing workload `{}` for LAN redirect URI";
+/// Message rejecting a workload (`{}`) with no host, when an OIDC client
+/// needs its LAN redirect URI.
+pub const LAN_WORKLOAD_HOST_MESSAGE: &str = "workload `{}` has no host for LAN redirect URI";
+/// Message rejecting a compose route whose workload (`{}`) has no port,
+/// when an OIDC client needs its LAN redirect URI.
+pub const MISSING_LAN_PORT_MESSAGE: &str =
+    "compose route for workload `{}` has no port for LAN redirect URI";
+/// Message rejecting an unknown host (`{}`), when an OIDC client needs
+/// its LAN redirect URI.
+pub const MISSING_LAN_HOST_MESSAGE: &str = "missing host `{}` for LAN redirect URI";
+/// Message rejecting a host (`{}`) with no addresses, when an OIDC
+/// client needs its LAN redirect URI.
+pub const MISSING_LAN_ADDRESSES_MESSAGE: &str = "host `{}` has no addresses for LAN redirect URI";
 /// Template of the Authelia portal URL (`{zone}`).
 pub const AUTHELIA_URL_FORMAT: &str = "https://login.{zone}";
 /// Template of the owner user subject criterion (`{owner}`).
