@@ -1,6 +1,6 @@
-use crate::config::{get_route_project, Config};
+use crate::config::{Config, get_route_project};
 use crate::constant as keys;
-use crate::error::{fail, ConfigError};
+use crate::error::{ConfigError, fail};
 use crate::render::format::yaml_document_text;
 use crate::render::routes::{build_route_by_name, get_routes_documents, get_routes_value};
 use crate::render::value::{
